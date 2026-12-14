@@ -1,0 +1,44 @@
+package io.identivyr.app.core.api;
+
+import io.identivyr.app.core.observation.JdbcObservationStore;
+import io.identivyr.evidence.LedgerUnavailableException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+
+/**
+ * Error responses of the admin API controllers. Like the authentication errors
+ * ({@code AdminApiErrorResponses}), they carry a status only and no body.
+ *
+ * <ul>
+ *   <li>{@code 503}: the evidence ledger cannot be read or written. The operation fails closed: no
+ *       result is returned for an operation whose audit event was not recorded (SR-029; the
+ *       security architecture's "critical audit not persistable" rule).
+ *   <li>{@code 400}: an invalid request parameter.
+ * </ul>
+ */
+@RestControllerAdvice(basePackageClasses = AdminApiExceptionHandler.class)
+class AdminApiExceptionHandler {
+
+    private static final Logger LOG = LoggerFactory.getLogger(AdminApiExceptionHandler.class);
+
+    @ExceptionHandler(LedgerUnavailableException.class)
+    ResponseEntity<Void> ledgerUnavailable(LedgerUnavailableException e) {
+        LOG.warn("Admin API request failed closed: {}", e.getMessage());
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build();
+    }
+
+    @ExceptionHandler(JdbcObservationStore.ObservationStoreUnavailableException.class)
+    ResponseEntity<Void> storeUnavailable(JdbcObservationStore.ObservationStoreUnavailableException e) {
+        LOG.warn("Admin API request failed closed: {}", e.getMessage());
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build();
+    }
+
+    @ExceptionHandler(InvalidRequestException.class)
+    ResponseEntity<Void> invalidRequest(InvalidRequestException e) {
+        return ResponseEntity.badRequest().build();
+    }
+}

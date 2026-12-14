@@ -1,0 +1,203 @@
+# M0 lab: administrative plane, platform database and synthetic data (M0.2, M0.3)
+
+The M0 lab has five parts:
+
+- the admin plane: an admin PostgreSQL and an admin Keycloak (M0.2);
+- the platform database `platform-db`, which holds the evidence ledger (M0.3);
+- the synthetic organization dataset (M0.3);
+- the core API, which validates admin access tokens and records audit events;
+- the Angular console, which signs administrators in.
+
+The decisions are recorded in four ADRs:
+
+- ADR-033, amended in M0.3;
+- ADR-034;
+- ADR-035: persistence and the ledger;
+- ADR-036: synthetic data and the lab lifecycle.
+
+## 1. Prerequisites
+
+- Docker Engine with Compose v2 (verified: Docker Desktop, Engine 28.5.1, Compose 2.40.0).
+- A Bash shell: Git Bash, WSL or Linux.
+- The M0.1 toolchain: Temurin 25 and Node.js 24 (see [development setup](../development-setup.md)).
+- Python 3.11 or later (standard library only) for the synthetic data generator.
+- About 2.5 GiB of free memory for the three containers (`platform-db` has a 512 MiB limit).
+- Free loopback ports: 8180 (Keycloak), 15432 (`platform-db`), 8080 (core), 4200 (console). `smoke` and `discover` run the core on 18080; `discover` also uses 18443 (ingest listener).
+
+The Compose project is named `identivyr-admin` by default. It creates only resources with that prefix:
+
+- three containers;
+- the networks `identivyr-admin_admin-db`, `identivyr-admin_admin-edge` and `identivyr-admin_platform-db`;
+- the volumes `identivyr-admin_pg-data` and `identivyr-admin_platform-pg-data`.
+
+The dataset is written to `.lab-data/identivyr-admin/synthetic-org/` (git-ignored). Set `IDV_LAB_PROJECT=identivyr-<name>` to run a separate lab under another project name and dataset directory. Only one lab at a time can publish the fixed ports. No command touches other Compose projects.
+
+## 2. Operation
+
+Build the jars once (`migrate` and `smoke` use the core jar; `discover` uses both):
+
+```bash
+cd backend && ./mvnw -B -ntp -pl apps/core-app,apps/read-plane-app -am package -DskipTests && cd ..
+```
+
+```bash
+infra/admin-plane/admin-plane.sh bootstrap   # once: generates secrets in infra/admin-plane/.secrets/ (git-ignored)
+infra/admin-plane/admin-plane.sh up          # starts and waits until all three services are healthy
+infra/admin-plane/admin-plane.sh migrate     # applies the platform database migrations (migration role)
+infra/admin-plane/admin-plane.sh seed        # generates and validates the synthetic organization (seed 20261207, small)
+infra/admin-plane/admin-plane.sh verify      # health, exposure, issuer, roles and isolation, schema, dataset, secret hygiene
+infra/admin-plane/admin-plane.sh smoke       # starts the core briefly: readiness with the database, 401 without a token
+infra/admin-plane/admin-plane.sh service-pki # M1.1: lab service CA and the core's and read plane's certificates (once)
+infra/admin-plane/admin-plane.sh hr-export   # M1.1: HR source export of the dataset (two read-only CSV files)
+infra/admin-plane/admin-plane.sh discover    # M1.1: core with its mTLS ingest listener, HR discovery twice, checks, stop
+infra/admin-plane/admin-plane.sh kubernetes-discover   # M1.2: on a running Kind lab: fixtures, identity, denials, four runs, comparison
+infra/admin-plane/admin-plane.sh kubernetes-lifecycle  # M1.2: the full lab lifecycle with the Kind cluster, as CI runs it
+infra/admin-plane/admin-plane.sh status
+infra/admin-plane/admin-plane.sh down        # stops; data is kept
+infra/admin-plane/admin-plane.sh reset       # deletes this lab's data, then up, migrate and seed again
+infra/admin-plane/admin-plane.sh teardown    # stops and deletes this lab's data (secrets are kept)
+infra/admin-plane/admin-plane.sh lifecycle   # the full lab lifecycle with discover, as CI runs it (about 6 minutes once images are pulled)
+```
+
+`reset` and `teardown` print their scope first: the project's containers, networks and named volumes, and the dataset directory. They never use `prune` or global filters.
+
+**Upgrading a lab created by M0.2.** Its admin PostgreSQL volume still contains the retired `identivyr` database, so `verify` reports it. Run `bootstrap` (it creates the three new secrets and keeps the others), then `reset` once. `reset` deletes the lab's data: the Keycloak realm is re-imported, so the initial administrator's first login and TOTP enrolment must be repeated. `.secrets/identivyr_core_db_password` is no longer used and can be deleted.
+
+- The first `up` pulls the two images (about 1.2 GB on disk as reported by Docker Desktop: Keycloak 750 MB, PostgreSQL 433 MB), and takes about 3.5 minutes on the reference host including the pull. Later starts take about 1–2 minutes, because Keycloak rebuilds its server configuration at each start.
+- Secrets are never printed. The initial administrator is `idv-admin`. Its **temporary** password is the content of `infra/admin-plane/.secrets/initial_admin_password`.
+- To rotate all secrets, stop the plane, delete `infra/admin-plane/.secrets/`, run `bootstrap`, then `reset`.
+
+### Startup, failure and recovery of the platform database
+
+- **Order.** `up` starts `platform-db` with the other services and waits for its health check (`pg_isready`). On first start, the init script creates the roles, the database and the schema, and rewrites `pg_hba.conf`. The roles are `identivyr_owner`, `identivyr_migrator` and `identivyr_app`; the access rules are in ADR-035. `migrate` must then run once, and again after each new migration. The core never migrates. At startup it validates the schema and refuses to start if the schema is missing, behind or modified (Flyway validation error in the log).
+- **The database becomes unavailable while the core runs** (stopped, paused, network loss):
+  - readiness (`/actuator/health/readiness`) turns 503 within about 5 s, and liveness stays 200;
+  - admin API calls return 503 with no body, because an operation that cannot be audited is not performed;
+  - authorization denials are still returned as 403 (their audit is best-effort).
+- **Recovery.** Start the database again (`admin-plane.sh up`). The core reconnects by itself, with no restart, and readiness returns to 200.
+- **Integrity problem.** Call the verification endpoint (§4). A `FAILED` report lists the first findings. The ledger is never repaired in place: keep the volume for investigation and record the report. To return to a clean lab, run `reset`, which deletes the ledger.
+- **Credentials.** The runtime password is read from `IDENTIVYR_CORE_SECRETS_DIR` (the file `identivyr_app_db_password`). It is never an environment variable or an argument. A wrong or missing password fails startup with an authentication error and no password in the log.
+
+### Keycloak endpoints
+
+| Purpose | URL |
+| --- | --- |
+| Issuer | `http://localhost:8180/realms/identivyr-admin` |
+| Discovery | `http://localhost:8180/realms/identivyr-admin/.well-known/openid-configuration` |
+| Account console (password and TOTP device management) | `http://localhost:8180/realms/identivyr-admin/account` |
+
+There is no master-realm administrator. Realm changes are made in `infra/admin-plane/keycloak/import/identivyr-admin-realm.json` and applied with `reset`. ADR-033 describes the break-glass procedure.
+
+## 3. Core configuration
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `IDENTIVYR_ADMIN_OIDC_ISSUER_URI` | `http://localhost:8180/realms/identivyr-admin` | Exact expected `iss`. Must use HTTPS unless the host is a loopback name. |
+| `IDENTIVYR_ADMIN_OIDC_JWK_SET_URI` | issuer + `/protocol/openid-connect/certs` | Signing keys. Same transport rule. |
+| `IDENTIVYR_CORE_SECRETS_DIR` | `/run/secrets/identivyr-core` | Directory with the file `identivyr_app_db_password` (Spring config tree). Lab: `infra/admin-plane/.secrets/core-runtime`. |
+| `IDENTIVYR_PLATFORM_DB_HOST`, `IDENTIVYR_PLATFORM_DB_PORT` | `127.0.0.1`, `15432` | Platform database. User `identivyr_app`, database `identivyr`. |
+| `IDENTIVYR_CORE_PORT` | `8080` | HTTP port of the core |
+
+The `migrate` command (`java -jar core-app-*-exec.jar migrate`) reads `IDENTIVYR_PLATFORM_DB_URL` (optional; default `jdbc:postgresql://127.0.0.1:15432/identivyr`) and `IDENTIVYR_MIGRATION_SECRETS_DIR` (the file `identivyr_migrator_db_password`). `admin-plane.sh migrate` sets both.
+
+Audience (`identivyr-core-api`), authorized client (`identivyr-admin-web`), required `acr` (`mfa`), clock skew (30 s) and JWKS timeout (5 s) are fixed in `application.yml`.
+
+The core starts and stays ready while Keycloak is down. Admin API calls then behave as follows (ADR-034, "Key-set availability"):
+
+- tokens signed with a key fetched less than 5 minutes earlier are still validated;
+- otherwise the request fails closed with `503`, and validation recovers by itself when Keycloak is back.
+
+Restart the core to drop its cached keys at once (for example, after removing a compromised realm key).
+
+## 4. Demonstration (E-03a)
+
+1. Start the lab: `bootstrap`, `up`, `migrate`, `seed` and `verify` (§2).
+2. Start the core (in Git Bash on Windows, pass a Windows path, for example `$(cygpath -w infra/admin-plane/.secrets/core-runtime)`):
+   ```bash
+   IDENTIVYR_CORE_SECRETS_DIR=infra/admin-plane/.secrets/core-runtime \
+     java -jar backend/apps/core-app/target/core-app-0.1.0-SNAPSHOT-exec.jar
+   ```
+3. Start the console: `cd frontend && npm ci && npm start`, then open `http://localhost:4200/`. The dev server proxies `/api` to the core on `127.0.0.1:8080`.
+4. Choose **Sign in**. Keycloak shows its login page; the request carries `code_challenge_method=S256` and `acr_values=mfa`. Sign in as `idv-admin` with the temporary password.
+5. Keycloak requires TOTP enrolment. Scan the QR code with an authenticator app (FreeOTP, Google Authenticator, Microsoft Authenticator), or choose "Unable to scan?" to show the key. Enter the code. Keycloak then requires a new password: at least 14 characters, and not the temporary one (the history policy refuses it). No authorization code is issued until both actions are complete.
+6. The console shows the session **as returned by the core API**: user `idv-admin`, role `platform-admin`, authentication level `mfa`, and the token expiry.
+7. **Sign out**, then **Sign in** again: Keycloak asks for the password and then the one-time code.
+
+To check the API directly, without a token:
+
+```bash
+curl -i http://127.0.0.1:8080/api/v1/admin/session
+# 401, no body, WWW-Authenticate: Bearer realm="identivyr-admin-api" (RFC 6750; with a rejected token
+# the challenge adds error="invalid_token", without any description of the failed check)
+```
+
+To return the lab to its initial state: `infra/admin-plane/admin-plane.sh reset`.
+
+### Evidence ledger (M0.3)
+
+Every successful admin API call is recorded before the response: the console's session view writes `admin.session.read`. To read the ledger and verify it, call the two read endpoints with the administrator's access token. Take it from the `Authorization` header of the console's `/api/v1/admin/session` request in the browser's developer tools. The token is valid for 5 minutes; do not paste it anywhere else.
+
+```bash
+TOKEN=...   # the access token, without "Bearer "
+curl -s -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:8080/api/v1/admin/audit-events?limit=10"
+# {"events":[...],"nextAfter":N}: AUDIT records in sequence order, each with every hashed field, prevHash and hash
+curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8080/api/v1/admin/ledger/verification
+# {"status":"VERIFIED","eventCount":N,"lastSequence":N,"lastHash":"...","headSequence":N,"headHash":"...",
+#  "checkpoint":"NOT_PROVIDED","findings":[],"totalFindings":0,"limitations":[...], ...}
+```
+
+- **Checkpoint.** Record the returned `headSequence` and `headHash` somewhere outside the lab. Later, pass it as `?checkpointSequence=N&checkpointHash=...`. A rewrite or a truncation up to that point is then reported as `CHECKPOINT_MISMATCH` or `CHECKPOINT_NOT_FOUND`.
+- **Correlation.** A request with `X-Correlation-Id: demo-1` is recorded under that id, and the response echoes it.
+- **Denial.** `curl -X DELETE` with the same token returns 403. The attempt itself is recorded as `admin.access.denied`. There is no endpoint that changes or deletes events.
+- **Tampering demonstration** (lab only; it breaks the chain until `reset`). As the database superuser, through the container socket:
+
+  ```bash
+  docker compose --project-name identivyr-admin -f infra/admin-plane/compose.yaml exec -u postgres platform-db \
+    psql -d identivyr -c "SET session_replication_role = replica; UPDATE identivyr.ledger_event SET actor_id = 'someone-else' WHERE sequence = 1;"
+  ```
+
+  The verification endpoint then reports `FAILED` with a `HASH_MISMATCH` at sequence 1. Without `session_replication_role`, the same statement is rejected by the append-only trigger, even for the superuser. The report's `limitations` explain what a database superuser can still do undetected.
+
+### Synthetic organization (M0.3)
+
+`seed` writes `organization.json` (source-system fixtures), `ground-truth.json` (evaluation only) and `manifest.json` (hashes and `dataset_id`). To generate other datasets directly:
+
+```bash
+python3 tools/synthetic-org/generate.py generate --seed 42 --output /tmp/org-42
+python3 tools/synthetic-org/generate.py generate --seed 42 --profile small --humans 250 --nhi 120 --output /tmp/org-42b
+python3 tools/synthetic-org/generate.py validate /tmp/org-42
+```
+
+The same seed and configuration always give byte-identical files. Exit status: 0 success, 1 validation failure, 2 invalid configuration (nothing is written). The generator refuses to overwrite a directory that is not one of its own datasets.
+
+### HR discovery over mutual TLS (M1.1)
+
+`discover` demonstrates the M1.1 path end to end with the real runtimes: HR export → read plane (`hr-csv` connector) → mutual TLS → the core's ingest listener → versioned observations in `platform-db`. It:
+
+1. creates the service PKI if needed (`service-pki`): a lab-only EC P-256 CA (90 days) in `.secrets/service-pki/`, the core's server certificate (`spiffe://identivyr.lab/core`) and the read plane's client certificate (`spiffe://identivyr.lab/read-plane/default`), 30 days each, and one trust store per runtime holding the CA only. Store passwords are random files in each runtime's own secrets directory (`.secrets/core-runtime/identivyr_ingest_*`, `.secrets/read-plane/service_*`). keytool reads them from files; they never appear on a command line. Nothing is renewed automatically: delete `.secrets/service-pki/` and run it again to reissue;
+2. exports the HR source of the dataset to `.lab-data/<project>/hr/` (`hr-export`);
+3. starts the core with the ingest listener on `127.0.0.1:18443` (`IDV_LAB_INGEST_PORT`), the allowed client in `.lab-data/<project>/read-plane/core-ingest.yml`;
+4. checks that a TLS client without a certificate is refused and that the admin port does not serve the ingest API;
+5. runs `java -jar read-plane-app-*-exec.jar discover` twice and checks, in the database, that each run is published (complete, bracketed, delivered by the read plane's identity), that every employee, org unit and membership was published with provenance, and that the second, unchanged run added no fact version;
+6. stops the core and checks that no secret and no observed content appear in the logs.
+
+Core settings (all off by default): `IDENTIVYR_INGEST_ENABLED`, `IDENTIVYR_INGEST_ADDRESS` (loopback only, unless `IDENTIVYR_INGEST_LAB_NETWORK_BIND=true` allows one literal RFC 1918 address for a disposable lab network: M1.3, ADR-038 amendment), `IDENTIVYR_INGEST_PORT`, `IDENTIVYR_INGEST_KEYSTORE`, `IDENTIVYR_INGEST_TRUSTSTORE`, the secret files `identivyr_ingest_keystore_password` and `identivyr_ingest_truststore_password` in the core's secrets directory, and the allowed clients as additional configuration (`identivyr.observation-ingest.clients[*].identity` and, per connector instance, its authorization policy since M1.2: `id`, `source`, `connector-type`, `modes`, `grants` (partitions with object and relationship types), `consistency`, `capabilities` and optional `source-identity`; ADR-039 §3). The Kubernetes lab and its commands are described in [the Kubernetes lab](kubernetes-lab.md). Read plane: `IDENTIVYR_READ_PLANE_CONFIG` (a properties file, no secrets) and `IDENTIVYR_READ_PLANE_SECRETS_DIR` (`service_keystore_password`, `service_truststore_password`). Exit status of `discover`: 0 complete, 3 partial, 4 failed, 5 delivery failed (nothing published; the run stays open unless the core closed it `REJECTED` for its source identity, M1.4a), 6 connector contract violation, 2 configuration error. Decisions: ADR-037, ADR-038.
+
+## 5. Container image scan
+
+```bash
+infra/admin-plane/scan-images.sh /path/to/trivy /tmp/image-scan
+```
+
+The script scans every digest-pinned image in `compose.yaml`, and since M1.2 the lab images pinned in `infra/kubernetes-lab/versions.env` (the Kind node image), and writes a full report per image. For a lab image the gate is report-only (CI warning, by Project Owner decision; see the [Kind node image assessment](../security/kind-node-image.md)) only if `infra/admin-plane/lab-image-gate.json` approves its exact digest; any other lab image or digest is gated like a Compose image. Findings and operational failures are kept apart: Trivy's gate and the reconciliation exit 3 for findings, and any other failure (scanner, report generation, validation, reconciliation) fails the job for every image, report-only or not. Everything below applies unchanged to the Compose images. It fails on CRITICAL or HIGH findings that have a fix, unless an exception in `infra/admin-plane/image-exceptions.json` matches them exactly: the image digest, the vulnerability id, the package URL with its version, and the location. Each exception has a classification, a justification, evidence, and an expiry at most 90 days after creation. `image_exceptions.py` validates the file first, generates the Trivy ignore file for each image digest into the report directory, and reconciles the full report. Run its tests with `TRIVY_BIN=/path/to/trivy python3 -m unittest discover -s infra/admin-plane/tests -v`; without `TRIVY_BIN`, only the unit tests run. CI runs it in the "Container image scan" job, with Trivy 0.76.2 verified by checksum (ADR-033). Locally it needs a Trivy binary.
+
+When an image digest changes, validation fails until that image's exceptions are removed or reassessed: a new digest inherits nothing. Rescan, assess each remaining finding as in [the image vulnerability assessment](../security/container-image-findings.md), and submit the new exceptions for approval. Reassess also when the network exposure, a trust boundary or the relevant functionality changes. Exceptions are never renewed automatically. A new or reassessed exception is added as `proposed`: it applies only in review mode (`IDV_EXCEPTIONS_MODE=review`, which CI sets for pull requests and feature branches), and validation fails on `main` until the exception is explicitly accepted with its approval recorded.
+
+## 6. Tests
+
+- `./mvnw verify` in `backend/` runs `KeycloakAdminAuthenticationIT` against a real Keycloak. It needs Docker, and **fails rather than skips** when Docker is unavailable.
+- The Keycloak IT uses the image pinned in `compose.yaml` and the same realm file. It runs in a throwaway container with a test-only master administrator, which it uses to create test users with random passwords and TOTP secrets. It also performs the complete first login of the imported initial administrator.
+- `AdminApiKeyAvailabilityIT` simulates Keycloak outages and key rotation. Its 5-minute cache-expiry case is opt-in: `./mvnw -pl apps/core-app verify -Dit.test=AdminApiKeyAvailabilityIT -Didentivyr.slowTests=true`.
+- The core integration tests start a real platform database through Testcontainers (`PlatformTestDatabase`): the image pinned for `platform-db`, the same init script, the same migration code, and random passwords. They also need Docker and fail rather than skip.
+- Generator tests: `python3 -m unittest discover -s tools/synthetic-org/tests -v`.
+- Observation ingestion (M1.1): `ObservationIngestIT` starts the core with its real mTLS listener, client certificates from a throwaway test CA (`TestServicePki`, keytool) and the real platform database. The read plane's tests (`HrCsvConnectorTest`, `CoreDeliveryTest`, `DiscoverCommandTest`) need Python 3 for real HR exports, and fail rather than skip without it.

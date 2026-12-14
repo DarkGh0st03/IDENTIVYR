@@ -1,0 +1,133 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>io.identivyr</groupId>
+    <artifactId>identivyr-backend</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+    <relativePath>../../pom.xml</relativePath>
+  </parent>
+
+  <artifactId>read-plane-app</artifactId>
+  <name>IDENTIVYR :: read-plane-app</name>
+  <description>Read plane: observation with read-only target credentials (HR, Kubernetes, PostgreSQL, Active Directory).</description>
+
+  <dependencies>
+    <dependency>
+      <groupId>io.identivyr</groupId>
+      <artifactId>connector-spi</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>io.identivyr</groupId>
+      <artifactId>evidence</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>io.identivyr</groupId>
+      <artifactId>security-baseline</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-actuator</artifactId>
+    </dependency>
+    <!--
+      The PostgreSQL JDBC driver, for the PostgreSQL connector only (M1.3, ADR-040 §2, amending ADR-035):
+      it reads the catalogs of a TARGET database with the target's own discovery identity. The read plane
+      never holds platform database credentials and never runs a pool, Spring JDBC or Flyway; the
+      persistence guard below still bans all of those, and an architecture test confines java.sql and
+      org.postgresql to the connector's package.
+    -->
+    <dependency>
+      <groupId>org.postgresql</groupId>
+      <artifactId>postgresql</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.testcontainers</groupId>
+      <artifactId>testcontainers</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>io.identivyr</groupId>
+      <artifactId>test-support</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-test</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-maven-plugin</artifactId>
+        <executions>
+          <execution>
+            <id>repackage</id>
+            <configuration>
+              <!-- Keep the plain jar as the main artifact so architecture-tests can analyse it. -->
+              <classifier>exec</classifier>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-enforcer-plugin</artifactId>
+        <executions>
+          <execution>
+            <id>enforce-module-boundaries</id>
+            <configuration>
+              <rules>
+                <bannedDependencies>
+                  <includes>
+                    <include>io.identivyr:model</include>
+                    <include>io.identivyr:observation</include>
+                    <include>io.identivyr:connector-spi</include>
+                    <include>io.identivyr:evidence</include>
+                    <include>io.identivyr:security-baseline</include>
+                    <include>io.identivyr:test-support</include>
+                  </includes>
+                </bannedDependencies>
+              </rules>
+            </configuration>
+          </execution>
+          <execution>
+            <!--
+              ADR-035 persistence guard, narrowed for this module by ADR-040 §2 (accepted by the Project
+              Owner for M1.3): the PostgreSQL JDBC driver itself (org.postgresql:postgresql) is allowed,
+              because the PostgreSQL connector reads a target's catalogs. Every other part of the
+              persistence stack stays banned here: other org.postgresql artifacts, connection pools,
+              Spring JDBC and Flyway. The boundary probe checks that a pool is still refused.
+            -->
+            <id>enforce-no-persistence</id>
+            <configuration>
+              <rules>
+                <bannedDependencies>
+                  <excludes combine.self="override">
+                    <exclude>org.postgresql:*</exclude>
+                    <exclude>org.flywaydb:*</exclude>
+                    <exclude>com.zaxxer:*</exclude>
+                    <exclude>org.springframework:spring-jdbc</exclude>
+                    <exclude>org.springframework.boot:spring-boot-starter-jdbc</exclude>
+                    <exclude>org.springframework.boot:spring-boot-starter-flyway</exclude>
+                    <exclude>org.springframework.boot:spring-boot-jdbc</exclude>
+                    <exclude>org.springframework.boot:spring-boot-flyway</exclude>
+                  </excludes>
+                  <includes combine.self="override">
+                    <include>org.postgresql:postgresql</include>
+                  </includes>
+                  <message>Only the PostgreSQL JDBC driver is allowed in the read plane, for target discovery; pools, Spring JDBC and Flyway are allowed in the core runtime only (ADR-035, ADR-040).</message>
+                </bannedDependencies>
+              </rules>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+    </plugins>
+  </build>
+</project>

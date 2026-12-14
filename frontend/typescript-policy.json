@@ -1,0 +1,7 @@
+{
+  "description": "TypeScript compatibility policy. Reviewed for the Angular major below; see ADR-031 and .github/dependabot.yml (ignore rule for typescript).",
+  "reviewedForAngularMajor": 22,
+  "angularTypescriptPeerRange": ">=6.0 <6.1",
+  "allowedTypescriptMinor": "6.0",
+  "dependabotIgnoredUpdateTypes": ["version-update:semver-major", "version-update:semver-minor"]
+}

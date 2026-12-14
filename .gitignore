@@ -1,0 +1,54 @@
+# Build output
+target/
+dist/
+out-tsc/
+tmp/
+
+# Dependencies and caches
+node_modules/
+.angular/
+.mvn/wrapper/maven-wrapper.jar
+
+# Test and coverage output
+coverage/
+*.log
+
+# Local configuration and secrets: never commit
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.jks
+
+# E-01 raw measurement runs (summaries are committed under docs/)
+measurements/raw/
+
+# IDEs and OS files
+.idea/
+*.iml
+.vscode/*
+!.vscode/extensions.json
+.DS_Store
+Thumbs.db
+
+# Admin plane local secrets (infra/admin-plane/admin-plane.sh bootstrap)
+infra/admin-plane/.secrets/
+
+# M0 lab data (infra/admin-plane/admin-plane.sh seed): generated, never committed
+.lab-data/
+
+# E-02a experiment local secrets
+infra/experiments/e02a-samba-ad/.secrets/
+
+# M1.3 lab local secrets (target PKI, provisioning material): never committed
+infra/postgresql-lab/.secrets/
+infra/active-directory-lab/.secrets/
+
+# Python bytecode (generator and lab tools)
+__pycache__/
+*.pyc
+
+# Kubernetes lab credentials (infra/kubernetes-lab/kubernetes-lab.sh bootstrap): the lab cluster's admin kubeconfig
+infra/kubernetes-lab/.secrets/

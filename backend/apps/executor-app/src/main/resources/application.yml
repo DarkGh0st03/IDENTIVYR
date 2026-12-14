@@ -1,0 +1,32 @@
+# identivyr-executor configuration.
+# No secrets belong in this file. Override values with environment variables (see
+# docs/08-engineering/configuration.md); Spring Boot relaxed binding maps, for example,
+# SERVER_PORT to server.port.
+spring:
+  application:
+    name: identivyr-executor
+  main:
+    banner-mode: "off"
+
+server:
+  # Loopback by default; container and lab profiles must opt in to wider exposure explicitly.
+  address: ${IDENTIVYR_BIND_ADDRESS:127.0.0.1}
+  port: ${IDENTIVYR_EXECUTOR_PORT:8082}
+  error:
+    include-message: never
+    include-stacktrace: never
+    include-binding-errors: never
+    whitelabel:
+      enabled: false
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
+      show-components: never
+      probes:
+        enabled: true

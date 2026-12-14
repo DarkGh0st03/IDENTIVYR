@@ -1,0 +1,39 @@
+<header class="shell-header">
+  <h1>{{ productName }}</h1>
+  <p class="tagline">{{ tagline }}</p>
+</header>
+<main class="shell-main">
+  <p class="stage" data-testid="build-stage">{{ buildStage }}</p>
+
+  @if (auth.error(); as error) {
+    <p class="alert" role="alert" data-testid="auth-error">{{ error }}</p>
+  }
+
+  @if (auth.signedIn()) {
+    <section aria-labelledby="session-heading">
+      <h2 id="session-heading">Administrative session</h2>
+      @if (sessionError(); as error) {
+        <p class="alert" role="alert" data-testid="session-error">{{ error }}</p>
+      } @else if (session.hasValue()) {
+        <dl class="session" data-testid="admin-session">
+          <dt>User</dt>
+          <dd data-testid="session-username">{{ session.value().username }}</dd>
+          <dt>Subject</dt>
+          <dd>{{ session.value().subject }}</dd>
+          <dt>Roles</dt>
+          <dd data-testid="session-roles">{{ session.value().roles.join(', ') }}</dd>
+          <dt>Authentication level</dt>
+          <dd data-testid="session-acr">{{ session.value().authenticationLevel }}</dd>
+          <dt>Token expires</dt>
+          <dd>{{ session.value().expiresAt }}</dd>
+        </dl>
+      } @else {
+        <p>Loading the session from the core API…</p>
+      }
+      <button type="button" data-testid="sign-out" (click)="signOut()">Sign out</button>
+    </section>
+  } @else {
+    <p>Administrators sign in with a password and a one-time code from an authenticator app.</p>
+    <button type="button" data-testid="sign-in" (click)="signIn()">Sign in</button>
+  }
+</main>

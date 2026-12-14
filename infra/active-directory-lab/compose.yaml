@@ -1,0 +1,33 @@
+# IDENTIVYR M1.3 lab: the Samba AD target of Active Directory discovery (ad-lab.sh creates and runs it).
+# No published port: the read plane reaches the DC only from a container on this network (ADR-040 §5).
+# The network alias idv-ad-wrongname is not in the DC's certificate; it exists to prove that discovery
+# verifies the DC's name.
+services:
+  dc:
+    build: .
+    image: identivyr-ad-dc:m1.3
+    hostname: dc1
+    domainname: lab.identivyr.test
+    networks:
+      target:
+        aliases: [dc1.lab.identivyr.test, idv-ad-wrongname]
+    volumes:
+      - ad-data:/var/lib/samba
+      - ${IDV_AD_SECRET_DIR}:/run/idv:ro
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, FSETID, KILL, SETGID, SETUID, NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 768m
+    cpus: 1
+    pids_limit: 512
+    healthcheck:
+      test: ["CMD-SHELL", "ldbsearch -H /var/lib/samba/private/sam.ldb -s base -b '' highestCommittedUSN >/dev/null 2>&1 && grep -q 'winbindd' /proc/*/comm 2>/dev/null"]
+      interval: 5s
+      timeout: 10s
+      retries: 60
+      start_period: 30s
+networks:
+  target:
+    name: ${IDV_AD_NETWORK}
+volumes:
+  ad-data: {}

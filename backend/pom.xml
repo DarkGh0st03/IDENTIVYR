@@ -1,0 +1,290 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-starter-parent</artifactId>
+    <version>4.2.0</version>
+    <relativePath/>
+  </parent>
+
+  <groupId>io.identivyr</groupId>
+  <artifactId>identivyr-backend</artifactId>
+  <version>0.1.0-SNAPSHOT</version>
+  <packaging>pom</packaging>
+
+  <name>IDENTIVYR backend</name>
+  <description>Unified Human and Non-Human Identity Security Platform: backend reactor.</description>
+
+  <properties>
+    <!-- Version line: docs/05-architecture-design/adr/ADR-031-m0-technology-version-line.md -->
+    <java.version>25</java.version>
+    <maven.minimum.version>3.9.9</maven.minimum.version>
+    <archunit.version>1.5.1</archunit.version>
+    <!-- Reproducible builds: fixed archive entry and SBOM timestamps. Bump on release. -->
+    <project.build.outputTimestamp>2026-12-07T00:00:00Z</project.build.outputTimestamp>
+  </properties>
+
+  <modules>
+    <!-- Domain modules: framework-free contracts. -->
+    <module>modules/model</module>
+    <module>modules/observation</module>
+    <module>modules/connector-spi</module>
+    <module>modules/access</module>
+    <module>modules/governance</module>
+    <module>modules/approval</module>
+    <module>modules/remediation</module>
+    <module>modules/evidence</module>
+    <module>modules/authz</module>
+    <!-- Platform modules shared by runtimes. -->
+    <module>platform/security-baseline</module>
+    <module>platform/test-support</module>
+    <!-- Runtimes: one process per trust boundary. -->
+    <module>apps/core-app</module>
+    <module>apps/read-plane-app</module>
+    <module>apps/executor-app</module>
+    <module>apps/approval-authority-app</module>
+    <!-- Boundary verification. -->
+    <module>architecture-tests</module>
+  </modules>
+
+  <dependencyManagement>
+    <dependencies>
+      <dependency>
+        <groupId>io.identivyr</groupId>
+        <artifactId>model</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.identivyr</groupId>
+        <artifactId>observation</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.identivyr</groupId>
+        <artifactId>connector-spi</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.identivyr</groupId>
+        <artifactId>access</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.identivyr</groupId>
+        <artifactId>governance</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.identivyr</groupId>
+        <artifactId>approval</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.identivyr</groupId>
+        <artifactId>remediation</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.identivyr</groupId>
+        <artifactId>evidence</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.identivyr</groupId>
+        <artifactId>authz</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.identivyr</groupId>
+        <artifactId>security-baseline</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.identivyr</groupId>
+        <artifactId>test-support</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.identivyr</groupId>
+        <artifactId>core-app</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.identivyr</groupId>
+        <artifactId>read-plane-app</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.identivyr</groupId>
+        <artifactId>executor-app</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.identivyr</groupId>
+        <artifactId>approval-authority-app</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.tngtech.archunit</groupId>
+        <artifactId>archunit-junit5</artifactId>
+        <version>${archunit.version}</version>
+      </dependency>
+    </dependencies>
+  </dependencyManagement>
+
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-enforcer-plugin</artifactId>
+        <executions>
+          <execution>
+            <id>enforce-toolchain</id>
+            <goals>
+              <goal>enforce</goal>
+            </goals>
+            <configuration>
+              <rules>
+                <requireJavaVersion>
+                  <version>[${java.version},)</version>
+                </requireJavaVersion>
+                <requireMavenVersion>
+                  <version>[${maven.minimum.version},)</version>
+                </requireMavenVersion>
+                <banDuplicatePomDependencyVersions/>
+              </rules>
+            </configuration>
+          </execution>
+          <execution>
+            <!--
+              Module boundaries, secure by default: no module may depend on any other IDENTIVYR
+              module (directly or transitively, any scope) unless its own POM whitelists it in an
+              execution with this id. Graph: docs/05-architecture-design/adr/ADR-032-module-structure-and-boundary-enforcement.md
+            -->
+            <id>enforce-module-boundaries</id>
+            <goals>
+              <goal>enforce</goal>
+            </goals>
+            <configuration>
+              <rules>
+                <bannedDependencies>
+                  <excludes>
+                    <exclude>io.identivyr:*</exclude>
+                  </excludes>
+                  <message>Illegal IDENTIVYR module dependency. Allowed dependencies are declared per module (ADR-032).</message>
+                </bannedDependencies>
+              </rules>
+            </configuration>
+          </execution>
+          <execution>
+            <!--
+              Token authentication stack, secure by default: only the core runtime accepts administrative
+              access tokens in M0.2 (ADR-034). Every other module, including the read plane, executor and
+              Approval Authority, must not even have the OAuth 2.0 / JOSE libraries on its classpath. A
+              module that needs them opts out explicitly by skipping this execution, with a justification.
+            -->
+            <id>enforce-no-token-authentication</id>
+            <goals>
+              <goal>enforce</goal>
+            </goals>
+            <configuration>
+              <rules>
+                <bannedDependencies>
+                  <excludes>
+                    <exclude>org.springframework.security:spring-security-oauth2-*</exclude>
+                    <exclude>org.springframework.boot:spring-boot-starter-*oauth2*</exclude>
+                    <exclude>org.springframework.boot:spring-boot-security-oauth2*</exclude>
+                    <exclude>com.nimbusds:*</exclude>
+                  </excludes>
+                  <message>OAuth 2.0 / JOSE libraries are allowed in the core runtime only (ADR-034).</message>
+                </bannedDependencies>
+              </rules>
+            </configuration>
+          </execution>
+          <execution>
+            <!--
+              Persistence stack, secure by default: only the core runtime connects to the platform
+              database in M0.3 (ADR-035). Every other module must not have a JDBC driver, a connection
+              pool, Spring JDBC or Flyway on its classpath. A module that needs them opts out
+              explicitly by skipping this execution, with a justification.
+            -->
+            <id>enforce-no-persistence</id>
+            <goals>
+              <goal>enforce</goal>
+            </goals>
+            <configuration>
+              <rules>
+                <bannedDependencies>
+                  <excludes>
+                    <exclude>org.postgresql:*</exclude>
+                    <exclude>org.flywaydb:*</exclude>
+                    <exclude>com.zaxxer:*</exclude>
+                    <exclude>org.springframework:spring-jdbc</exclude>
+                    <exclude>org.springframework.boot:spring-boot-starter-jdbc</exclude>
+                    <exclude>org.springframework.boot:spring-boot-starter-flyway</exclude>
+                    <exclude>org.springframework.boot:spring-boot-jdbc</exclude>
+                    <exclude>org.springframework.boot:spring-boot-flyway</exclude>
+                  </excludes>
+                  <message>JDBC, connection pools and Flyway are allowed in the core runtime only (ADR-035).</message>
+                </bannedDependencies>
+              </rules>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-failsafe-plugin</artifactId>
+      </plugin>
+      <plugin>
+        <groupId>org.cyclonedx</groupId>
+        <artifactId>cyclonedx-maven-plugin</artifactId>
+        <inherited>false</inherited>
+        <executions>
+          <execution>
+            <!-- Spring Boot's default execution embeds an SBOM for the actuator endpoint; not used here. -->
+            <id>default</id>
+            <phase>none</phase>
+          </execution>
+          <execution>
+            <id>repository-sbom</id>
+            <phase>verify</phase>
+            <goals>
+              <goal>makeAggregateBom</goal>
+            </goals>
+            <configuration>
+              <projectType>application</projectType>
+              <outputFormat>json</outputFormat>
+              <outputName>identivyr-backend.cdx</outputName>
+              <includeTestScope>false</includeTestScope>
+              <!-- Test-only reactor modules are not shipped. -->
+              <excludeArtifactId>test-support,architecture-tests</excludeArtifactId>
+            </configuration>
+          </execution>
+          <execution>
+            <!--
+              Build SBOM: every scope, including test and build-only modules. Not shipped; used as
+              the input of the CI vulnerability scan so that test libraries are scanned too.
+            -->
+            <id>build-sbom</id>
+            <phase>verify</phase>
+            <goals>
+              <goal>makeAggregateBom</goal>
+            </goals>
+            <configuration>
+              <projectType>application</projectType>
+              <outputFormat>json</outputFormat>
+              <outputName>identivyr-backend-build.cdx</outputName>
+              <includeTestScope>true</includeTestScope>
+              <skipAttach>true</skipAttach>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+    </plugins>
+  </build>
+</project>

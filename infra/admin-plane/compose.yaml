@@ -1,0 +1,176 @@
+# IDENTIVYR M0 lab: admin plane (admin PostgreSQL, admin Keycloak) and platform database.
+#
+# Decisions: docs/05-architecture-design/adr/ADR-033-admin-plane-infrastructure.md (amended in M0.3)
+#            docs/05-architecture-design/adr/ADR-035-platform-persistence-and-evidence-ledger.md
+# Usage:     infra/admin-plane/admin-plane.sh help
+#
+# - Images are official and pinned by multi-architecture index digest.
+# - Secrets are files under ./.secrets (git-ignored, created by `admin-plane.sh bootstrap`), mounted
+#   at /run/secrets. No secret is passed as an environment variable in this file, so `docker inspect`
+#   does not reveal any.
+# - The admin PostgreSQL (Keycloak's database) is reachable only on an internal network: it has no
+#   published port and no egress.
+# - The platform database (platform-db) is a separate PostgreSQL server for the IDENTIVYR core. It is
+#   published on the loopback interface only, because the core runs on the host. It accepts TCP logins
+#   only for the identivyr database and only from the migration and runtime roles; the superuser can
+#   log in only through the Unix socket inside the container. It shares no network with Keycloak.
+# - Keycloak publishes its HTTP port on the loopback interface only. Its management port (health) is
+#   not published.
+# - No Keycloak master-realm administrator is created. The admin realm is configuration as code,
+#   imported on first start. See ADR-033 for the break-glass procedure.
+name: identivyr-admin
+
+services:
+  postgres:
+    image: postgres:18.7-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_DB: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_superuser_password
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    secrets:
+      - postgres_superuser_password
+      - keycloak_db_password
+    volumes:
+      - pg-data:/var/lib/postgresql
+      - ./postgres/initdb:/docker-entrypoint-initdb.d:ro
+    networks:
+      - admin-db
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      # Needed by the official entrypoint to prepare the data directory and drop to the postgres user.
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    mem_limit: 512m
+    healthcheck:
+      # TCP check: the init-time server listens on the Unix socket only, so the service is healthy
+      # only once initialization has finished and the real server accepts TCP connections.
+      test: ["CMD", "pg_isready", "--host=127.0.0.1", "--username=postgres", "--dbname=postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 10s
+
+  platform-db:
+    # Same pinned image as the admin PostgreSQL: one image to patch and one set of reviewed findings.
+    image: postgres:18.7-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_DB: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/platform_db_superuser_password
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    secrets:
+      - platform_db_superuser_password
+      - identivyr_migrator_db_password
+      - identivyr_app_db_password
+    volumes:
+      - platform-pg-data:/var/lib/postgresql
+      - ./platform-db/initdb:/docker-entrypoint-initdb.d:ro
+    ports:
+      # Loopback only. Never publish on 0.0.0.0: the lab database is for processes on this machine.
+      - "127.0.0.1:15432:5432"
+    networks:
+      - platform-db
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD", "pg_isready", "--host=127.0.0.1", "--username=postgres", "--dbname=identivyr"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 10s
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.2@sha256:b12c63c23040beff917078db3d32acfefae21383dc96362cd4b47dd7a9e3ec43
+    entrypoint: ["/bin/bash", "/opt/identivyr/start-keycloak.sh"]
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
+      KC_DB_USERNAME: keycloak
+      # Fixed issuer: http://localhost:8180/realms/identivyr-admin
+      KC_HOSTNAME: http://localhost:8180
+      KC_HOSTNAME_STRICT: "true"
+      KC_HTTP_ENABLED: "true"
+      KC_HTTP_PORT: "8080"
+      KC_HEALTH_ENABLED: "true"
+      KC_METRICS_ENABLED: "false"
+      KC_FEATURES_DISABLED: impersonation,kerberos,device-flow,ciba
+      KC_LOG_LEVEL: info
+    secrets:
+      - keycloak_db_password
+      - initial_admin_password
+    volumes:
+      - ./keycloak/start-keycloak.sh:/opt/identivyr/start-keycloak.sh:ro
+      - ./keycloak/import:/opt/keycloak/data/import:ro
+    ports:
+      - "127.0.0.1:8180:8080"
+    networks:
+      - admin-db
+      - admin-edge
+    depends_on:
+      postgres:
+        condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 1536m
+    healthcheck:
+      # The image has no curl or wget: speak HTTP over a bash /dev/tcp socket to the management port.
+      test:
+        - CMD
+        - /bin/bash
+        - -c
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/9000 &&
+          printf 'GET /health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3 &&
+          IFS= read -r status <&3 && [[ "$$status" == *" 200 "* ]]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+
+secrets:
+  postgres_superuser_password:
+    file: ./.secrets/postgres_superuser_password
+  keycloak_db_password:
+    file: ./.secrets/keycloak_db_password
+  initial_admin_password:
+    file: ./.secrets/initial_admin_password
+  platform_db_superuser_password:
+    file: ./.secrets/platform_db_superuser_password
+  # One directory per process, so that each process can be given its own credential only:
+  # the migration step reads core-migration/, the core runtime reads core-runtime/.
+  identivyr_migrator_db_password:
+    file: ./.secrets/core-migration/identivyr_migrator_db_password
+  identivyr_app_db_password:
+    file: ./.secrets/core-runtime/identivyr_app_db_password
+
+networks:
+  # No external connectivity and no published ports: database traffic stays between the services.
+  admin-db:
+    internal: true
+  # Carries only the loopback-published Keycloak port.
+  admin-edge: {}
+  # Platform database only. Not internal, because Docker publishes ports only from non-internal
+  # networks; the database itself never opens outbound connections.
+  platform-db: {}
+
+volumes:
+  pg-data: {}
+  platform-pg-data: {}

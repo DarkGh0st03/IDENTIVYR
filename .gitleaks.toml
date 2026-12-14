@@ -1,0 +1,5 @@
+# Gitleaks configuration: default rule set, no allowlisted secrets or patterns. Individual
+# historical false positives are suppressed by exact fingerprint in .gitleaksignore.
+# Any future allowlist entry needs a justification in the pull request that adds it.
+[extend]
+useDefault = true

@@ -1,0 +1,240 @@
+package io.identivyr.app.core.persistence;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.SQLException;
+import java.sql.Statement;
+import org.flywaydb.core.Flyway;
+import org.flywaydb.core.api.exception.FlywayValidateException;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+/**
+ * Platform database: migrations, role separation and the database-level append-only rules, on a
+ * real PostgreSQL initialized like the lab's platform-db (ADR-035; SR-030, ST24).
+ */
+class PlatformDatabaseIT {
+
+    private static final PlatformTestDatabase DB = PlatformTestDatabase.dedicated();
+
+    @AfterAll
+    static void stop() {
+        DB.close();
+    }
+
+    private static String sqlState(ThrowingSql sql) {
+        try {
+            sql.run();
+        } catch (SQLException e) {
+            return e.getSQLState();
+        }
+        throw new AssertionError("statement was accepted");
+    }
+
+    @FunctionalInterface
+    interface ThrowingSql {
+        void run() throws SQLException;
+    }
+
+    private static void execute(Connection connection, String sql) throws SQLException {
+        try (Statement statement = connection.createStatement()) {
+            statement.execute(sql);
+        }
+    }
+
+    // --- Migrations ---------------------------------------------------------------------------
+
+    @Test
+    @DisplayName("V5: the five partition constraints are one pattern, and it accepts exactly the names Partition accepts")
+    void partitionConstraintsMirrorThePartitionPattern() {
+        // The same regular expression on every table that stores a partition.
+        assertThat(DB.superuser("SELECT count(DISTINCT substring(pg_get_constraintdef(oid) from '~ ''([^'']+)''')) || ' '"
+                + " || count(*) FROM pg_constraint WHERE conname IN ('observation_coverage_partition_ck',"
+                + " 'object_observation_partition_ck', 'relationship_observation_partition_ck', 'source_object_partition_ck',"
+                + " 'source_relationship_partition_ck')")).isEqualTo("1 5");
+        java.util.List<String> samples = java.util.List.of("source", "cluster", "namespace:payments", "database:app",
+                "database:_x9", "schema:app.public", "schema:finance_db.ledger", "subtree:dc=lab,dc=identivyr,dc=test",
+                "subtree:ou=domain controllers,dc=lab,dc=test", "subtree:cn=users,dc=lab", "subtree:ou=a_b-c,dc=x",
+                "", "Source", "namespace:Payments", "database:App", "database:a-b", "database:" + "a".repeat(64),
+                "schema:app", "schema:app.Public", "schema:app.public.x", "subtree:DC=lab", "subtree:dc=lab, dc=test",
+                "subtree:o=lab", "subtree:ou= x,dc=lab", "subtree:ou=x ,dc=lab", "subtree:ou=a\\,b", "subtree:dc=lab,",
+                "subtree:" + "dc=a,".repeat(15) + "dc=b", "subtree:" + "dc=a,".repeat(16) + "dc=b", "cluster:x");
+        StringBuilder expected = new StringBuilder();
+        StringBuilder sql = new StringBuilder("SELECT string_agg((v ~ (SELECT substring(pg_get_constraintdef(oid) from '~ ''([^'']+)''')"
+                + " FROM pg_constraint WHERE conname = 'source_object_partition_ck'))::text, ',' ORDER BY n) FROM (VALUES ");
+        for (int i = 0; i < samples.size(); i++) {
+            boolean valid;
+            try {
+                new io.identivyr.observation.Partition(samples.get(i));
+                valid = true;
+            } catch (io.identivyr.observation.InvalidObservationException e) {
+                valid = false;
+            }
+            expected.append(i == 0 ? "" : ",").append(valid);
+            sql.append(i == 0 ? "" : ", ").append("(").append(i).append(", '").append(samples.get(i).replace("'", "''")).append("')");
+        }
+        sql.append(") AS s(n, v)");
+        assertThat(DB.superuser(sql.toString())).isEqualTo(expected.toString());
+        assertThat(expected.toString()).contains("true").contains("false");
+    }
+
+    @Test
+    @DisplayName("V6: the runtime role may set the run lifecycle columns, never the run's identity, never delete; publication triggers exist")
+    void runLifecyclePrivileges() {
+        String updatable = DB.superuser("SELECT string_agg(column_name, ',' ORDER BY column_name COLLATE \"C\") FROM information_schema.columns"
+                + " WHERE table_schema = 'identivyr' AND table_name = 'observation_run'"
+                + " AND has_column_privilege('identivyr_app', 'identivyr.observation_run', column_name, 'UPDATE')");
+        assertThat(updatable).isEqualTo("batch_count,claimed_source_identity,close_event_id,close_reason,closed_at,closed_by,"
+                + "completion_digest,consistency,expected_source_identity,finished_at,last_activity_at,next_cursor,object_count,"
+                + "outcome,rejection_basis,relationship_count,source_identity,source_version,status");
+        assertThat(DB.superuser("SELECT has_table_privilege('identivyr_app', 'identivyr.observation_run', 'DELETE')"
+                + " OR has_table_privilege('identivyr_app', 'identivyr.observation_run', 'TRUNCATE')"
+                + " OR has_table_privilege('identivyr_app', 'identivyr.ledger_event', 'UPDATE')")).isEqualTo("f");
+        assertThat(DB.superuser("SELECT string_agg(tgname, ',' ORDER BY tgname COLLATE \"C\") FROM pg_trigger WHERE tgname LIKE '%published_by_%'"
+                + " AND tgdeferrable AND tginitdeferred")).isEqualTo("observation_coverage_published_by_closed_run,"
+                + "source_object_published_by_published_run,source_object_version_published_by_published_run,"
+                + "source_relationship_published_by_published_run");
+    }
+
+    @Test
+    @DisplayName("Migrations are versioned, applied once, and owned by the owner role, not the login roles")
+    void migrationsAreAppliedAndOwned() {
+        assertThat(DB.superuser("SELECT string_agg(version || ':' || success::int, ',' ORDER BY installed_rank) FROM identivyr.flyway_schema_history"))
+                .isEqualTo("1:1,2:1,3:1,4:1,5:1,6:1");
+        assertThat(DB.superuser("SELECT string_agg(DISTINCT pg_get_userbyid(relowner), ',') FROM pg_class WHERE relnamespace = 'identivyr'::regnamespace"))
+                .isEqualTo("identivyr_owner");
+        assertThat(DB.superuser("SELECT string_agg(DISTINCT pg_get_userbyid(proowner), ',') FROM pg_proc WHERE pronamespace = 'identivyr'::regnamespace"))
+                .isEqualTo("identivyr_owner");
+        assertThat(PlatformDatabaseMigration.migrate(DB.jdbcUrl(), DB.migratorPassword()).migrationsExecuted)
+                .as("re-running migrate is a no-op").isZero();
+    }
+
+    @Test
+    @DisplayName("The runtime role validates the schema, and refuses one with pending migrations")
+    void runtimeValidationRejectsPendingMigrations() {
+        Flyway current = Flyway.configure().dataSource(DB.jdbcUrl(), "identivyr_app", DB.appPassword())
+                .schemas("identivyr").defaultSchema("identivyr").createSchemas(false)
+                .locations(PlatformDatabaseMigration.LOCATION).load();
+        current.validate();
+
+        Flyway newer = Flyway.configure().dataSource(DB.jdbcUrl(), "identivyr_app", DB.appPassword())
+                .schemas("identivyr").defaultSchema("identivyr").createSchemas(false)
+                .locations(PlatformDatabaseMigration.LOCATION, "classpath:db/pending").load();
+        assertThatThrownBy(newer::validate).isInstanceOf(FlywayValidateException.class);
+    }
+
+    @Test
+    @DisplayName("The runtime role cannot migrate: it cannot create objects in the schema")
+    void runtimeRoleCannotChangeTheSchema() throws SQLException {
+        try (Connection app = DB.app()) {
+            assertThat(sqlState(() -> execute(app, "CREATE TABLE identivyr.intruder (id int)"))).isEqualTo("42501");
+            assertThat(sqlState(() -> execute(app, "CREATE SCHEMA intruder"))).isEqualTo("42501");
+            assertThat(sqlState(() -> execute(app, "ALTER TABLE identivyr.ledger_event DISABLE TRIGGER ALL"))).isEqualTo("42501");
+            assertThat(sqlState(() -> execute(app, "SET ROLE identivyr_owner"))).isEqualTo("42501");
+        }
+    }
+
+    // --- Roles and client authentication -------------------------------------------------------
+
+    @Test
+    @DisplayName("No application role is a superuser or can create roles or databases; the owner cannot log in")
+    void rolesHaveNoAdministrativeRights() {
+        assertThat(DB.superuser("SELECT string_agg(rolname || ':' || concat(rolsuper::int, rolcreaterole::int, rolcreatedb::int, rolreplication::int, rolbypassrls::int, rolcanlogin::int), ',' ORDER BY rolname) "
+                + "FROM pg_roles WHERE rolname LIKE 'identivyr%'"))
+                .isEqualTo("identivyr_app:000001,identivyr_migrator:000001,identivyr_owner:000000");
+    }
+
+    @Test
+    @DisplayName("Over TCP, the superuser is rejected and the application roles reach the identivyr database only")
+    void clientAuthenticationIsRestricted() {
+        assertThatThrownBy(() -> DriverManager.getConnection(DB.jdbcUrl("postgres"), "postgres", DB.superuserPassword()).close())
+                .isInstanceOf(SQLException.class).hasMessageContaining("pg_hba.conf rejects");
+        assertThatThrownBy(() -> DriverManager.getConnection(DB.jdbcUrl(), "postgres", DB.superuserPassword()).close())
+                .isInstanceOf(SQLException.class).hasMessageContaining("pg_hba.conf rejects");
+        assertThatThrownBy(() -> DriverManager.getConnection(DB.jdbcUrl("postgres"), "identivyr_app", DB.appPassword()).close())
+                .isInstanceOf(SQLException.class).hasMessageContaining("pg_hba.conf rejects");
+        assertThatThrownBy(() -> DriverManager.getConnection(DB.jdbcUrl(), "identivyr_app", "wrong-password").close())
+                .isInstanceOf(SQLException.class).hasMessageContaining("password authentication failed");
+    }
+
+    // --- Append-only rules (SR-030, ST24) ------------------------------------------------------
+
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(strings = {
+        "UPDATE identivyr.ledger_event SET outcome = 'SUCCESS'",
+        "DELETE FROM identivyr.ledger_event",
+        "TRUNCATE identivyr.ledger_event",
+        "UPDATE identivyr.ledger_head SET last_sequence = 0",
+        "DELETE FROM identivyr.ledger_head",
+        "TRUNCATE identivyr.ledger_head",
+        "INSERT INTO identivyr.ledger_head VALUES (2, 0, decode(repeat('00', 32), 'hex'))"})
+    @DisplayName("ST24: the runtime role has no privilege to modify, delete or truncate the ledger")
+    void runtimeRoleCannotModifyTheLedger(String sql) throws SQLException {
+        try (Connection app = DB.app()) {
+            assertThat(sqlState(() -> execute(app, sql))).isEqualTo("42501");
+            assertThat(DB.superuser("SELECT has_table_privilege('identivyr_app', 'identivyr.ledger_event', 'UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')"))
+                    .isEqualTo("f");
+        }
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(strings = {
+        "UPDATE identivyr.ledger_event SET outcome = 'SUCCESS'",
+        "DELETE FROM identivyr.ledger_event",
+        "TRUNCATE identivyr.ledger_event",
+        "UPDATE identivyr.ledger_head SET last_sequence = 0",
+        "DELETE FROM identivyr.ledger_head",
+        "TRUNCATE identivyr.ledger_head"})
+    @DisplayName("The append-only triggers reject modification even for the owner role")
+    void ownerCannotModifyTheLedgerThroughNormalStatements(String sql) throws SQLException {
+        seedOneEvent();
+        try (Connection migrator = DB.migrator()) {
+            execute(migrator, "SET ROLE identivyr_owner");
+            assertThatThrownBy(() -> execute(migrator, sql))
+                    .isInstanceOf(SQLException.class)
+                    .hasMessageContaining("not allowed")
+                    .satisfies(e -> assertThat(((SQLException) e).getSQLState()).isEqualTo("42501"));
+        }
+    }
+
+    @Test
+    @DisplayName("Direct inserts must continue the chain: wrong sequence or previous hash are rejected")
+    void insertsMustContinueTheChain() throws SQLException {
+        seedOneEvent();
+        String head = DB.superuser("SELECT last_sequence || ':' || encode(last_hash, 'hex') FROM identivyr.ledger_head");
+        long next = Long.parseLong(head.substring(0, head.indexOf(':'))) + 1;
+        String goodPrev = "decode('" + head.substring(head.indexOf(':') + 1) + "', 'hex')";
+        try (Connection app = DB.app()) {
+            assertThat(sqlState(() -> execute(app, insert(next + 1, goodPrev, "'{}'")))).isEqualTo("23000");
+            assertThat(sqlState(() -> execute(app, insert(next, "decode(repeat('ab', 32), 'hex')", "'{}'")))).isEqualTo("23000");
+            assertThat(sqlState(() -> execute(app, insert(next, goodPrev,
+                    "'{}'", "ARRAY['00000000-0000-4000-8000-00000000dead']::uuid[]")))).isEqualTo("23503");
+            assertThat(sqlState(() -> execute(app, insert(next, goodPrev, "'not json'")))).isEqualTo("23514");
+        }
+        assertThat(DB.superuser("SELECT last_sequence FROM identivyr.ledger_head")).isEqualTo(String.valueOf(next - 1));
+    }
+
+    private static void seedOneEvent() {
+        if ("0".equals(DB.superuser("SELECT count(*) FROM identivyr.ledger_event"))) {
+            new JdbcLedger(new SingleConnectionDataSource(DB)).append(LedgerTestEvents.draft(1));
+        }
+    }
+
+    private static String insert(long sequence, String prevHash, String payload) {
+        return insert(sequence, prevHash, payload, "'{}'::uuid[]");
+    }
+
+    private static String insert(long sequence, String prevHash, String payload, String related) {
+        return "INSERT INTO identivyr.ledger_event (sequence, event_id, record_class, event_type, schema_version, occurred_at, "
+                + "actor_type, actor_id, correlation_id, source_component, source_channel, outcome, payload, related_event_ids, "
+                + "hash_version, prev_hash, hash) VALUES (" + sequence + ", gen_random_uuid(), 'AUDIT', 'test.direct', 1, now(), "
+                + "'SYSTEM', 'test', 'c1', 'identivyr-core', 'test', 'SUCCESS', " + payload + ", " + related + ", 1, " + prevHash
+                + ", decode(repeat('cd', 32), 'hex'))";
+    }
+}

@@ -1,0 +1,103 @@
+# identivyr-core configuration.
+# No secrets belong in this file. Override values with environment variables (see
+# docs/08-engineering/configuration.md); Spring Boot relaxed binding maps, for example,
+# SERVER_PORT to server.port.
+spring:
+  application:
+    name: identivyr-core
+  main:
+    banner-mode: "off"
+  config:
+    # Credentials are files, one per property, in a directory readable by the core only
+    # (Spring config tree). The runtime directory holds identivyr_app_db_password; the lab
+    # script points IDENTIVYR_CORE_SECRETS_DIR at infra/admin-plane/.secrets/core-runtime.
+    import: "optional:configtree:${IDENTIVYR_CORE_SECRETS_DIR:/run/secrets/identivyr-core}/"
+  # Platform database (ADR-035). The core connects as identivyr_app, which can read and append to
+  # the ledger and nothing else. Without a reachable, migrated database the core does not start.
+  datasource:
+    url: jdbc:postgresql://${IDENTIVYR_PLATFORM_DB_HOST:127.0.0.1}:${IDENTIVYR_PLATFORM_DB_PORT:15432}/identivyr?ApplicationName=identivyr-core&connectTimeout=5&socketTimeout=30&tcpKeepAlive=true
+    username: identivyr_app
+    password: ${identivyr_app_db_password:}
+    hikari:
+      pool-name: identivyr-platform-db
+      maximum-pool-size: 5
+      minimum-idle: 1
+      # Fail fast during an outage: an admin request waits at most this long for a connection, then
+      # fails closed with 503.
+      connection-timeout: 5000
+      validation-timeout: 3000
+  flyway:
+    # Validate only (PersistenceConfiguration): the runtime role cannot migrate.
+    schemas: identivyr
+    default-schema: identivyr
+    create-schemas: false
+    clean-disabled: true
+    baseline-on-migrate: false
+    locations: classpath:db/migration
+
+server:
+  # Loopback by default; container and lab profiles must opt in to wider exposure explicitly.
+  address: ${IDENTIVYR_BIND_ADDRESS:127.0.0.1}
+  port: ${IDENTIVYR_CORE_PORT:8080}
+  error:
+    include-message: never
+    include-stacktrace: never
+    include-binding-errors: never
+    whitelabel:
+      enabled: false
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
+      show-components: never
+      probes:
+        enabled: true
+      group:
+        # Not ready while the platform database is unreachable: admin requests would fail closed.
+        # Liveness does not depend on it, so an outage does not restart the process.
+        readiness:
+          include: readinessState,db
+
+identivyr:
+  security:
+    # Administrative access tokens (ADR-034). Defaults match the local admin plane in
+    # infra/admin-plane (Keycloak on 127.0.0.1:8180). Non-loopback endpoints must use https.
+    admin-oidc:
+      issuer-uri: ${IDENTIVYR_ADMIN_OIDC_ISSUER_URI:http://localhost:8180/realms/identivyr-admin}
+      jwk-set-uri: ${IDENTIVYR_ADMIN_OIDC_JWK_SET_URI:${identivyr.security.admin-oidc.issuer-uri}/protocol/openid-connect/certs}
+      audience: identivyr-core-api
+      authorized-parties:
+        - identivyr-admin-web
+      required-acr: mfa
+      clock-skew: 30s
+      jwks-timeout: 5s
+    # Administrative mutations (M1.4a, ADR-041; ADR-034 §3 requirements 1 and 2): a recent interactive
+    # authentication (auth_time), and the session confirmed with the IdP before each mutation.
+    admin-step-up:
+      max-age: 5m
+      userinfo-uri: ${IDENTIVYR_ADMIN_OIDC_USERINFO_URI:${identivyr.security.admin-oidc.issuer-uri}/protocol/openid-connect/userinfo}
+      timeout: 5s
+      # How long the mutation may rely on that decision, from just before the IdP is asked (M1.4a
+      # review, R02); also bounded by the step-up window and the token. Past it, it rolls back (503).
+      decision-lifetime: 10s
+  # Observation-ingest listener (M1.1, ADR-038): a separate mutual-TLS port on which read planes
+  # deliver observation runs. Disabled by default. The store passwords are files in the core's
+  # secrets directory; the allowed clients (exact service identities and the connector instances
+  # each may deliver for) are deployment configuration, for example an additional config file.
+  observation-ingest:
+    enabled: ${IDENTIVYR_INGEST_ENABLED:false}
+    address: ${IDENTIVYR_INGEST_ADDRESS:127.0.0.1}
+    # M1.3 (ADR-038 amendment): a disposable lab may bind one private address (its network's gateway).
+    lab-network-bind: ${IDENTIVYR_INGEST_LAB_NETWORK_BIND:false}
+    port: ${IDENTIVYR_INGEST_PORT:8443}
+    keystore: ${IDENTIVYR_INGEST_KEYSTORE:}
+    keystore-password: ${identivyr_ingest_keystore_password:}
+    truststore: ${IDENTIVYR_INGEST_TRUSTSTORE:}
+    truststore-password: ${identivyr_ingest_truststore_password:}
+    max-request-bytes: 4194304
+    abandon-open-runs-after: 15m

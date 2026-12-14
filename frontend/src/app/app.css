@@ -1,0 +1,41 @@
+:host {
+  display: block;
+  max-width: 64rem;
+  margin: 0 auto;
+  padding: 2rem 1.5rem;
+}
+
+.shell-header h1 {
+  margin: 0;
+  letter-spacing: 0.08em;
+}
+
+.tagline {
+  margin: 0.25rem 0 0;
+  color: #4a5361;
+}
+
+.stage {
+  font-weight: 600;
+}
+
+.alert {
+  padding: 0.5rem 0.75rem;
+  border-left: 4px solid #b42318;
+  background: #fef3f2;
+}
+
+.session {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.25rem 1rem;
+}
+
+.session dt {
+  font-weight: 600;
+}
+
+.session dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}

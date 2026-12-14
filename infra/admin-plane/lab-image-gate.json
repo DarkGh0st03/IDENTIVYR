@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "policy": {
+    "scope": "Lab target images only (infra/kubernetes-lab/versions.env), never a Compose image. A lab image listed here, by its exact digest, keeps the full scan (reports, summary, gate, reconciliation) but its CRITICAL/HIGH findings are reported as CI warnings instead of failing the job.",
+    "reassessment": "A different digest, or any lab image not listed, is gated like a Compose image until the Project Owner approves it here after a new assessment. Approvals are never renewed automatically and last at most 90 days.",
+    "operational_failures": "Never covered: a scanner, report-generation, validation or reconciliation failure fails the scan for every image, report-only or not."
+  },
+  "images": [
+    {
+      "image": "kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5",
+      "gate": "report-only",
+      "approved_by": "Project Owner",
+      "approved_on": "2026-12-08",
+      "decision": "M1.2: keep the Kind node image of the disposable synthetic lab in the scanned inventory with full reports; its gate is report-only (245 fixable CRITICAL/HIGH findings at assessment). No exception is created; residual risk of the lab, reassessed at every kind release.",
+      "record": "docs/security/kind-node-image.md",
+      "review_by": "2027-01-06"
+    }
+  ]
+}

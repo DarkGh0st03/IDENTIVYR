@@ -1,0 +1,92 @@
+import { Injectable, InjectionToken, computed, inject, signal } from '@angular/core';
+import { User, UserManager } from 'oidc-client-ts';
+import { adminOidcSettings } from './auth-settings';
+
+/** Factory for the OIDC user manager; replaced in tests. */
+export const USER_MANAGER = new InjectionToken<UserManager>('USER_MANAGER', {
+  providedIn: 'root',
+  factory: () => new UserManager(adminOidcSettings(window.location.origin)),
+});
+
+/** Browser location operations used by the callback handling; replaced in tests. */
+export const BROWSER_LOCATION = new InjectionToken<Pick<Location, 'search' | 'pathname'> & { replace(url: string): void }>(
+  'BROWSER_LOCATION',
+  {
+    providedIn: 'root',
+    factory: () => ({
+      get search() {
+        return window.location.search;
+      },
+      get pathname() {
+        return window.location.pathname;
+      },
+      replace: (url: string) => window.history.replaceState(null, '', url),
+    }),
+  },
+);
+
+/**
+ * Administrative sign-in state of the console.
+ *
+ * Holds the signed-in user in memory and exposes the access token to the HTTP interceptor only.
+ * Whether the user may do anything is decided by the core API, never here.
+ */
+@Injectable({ providedIn: 'root' })
+export class AuthService {
+  private readonly manager = inject(USER_MANAGER);
+  private readonly location = inject(BROWSER_LOCATION);
+  private readonly current = signal<User | null>(null);
+  private readonly failure = signal<string | null>(null);
+
+  /** Signed in with a token that has not expired. */
+  readonly signedIn = computed(() => {
+    const user = this.current();
+    return user !== null && !user.expired;
+  });
+
+  /** Display name from the ID token, for the header only. */
+  readonly displayName = computed(() => this.current()?.profile.preferred_username ?? null);
+
+  /** A sign-in error to show, if the last redirect failed. */
+  readonly error = this.failure.asReadonly();
+
+  constructor() {
+    this.manager.events.addUserLoaded((user) => this.current.set(user));
+    this.manager.events.addUserUnloaded(() => this.current.set(null));
+    this.manager.events.addSilentRenewError(() => this.current.set(null));
+    this.manager.events.addAccessTokenExpired(() => this.current.set(null));
+  }
+
+  /** Completes a pending redirect sign-in, if the URL carries one. Called once at start-up. */
+  async init(): Promise<void> {
+    const params = new URLSearchParams(this.location.search);
+    if (!params.has('state') || !(params.has('code') || params.has('error'))) {
+      return;
+    }
+    try {
+      this.current.set(await this.manager.signinRedirectCallback());
+    } catch {
+      this.failure.set('Sign-in did not complete. Try again.');
+    } finally {
+      // Remove the code and state from the address bar and history.
+      this.location.replace(this.location.pathname);
+    }
+  }
+
+  async signIn(): Promise<void> {
+    this.failure.set(null);
+    await this.manager.signinRedirect();
+  }
+
+  async signOut(): Promise<void> {
+    const user = this.current();
+    this.current.set(null);
+    await this.manager.signoutRedirect({ id_token_hint: user?.id_token });
+  }
+
+  /** The current access token, or null when signed out or expired. */
+  accessToken(): string | null {
+    const user = this.current();
+    return user && !user.expired ? user.access_token : null;
+  }
+}

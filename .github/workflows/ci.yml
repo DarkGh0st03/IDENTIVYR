@@ -1,0 +1,460 @@
+# IDENTIVYR continuous integration (M0.1, extended in M0.2 and M0.3).
+#
+# Jobs: backend build and tests (unit, integration with a real Keycloak and a real PostgreSQL
+# through Testcontainers, architecture), boundary probes, frontend build and tests, M0 lab (Docker
+# Compose: admin plane, platform database, migrations, synthetic data, full lifecycle with reset
+# and teardown), dependency vulnerability scan (OSV-Scanner), container image vulnerability scan
+# (Trivy), secret scan (Gitleaks), and CycloneDX SBOMs for backend and frontend.
+#
+# Security posture: read-only token, actions pinned by commit SHA, third-party binaries verified
+# by SHA-256, no secrets used, no step allowed to fail silently.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Toolchain line: ADR-031. Update together with the ADR.
+  # Temurin 25.0.5.1+2 (November 2026 CSPU, fixes CVE-2026-114938), pinned by SHA-256 from Adoptium.
+  TEMURIN_URL: "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%2B2/OpenJDK25U-jdk_x64_linux_hotspot_25.0.5.1_2.tar.gz"
+  TEMURIN_SHA256: "760f91b22c3efc9bd1b64ff950598231be82928cc807e30691a0e7a2995a62c0"
+  OSV_SCANNER_VERSION: "2.7.1"
+  OSV_SCANNER_SHA256: "fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8"
+  GITLEAKS_VERSION: "8.30.1"
+  GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+  # Trivy: binary only (no trivy-action or setup-trivy). Version chosen after the March 2026
+  # supply-chain incident (GHSA-69fq-xp46-6x23): a release with weeks of exposure, SHA-256 equal to
+  # the release checksums file and to the GitHub asset digest.
+  TRIVY_VERSION: "0.76.2"
+  TRIVY_SHA256: "bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf"
+
+jobs:
+  backend:
+    name: Backend build and tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download Temurin JDK (checksum verified)
+        run: |
+          curl -sSfL -o "${RUNNER_TEMP}/temurin-jdk.tar.gz" "${TEMURIN_URL}"
+          echo "${TEMURIN_SHA256}  ${RUNNER_TEMP}/temurin-jdk.tar.gz" | sha256sum --check --strict
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: jdkfile
+          jdk-file: ${{ runner.temp }}/temurin-jdk.tar.gz
+          java-version: "25.0.5"
+          architecture: x64
+          cache: maven
+          cache-dependency-path: backend/**/pom.xml
+      - name: Show Java version
+        run: java -version
+      - name: Docker available for Testcontainers
+        run: docker version --format 'Docker Engine {{.Server.Version}}'
+      - name: Build, unit tests, integration tests (real Keycloak), architecture tests, SBOM
+        run: ./mvnw -B -ntp verify
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: backend-test-reports
+          path: |
+            backend/**/target/surefire-reports/
+            backend/**/target/failsafe-reports/
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Upload backend SBOM
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-backend
+          path: |
+            backend/target/identivyr-backend.cdx.json
+            backend/target/identivyr-backend-build.cdx.json
+          if-no-files-found: error
+          retention-days: 30
+
+  boundaries:
+    name: Module boundary probe
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download Temurin JDK (checksum verified)
+        run: |
+          curl -sSfL -o "${RUNNER_TEMP}/temurin-jdk.tar.gz" "${TEMURIN_URL}"
+          echo "${TEMURIN_SHA256}  ${RUNNER_TEMP}/temurin-jdk.tar.gz" | sha256sum --check --strict
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: jdkfile
+          jdk-file: ${{ runner.temp }}/temurin-jdk.tar.gz
+          java-version: "25.0.5"
+          architecture: x64
+          cache: maven
+          cache-dependency-path: backend/**/pom.xml
+      - name: Show Java version
+        run: java -version
+      - name: Forbidden dependencies (module boundary, token and persistence stacks outside the core) must fail the build
+        run: ./scripts/verify-boundary-enforcement.sh
+
+  frontend:
+    name: Frontend build and tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: frontend/.nvmrc
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install (lockfile only)
+        run: npm ci
+      - name: TypeScript compatibility policy
+        run: npm run check:typescript-policy
+      - name: Build
+        run: npm run build
+      - name: Unit tests
+        run: npm test
+      - name: SBOM
+        run: npm run sbom
+      - name: Upload frontend SBOM
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-frontend
+          path: frontend/dist/sbom/identivyr-frontend.cdx.json
+          if-no-files-found: error
+          retention-days: 30
+
+  admin-plane:
+    name: Admin plane (Compose)
+    # The complete M0 lab lifecycle (ADR-036), from a clean runner with freshly generated secrets:
+    # bootstrap, start (admin PostgreSQL, Keycloak, platform database), migrate with the migration
+    # role, seed the synthetic organization, verify (health, issuer, exposure, roles, isolation,
+    # schema, dataset, secret hygiene), start the core against the database (smoke), reset with a
+    # reproducibility check, verify again, teardown. Also runs the generator's unit tests.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download Temurin JDK (checksum verified)
+        run: |
+          curl -sSfL -o "${RUNNER_TEMP}/temurin-jdk.tar.gz" "${TEMURIN_URL}"
+          echo "${TEMURIN_SHA256}  ${RUNNER_TEMP}/temurin-jdk.tar.gz" | sha256sum --check --strict
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: jdkfile
+          jdk-file: ${{ runner.temp }}/temurin-jdk.tar.gz
+          java-version: "25.0.5"
+          architecture: x64
+          cache: maven
+          cache-dependency-path: backend/**/pom.xml
+      - name: Show Docker, Compose, Java and Python versions
+        run: |
+          docker version --format 'Docker Engine {{.Server.Version}}'
+          docker compose version
+          java -version
+          python3 --version
+      - name: Synthetic organization generator tests (determinism, integrity, ground truth, privacy, configuration)
+        run: python3 -m unittest discover -s tools/synthetic-org/tests -v
+      - name: Build the core and read plane jars (used by migrate, smoke and discover)
+        working-directory: backend
+        run: ./mvnw -B -ntp -pl apps/core-app,apps/read-plane-app -am package -DskipTests
+      - name: Lab lifecycle (M0 admin plane, M1.1 HR discovery over mTLS)
+        run: infra/admin-plane/admin-plane.sh lifecycle
+      - name: Service state on failure
+        if: failure()
+        run: |
+          docker compose --project-name identivyr-admin -f infra/admin-plane/compose.yaml ps
+          docker compose --project-name identivyr-admin -f infra/admin-plane/compose.yaml logs --no-color --tail 200
+      - name: Remove containers and volumes
+        if: always()
+        run: docker compose --project-name identivyr-admin -f infra/admin-plane/compose.yaml down --volumes --remove-orphans
+
+  kubernetes-lab:
+    name: Kubernetes discovery (Kind)
+    # M1.2 (ADR-039): a dedicated, disposable Kind cluster as the target of Kubernetes discovery. kind,
+    # kubectl and the node image are pinned (SHA-256 and digest, infra/kubernetes-lab/versions.env).
+    # Synthetic RBAC fixtures; the discovery identity's least privilege checked by target-side denials
+    # (403, told apart from network failures); four discoveries through the read plane (short-lived token)
+    # and the core's connector policy over mTLS; an unauthorized partition refused; comparison with the
+    # independent evaluation manifest; teardown of the cluster and the admin plane.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download Temurin JDK (checksum verified)
+        run: |
+          curl -sSfL -o "${RUNNER_TEMP}/temurin-jdk.tar.gz" "${TEMURIN_URL}"
+          echo "${TEMURIN_SHA256}  ${RUNNER_TEMP}/temurin-jdk.tar.gz" | sha256sum --check --strict
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: jdkfile
+          jdk-file: ${{ runner.temp }}/temurin-jdk.tar.gz
+          java-version: "25.0.5"
+          architecture: x64
+          cache: maven
+          cache-dependency-path: backend/**/pom.xml
+      - name: Install kind and kubectl (pinned, checksum verified)
+        working-directory: ${{ runner.temp }}
+        run: |
+          source "${GITHUB_WORKSPACE}/infra/kubernetes-lab/versions.env"
+          curl -sSfL -o kind "https://github.com/kubernetes-sigs/kind/releases/download/${KIND_VERSION}/kind-linux-amd64"
+          echo "${KIND_SHA256_LINUX_AMD64}  kind" | sha256sum --check --strict
+          curl -sSfL -o kubectl "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64/kubectl"
+          echo "${KUBECTL_SHA256_LINUX_AMD64}  kubectl" | sha256sum --check --strict
+          chmod +x kind kubectl
+      - name: Show Docker, kind, kubectl, Java and Python versions
+        run: |
+          docker version --format 'Docker Engine {{.Server.Version}}'
+          "${RUNNER_TEMP}/kind" version
+          "${RUNNER_TEMP}/kubectl" version --client
+          java -version
+          python3 --version
+      - name: Build the core and read plane jars
+        working-directory: backend
+        run: ./mvnw -B -ntp -pl apps/core-app,apps/read-plane-app -am package -DskipTests
+      - name: Kubernetes lab lifecycle (admin plane, Kind cluster, discovery, denials, comparison, teardown)
+        env:
+          IDV_KIND: ${{ runner.temp }}/kind
+          IDV_KUBECTL: ${{ runner.temp }}/kubectl
+        run: infra/admin-plane/admin-plane.sh kubernetes-lifecycle
+      - name: Cluster and service state on failure
+        if: failure()
+        env:
+          IDV_KIND: ${{ runner.temp }}/kind
+          IDV_KUBECTL: ${{ runner.temp }}/kubectl
+        run: |
+          infra/kubernetes-lab/kubernetes-lab.sh status || true
+          docker compose --project-name identivyr-admin -f infra/admin-plane/compose.yaml ps
+          docker compose --project-name identivyr-admin -f infra/admin-plane/compose.yaml logs --no-color --tail 100
+      - name: Remove the cluster, containers and volumes
+        if: always()
+        env:
+          IDV_KIND: ${{ runner.temp }}/kind
+          IDV_KUBECTL: ${{ runner.temp }}/kubectl
+        run: |
+          infra/kubernetes-lab/kubernetes-lab.sh teardown || true
+          docker compose --project-name identivyr-admin -f infra/admin-plane/compose.yaml down --volumes --remove-orphans
+
+  dependency-scan:
+    name: Dependency vulnerability scan
+    # Scans the fully resolved dependency sets: the backend build SBOM produced by Maven (all
+    # scopes, including test libraries) and the frontend npm lockfile (including dev tooling).
+    needs: [backend]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install OSV-Scanner (checksum verified)
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -sSfL -o osv-scanner \
+            "https://github.com/google/osv-scanner/releases/download/v${OSV_SCANNER_VERSION}/osv-scanner_linux_amd64"
+          echo "${OSV_SCANNER_SHA256}  osv-scanner" | sha256sum --check --strict
+          chmod +x osv-scanner
+      - name: Download backend SBOM
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sbom-backend
+          path: ${{ runner.temp }}/sbom
+      - name: Scan Maven (via SBOM) and npm dependencies
+        run: |
+          "${RUNNER_TEMP}/osv-scanner" scan source \
+            -L "${RUNNER_TEMP}/sbom/identivyr-backend-build.cdx.json" \
+            -L frontend/package-lock.json
+
+  postgresql-lab:
+    name: PostgreSQL discovery (lab target)
+    # M1.3a (ADR-040): a dedicated, disposable PostgreSQL cluster (the admin plane's pinned image) on its
+    # own Docker network, no published port, TLS 1.3 with a lab CA. Synthetic catalog fixtures; the
+    # discovery identity's least privilege checked by target-side denials; discoveries by the read plane
+    # in a container on the target's network (read-only, no capability, only this target's credential),
+    # delivering to the core over mTLS; comparison with the independent evaluation manifest; refused runs
+    # (unauthorized partition, wrong TLS name, recreated database); teardown. In CI the core's ingest
+    # listener binds to the lab network's gateway address only (ADR-038 amendment, ADR-040 §5).
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      IDV_LAB_INGEST_BIND: gateway
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download Temurin JDK (checksum verified)
+        run: |
+          curl -sSfL -o "${RUNNER_TEMP}/temurin-jdk.tar.gz" "${TEMURIN_URL}"
+          echo "${TEMURIN_SHA256}  ${RUNNER_TEMP}/temurin-jdk.tar.gz" | sha256sum --check --strict
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: jdkfile
+          jdk-file: ${{ runner.temp }}/temurin-jdk.tar.gz
+          java-version: "25.0.5"
+          architecture: x64
+          cache: maven
+          cache-dependency-path: backend/**/pom.xml
+      - name: Show Docker, Java and Python versions
+        run: |
+          docker version --format 'Docker Engine {{.Server.Version}}'
+          java -version
+          python3 --version
+      - name: Build the core and read plane jars
+        working-directory: backend
+        run: ./mvnw -B -ntp -pl apps/core-app,apps/read-plane-app -am package -DskipTests
+      - name: PostgreSQL lab lifecycle (admin plane, target, denials, discoveries, comparison, teardown)
+        run: infra/admin-plane/admin-plane.sh postgresql-lifecycle
+      - name: Target and service state on failure
+        if: failure()
+        run: |
+          infra/postgresql-lab/postgresql-lab.sh status || true
+          docker compose --project-name identivyr-admin -f infra/admin-plane/compose.yaml ps
+          docker compose --project-name identivyr-admin -f infra/admin-plane/compose.yaml logs --no-color --tail 100
+      - name: Remove the target, containers and volumes
+        if: always()
+        run: |
+          infra/postgresql-lab/postgresql-lab.sh teardown || true
+          docker compose --project-name identivyr-admin -f infra/admin-plane/compose.yaml down --volumes --remove-orphans
+
+  active-directory-lab:
+    name: Active Directory discovery (Samba AD lab target)
+    # M1.3b (ADR-040): a disposable Samba AD domain controller built from the E-02a definition (base image
+    # pinned by digest, packages by exact version; scanned with a failing gate in image-scan), on its own
+    # network, no published port, LDAPS with a lab CA and the DC's name. Synthetic directory fixtures; the
+    # discovery identity (an ordinary domain user) checked by target-side denials; bracketed discoveries
+    # by the in-network read plane, a fuzzy one under concurrent change, the incremental-discovery
+    # evidence (deletions invisible to the read identity); refused runs (unauthorized subtree, wrong TLS
+    # name, a re-provisioned domain); comparison with the evaluation manifest; teardown.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      IDV_LAB_INGEST_BIND: gateway
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download Temurin JDK (checksum verified)
+        run: |
+          curl -sSfL -o "${RUNNER_TEMP}/temurin-jdk.tar.gz" "${TEMURIN_URL}"
+          echo "${TEMURIN_SHA256}  ${RUNNER_TEMP}/temurin-jdk.tar.gz" | sha256sum --check --strict
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: jdkfile
+          jdk-file: ${{ runner.temp }}/temurin-jdk.tar.gz
+          java-version: "25.0.5"
+          architecture: x64
+          cache: maven
+          cache-dependency-path: backend/**/pom.xml
+      - name: Show Docker, Java and Python versions
+        run: |
+          docker version --format 'Docker Engine {{.Server.Version}}'
+          java -version
+          python3 --version
+      - name: Build the core and read plane jars
+        working-directory: backend
+        run: ./mvnw -B -ntp -pl apps/core-app,apps/read-plane-app -am package -DskipTests
+      - name: Active Directory lab lifecycle (admin plane, DC, denials, discoveries, comparison, teardown)
+        run: infra/admin-plane/admin-plane.sh active-directory-lifecycle
+      - name: DC and service state on failure
+        if: failure()
+        run: |
+          infra/active-directory-lab/ad-lab.sh status || true
+          docker logs --tail 60 identivyr-admin-ad-dc-1 2>&1 | grep -iv password || true
+          docker compose --project-name identivyr-admin -f infra/admin-plane/compose.yaml ps
+          docker compose --project-name identivyr-admin -f infra/admin-plane/compose.yaml logs --no-color --tail 100
+      - name: Remove the DC, containers and volumes
+        if: always()
+        run: |
+          infra/active-directory-lab/ad-lab.sh teardown || true
+          docker compose --project-name identivyr-admin -f infra/admin-plane/compose.yaml down --volumes --remove-orphans
+
+  image-scan:
+    name: Container image scan
+    # The lab images (PostgreSQL for the admin plane and platform-db, Keycloak; since M1.2 the Kind
+    # node image of the Kubernetes lab; since M1.3 the read plane's JRE image and the Samba AD DC image
+    # built from infra/active-directory-lab, both with a failing gate): OS packages and bundled
+    # language libraries.
+    # Complements dependency-scan, which covers IDENTIVYR's own Maven and npm dependencies.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Trivy (checksum verified)
+        working-directory: ${{ runner.temp }}
+        run: |
+          archive="trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          curl -sSfL -o "$archive"             "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/${archive}"
+          echo "${TRIVY_SHA256}  ${archive}" | sha256sum --check --strict
+          tar -xzf "$archive" trivy
+          ./trivy --version
+      - name: Scan the digest-pinned images in the admin-plane Compose file
+        env:
+          # Proposed exceptions are applied for review only; on main only accepted ones apply.
+          IDV_EXCEPTIONS_MODE: ${{ github.ref == 'refs/heads/main' && 'accepted-only' || 'review' }}
+        run: infra/admin-plane/scan-images.sh "${RUNNER_TEMP}/trivy" "${RUNNER_TEMP}/image-scan"
+      - name: Test the exception validation and the gate (expired, malformed, other versions, new image)
+        if: always()
+        env:
+          IDV_EXCEPTIONS_MODE: ${{ github.ref == 'refs/heads/main' && 'accepted-only' || 'review' }}
+          TRIVY_BIN: ${{ runner.temp }}/trivy
+          TRIVY_DISABLE_VEX_NOTICE: "true"
+        run: python3 -m unittest discover -s infra/admin-plane/tests -v
+      - name: Upload full image scan reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-scan-reports
+          path: ${{ runner.temp }}/image-scan
+          if-no-files-found: error
+
+  secret-scan:
+    name: Secret scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install Gitleaks (checksum verified)
+        working-directory: ${{ runner.temp }}
+        run: |
+          archive="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -sSfL -o "$archive" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/${archive}"
+          echo "${GITLEAKS_SHA256}  ${archive}" | sha256sum --check --strict
+          tar -xzf "$archive" gitleaks
+      - name: Scan full git history
+        run: |
+          "${RUNNER_TEMP}/gitleaks" git --config .gitleaks.toml --redact --verbose --exit-code 1 .

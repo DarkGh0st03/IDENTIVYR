@@ -1,0 +1,10 @@
+# The IDENTIVYR lab cluster: one node, API server published on loopback only, no other port mapping,
+# no ingress. The node image is pinned by digest in versions.env (kubernetes-lab.sh passes --image).
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: identivyr
+networking:
+  apiServerAddress: "127.0.0.1"
+  apiServerPort: 0
+nodes:
+  - role: control-plane

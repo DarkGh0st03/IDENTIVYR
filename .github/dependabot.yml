@@ -1,0 +1,32 @@
+version: 2
+updates:
+  - package-ecosystem: maven
+    directory: /backend
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      angular:
+        patterns:
+          - "@angular/*"
+          - "@angular-devkit/*"
+          - "@schematics/*"
+    ignore:
+      # Angular 22 requires TypeScript >=6.0.0 <6.1.0 (ADR-031). Only patch updates (6.0.x) are
+      # compatible, so major and minor version updates are ignored. `update-types` affects version
+      # updates only: Dependabot security updates and the CI vulnerability scan are unaffected.
+      # Review together with every Angular major upgrade; frontend/typescript-policy.json and the
+      # CI step "TypeScript compatibility policy" fail the build until this rule is reconsidered.
+      - dependency-name: "typescript"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
