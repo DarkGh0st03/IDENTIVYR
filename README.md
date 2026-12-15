@@ -21,6 +21,7 @@ IDENTIVYR is an early-stage identity security project. Its direction is a hybrid
 - **Evidence ledger v0:** append-only, SHA-256 hash-chained audit of the admin API, with documented limits.
 - **Observation foundation:** observation runs, coverage boundaries, consistency classes, versioned facts, conservative negative observations, and a run lifecycle that tells failed, rejected, interrupted and abandoned runs apart.
 - **Read-only discovery** of an HR export, Kubernetes RBAC, PostgreSQL privileges and Samba Active Directory, delivered to the core over mutual TLS and authorized per connector instance.
+- **Current-state projection:** a read-only evaluation of what the observation history supports now (discovery health, freshness, coverage, identity confidence and applicability, each with reasons), without correlation or effective-permission analysis. See [current-state projection](docs/architecture.md#current-state-projection).
 
 See the [architecture overview](docs/architecture.md) for details, what is not implemented, and the known limitations.
 

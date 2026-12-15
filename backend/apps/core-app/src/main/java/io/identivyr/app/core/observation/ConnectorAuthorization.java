@@ -220,6 +220,15 @@ public final class ConnectorAuthorization {
         }
     }
 
+    /**
+     * Every configured policy, ordered by source system (one connector instance per source): the only
+     * source configuration authority, read by the current-state projection (M1.4b).
+     */
+    public List<Policy> policies() {
+        return policies.values().stream().flatMap(m -> m.values().stream())
+                .sorted(java.util.Comparator.comparing(p -> p.source().value())).toList();
+    }
+
     /** The policy under which this peer may deliver for this instance, if any. */
     public Optional<Policy> policy(String peer, ConnectorInstanceId instance) {
         return Optional.ofNullable(policies.getOrDefault(peer, Map.of()).get(instance));

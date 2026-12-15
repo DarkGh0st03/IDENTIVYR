@@ -1,6 +1,7 @@
 package io.identivyr.app.core.api;
 
 import io.identivyr.app.core.observation.JdbcObservationStore;
+import io.identivyr.app.core.projection.JdbcCurrentStateProjection;
 import io.identivyr.evidence.LedgerUnavailableException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -17,6 +18,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
  *   <li>{@code 503}: the evidence ledger cannot be read or written. The operation fails closed: no
  *       result is returned for an operation whose audit event was not recorded (SR-029; the
  *       security architecture's "critical audit not persistable" rule).
+ *   <li>{@code 503}: the current-state projection cannot be read (nothing is concluded).
  *   <li>{@code 400}: an invalid request parameter.
  * </ul>
  */
@@ -33,6 +35,12 @@ class AdminApiExceptionHandler {
 
     @ExceptionHandler(JdbcObservationStore.ObservationStoreUnavailableException.class)
     ResponseEntity<Void> storeUnavailable(JdbcObservationStore.ObservationStoreUnavailableException e) {
+        LOG.warn("Admin API request failed closed: {}", e.getMessage());
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build();
+    }
+
+    @ExceptionHandler(JdbcCurrentStateProjection.ProjectionUnavailableException.class)
+    ResponseEntity<Void> projectionUnavailable(JdbcCurrentStateProjection.ProjectionUnavailableException e) {
         LOG.warn("Admin API request failed closed: {}", e.getMessage());
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build();
     }

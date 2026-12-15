@@ -519,6 +519,33 @@ hr_sql() {
   platform_sql "$1"
 }
 
+# --- M1.4b: the current-state projection, as the core evaluates it -----------------------------------
+# projection-report: one read-only snapshot, the runtime database role and the core's own configuration
+# (the same files as the running core), no listener; its report is kept under .lab-data and checked by
+# projection_check.py, which also asserts that no claim exceeds its evidence (see the script).
+PROJECTION_WORK_DIR="$REPOSITORY/.lab-data/$PROJECT/projection"
+
+projection_verify() { # label source checks...
+  local label="$1" report
+  shift
+  mkdir -p "$PROJECTION_WORK_DIR"
+  report="$PROJECTION_WORK_DIR/$label.json"
+  IDENTIVYR_CORE_SECRETS_DIR="$(native_path "$SECRETS_DIR/core-runtime")" IDENTIVYR_PLATFORM_DB_PORT="$PLATFORM_DB_PORT" \
+    IDENTIVYR_PROJECTION_REPORT="$(native_path "$report")" \
+    java -jar "$(native_path "$(core_jar)")" projection-report \
+    "--spring.config.additional-location=file:$(mixed_path "$READ_PLANE_WORK_DIR/core-ingest.yml")" >&2 \
+    || { echo "projection-report failed ($label)" >&2; return 1; }
+  "$(python_cmd)" "$(native_path "$HERE/projection_check.py")" "$(native_path "$report")" "$@" >&2
+}
+
+projection_field() { # label source field: a field of a source state in a kept report
+  "$(python_cmd)" -c 'import json,sys
+r=json.load(open(sys.argv[1], encoding="utf-8"))
+s=[d["source"] for d in r["sources"] if d["source"]["source"] == sys.argv[2]][0]
+for p in sys.argv[3].split("."): s=s[p]
+print(s)' "$(native_path "$PROJECTION_WORK_DIR/$1.json")" "$2" "$3"
+}
+
 cmd_discover() {
   require_secrets
   cmd_service_pki
@@ -598,6 +625,15 @@ cmd_discover() {
   [[ "$(hr_sql "select count(*) from identivyr.observation_run where source_system = 'hr' and status = 'PUBLISHED'")" == "$((runs_before + 2))" ]] \
     || abort "unexpected number of published runs"
   pass "second run $run2 published; unchanged facts added no version ($versions1 versions in all)"
+  projection_verify hr-discovered hr "source health == SUCCEEDING" "source identityConfidence == NOT_APPLICABLE" \
+    "source freshness.state == FRESH" "source latestPublished.runId == $run2" "limitation export-file-not-the-live-system" \
+    "objects type=hr.employee applicability=CONTEMPORARY count == $employees" \
+    "objects type=hr.org-unit applicability=CONTEMPORARY count == $units" \
+    "objects applicability!=CONTEMPORARY count == 0" \
+    "relationships type=hr.member-of applicability=CONTEMPORARY count == $employees" \
+    "coverage latestResult!=COMPLETE_ELIGIBLE count == 0" \
+    || abort "the projection of the HR source does not match the lab's expectations"
+  pass "projection: hr SUCCEEDING and FRESH (whole-source coverage); $employees employees, $units org units, $employees memberships CONTEMPORARY"
 
   stop_core
   local name
@@ -850,6 +886,17 @@ cmd_kubernetes_discover() {
      == "OBSERVED_IN_LATEST_COVERING_RUN true" ]] \
     || abort "the namespace link of the recreated service account $new_uid is not a newly resolved, current relationship"
   pass "applicability: every link of the old UID is ENDPOINT_NOT_OBSERVED; the new UID's namespace link is newly resolved and current"
+  # M1.4b: the projection replaces the V4 view for consumers; the same history, and no claim beyond it.
+  projection_verify k8s-recreated "$K8S_SOURCE" "source health == SUCCEEDING" "source identityConfidence == CONFIRMED" \
+    "source latestPublished.runId == $run3" "limitation list-snapshot-per-entry" "limitation joins-across-lists-are-fuzzy" \
+    "objects nativeId=$old_uid applicability=NOT_OBSERVED_IN_COMPLETE_RUN evidence.negativeObservationRun=$run3 count == 1" \
+    "objects nativeId=$new_uid applicability=CONTEMPORARY count == 1" \
+    "relationships from.nativeId=$old_uid applicability=UNKNOWN count >= 1" \
+    "relationships from.nativeId=$old_uid applicability!=UNKNOWN count == 0" \
+    "relationships type=k8s.in-namespace from.nativeId=$new_uid applicability=UNCERTAIN findings~entry-fuzzy count == 1" \
+    || abort "the projection after the recreation does not match the lab's expectations"
+  pass "projection: old UID NOT_OBSERVED_IN_COMPLETE_RUN (run $run3), its links UNKNOWN; new UID CONTEMPORARY;"
+  pass "  the new UID's fuzzy namespace link UNCERTAIN (entry-fuzzy: a FUZZY join is never promoted)"
 
   # Run 4: a narrower boundary (one namespace fewer) is another boundary: nothing is concluded about the
   # namespace it no longer covers, nor about anything else.
@@ -869,6 +916,13 @@ cmd_kubernetes_discover() {
                       where o.source_system = '$K8S_SOURCE' and v.facts->>'namespace' = '$dropped' and o.last_run_id = '$run4'")" == "0" ]] \
     || abort "the narrowed run observed objects of $dropped"
   pass "narrowed run $run4 (without $dropped) published; no object was marked not observed by it"
+  projection_verify k8s-narrowed "$K8S_SOURCE" "source latestPublished.runId == $run4" \
+    "coverage partition=namespace:$dropped requestedByLatestAttempt=false count >= 1" \
+    "objects partition=namespace:$dropped applicability=CONTEMPORARY count == 0" \
+    "objects partition=namespace:$dropped applicability=NOT_OBSERVED_IN_COMPLETE_RUN count == 0" \
+    "objects partition=namespace:$dropped findings~not-requested-by-latest-attempt count >= 1" \
+    || abort "the projection after the narrowed run does not match the lab's expectations"
+  pass "projection: $dropped, not requested by run $run4, neither absent nor contemporary (not-requested-by-latest-attempt)"
 
   # An unauthorized partition: the core refuses the run before anything is read or stored.
   local runs_before status
@@ -881,6 +935,10 @@ cmd_kubernetes_discover() {
   [[ "$(platform_sql "select count(*) from identivyr.observation_run where source_system = '$K8S_SOURCE'")" == "$runs_before" ]] \
     || abort "the refused run was recorded"
   pass "a run requesting the unauthorized partition namespace:idv-outside was refused by the core (boundary-not-authorized); nothing recorded"
+  projection_verify k8s-refused "$K8S_SOURCE" "source latestAttempt.runId == $run4" \
+    "source epoch == $(projection_field k8s-narrowed "$K8S_SOURCE" epoch)" \
+    || abort "the refused run changed the projection"
+  pass "projection: unchanged by the refused run (same latest attempt, same epoch)"
 
   stop_core
   # Hygiene: no token, store password or canary value in any log; no canary value in the database.
@@ -1196,6 +1254,13 @@ cmd_postgresql_discover() {
   [[ "$(platform_sql "select count(*) from identivyr.source_object where source_system = '$PG_SOURCE' and (presence <> 'OBSERVED' or last_run_id <> '$run2')")" == "0" ]] \
     || abort "objects were not all observed again by run $run2"
   pass "second run $run2: unchanged facts added no version ($versions1 versions); every object observed again"
+  projection_verify pg-discovered "$PG_SOURCE" "source health == SUCCEEDING" "source identityConfidence == CONFIRMED" \
+    "limitation snapshot-per-database" "limitation cluster-partition-not-atomic-with-databases" \
+    "objects applicability=CONTEMPORARY count >= 1" "objects applicability=UNKNOWN count == 0" \
+    "objects applicability=NOT_OBSERVED_IN_COMPLETE_RUN count == 0" \
+    "relationships snapshot=DIFFERENT_SCOPES_SAME_RUN applicability=UNCERTAIN findings~cross-consistency-scope count >= 1" \
+    || abort "the projection of the PostgreSQL source does not match the lab's expectations"
+  pass "projection: $PG_SOURCE SUCCEEDING, identity CONFIRMED; relationships across database snapshots UNCERTAIN (cross-consistency-scope)"
 
   # Run 3: a table dropped and recreated under the same name is a new object (new OID); the old one is not
   # observed in a complete run of its partition. Its links were read point-in-time too, so each link is
@@ -1233,6 +1298,13 @@ cmd_postgresql_discover() {
     || abort "run $run4 did not fail exactly the partitions of analytics"
   [[ "$(pg_not_observed)" == "$absent_before" ]] || abort "the partial run marked objects as not observed"
   pass "partial run $run4 (no CONNECT on analytics): its 17 entries FAILED, the rest complete; nothing marked not observed"
+  projection_verify pg-partial "$PG_SOURCE" "source health == PARTIALLY_SUCCEEDING" "source latestPublished.runId == $run4" \
+    "coverage latestResult=FAILED count == 17" \
+    "objects coverage.latestResult=FAILED applicability=CONTEMPORARY count == 0" \
+    "objects coverage.latestResult=FAILED applicability=NOT_OBSERVED_IN_COMPLETE_RUN count == 0" \
+    "objects coverage.latestResult=FAILED applicability=UNCERTAIN findings~later-attempt-unsuccessful count >= 1" \
+    || abort "the projection after the partial run does not match the lab's expectations"
+  pass "projection: PARTIALLY_SUCCEEDING; analytics evidence from the earlier run UNCERTAIN (later-attempt-unsuccessful), never absent"
 
   # Run 5: a narrower boundary (one schema fewer) is another boundary: nothing is concluded about the
   # schema it no longer covers.
@@ -1282,6 +1354,11 @@ cmd_postgresql_discover() {
                          and close_reason = 'SOURCE_IDENTITY_MISMATCH' and claimed_source_identity = '$new_identity'
                          and expected_source_identity = '$identity' and source_identity is null")" == 1 ]] \
     || abort "the run refused at completion is not closed REJECTED (SOURCE_IDENTITY_MISMATCH) with its evidence"
+  projection_verify pg-rejected "$PG_SOURCE" "source identityConfidence == CONFLICTS_WITH_CONFIGURATION" \
+    "source latestAttempt.status == REJECTED" "source latestAttempt.closeReason == SOURCE_IDENTITY_MISMATCH" \
+    "source latestAttempt.rejectionBasis == POLICY_PIN" "source latestPublished.runId == $run5" \
+    "objects applicability=CONTEMPORARY count == 0" "objects findings~identity-in-question count >= 1" \
+    || abort "the projection after the rejected run does not match the lab's expectations"
   stop_core
   cat "$CORE_LOG" >> "$RP_LOGS"
   rm -f "$CORE_LOG"
@@ -1296,6 +1373,12 @@ cmd_postgresql_discover() {
     || abort "a run with another source identity was published"
   pass "recreated analytics (OID ${oids% *} -> ${oids#* }): identity $new_identity refused (pinned policy: source-identity-mismatch;"
   pass "  re-pinned policy: source-identity-changed); the inventory stays bound to $identity"
+  projection_verify pg-repinned "$PG_SOURCE" "source identityConfidence == CONFLICTS_WITH_CONFIGURATION" \
+    "source identityFindings has configured-identity-differs-from-binding" "source boundIdentity == $identity" \
+    "source latestAttempt.status == REJECTED" "objects applicability=CONTEMPORARY count == 0" \
+    || abort "the projection after the re-pinned refusal does not match the lab's expectations"
+  pass "projection: identity CONFLICTS_WITH_CONFIGURATION (the rejection's own basis), the re-pin differing from the binding;"
+  pass "  no object CONTEMPORARY; the refused start under the re-pinned policy is not a run and changed nothing"
 
   # Refused, last: the target's certificate does not carry the name used (TLS identity verification).
   local wrong_mark
@@ -1542,6 +1625,13 @@ cmd_active_directory_discover() {
     || abort "a relationship of the deleted user $victim is still observed"
   ad_compare "run 3" --absent "$victim"
   pass "run $run3 (complete, bracketed): $victim and its memberships not observed in a complete run (absence, not proof of deletion)"
+  projection_verify ad-deleted "$AD_SOURCE" "source health == SUCCEEDING" "source identityConfidence == CONFIRMED" \
+    "limitation bracketed-is-not-atomic" "limitation incremental-deletions-invisible" \
+    "objects nativeId=$(ad_object_id "$victim") applicability=NOT_OBSERVED_IN_COMPLETE_RUN evidence.negativeObservationRun=$run3 count == 1" \
+    "relationships from.nativeId=$(ad_object_id "$victim") applicability=CONTEMPORARY count == 0" \
+    "objects applicability=CONTEMPORARY count >= 1" \
+    || abort "the projection after the deletion does not match the lab's expectations"
+  pass "projection: $victim NOT_OBSERVED_IN_COMPLETE_RUN (negative-observation-not-proof-of-deletion), its links not current"
 
   # Run 4: concurrent change during the scan makes it fuzzy: published, but nothing is concluded from it.
   local victim2 run4 absent_before
@@ -1560,11 +1650,21 @@ cmd_active_directory_discover() {
   [[ "$(platform_sql "select count(*) from identivyr.object_observation where run_id = '$run4' and not ('CONCURRENT_CHANGE_POSSIBLE' = any(uncertainties))")" == 0 ]] \
     || abort "an observation of the fuzzy run $run4 does not carry CONCURRENT_CHANGE_POSSIBLE"
   pass "run $run4 under concurrent change: FUZZY, every observation marked CONCURRENT_CHANGE_POSSIBLE; the user deleted before it ($victim2) not concluded absent"
+  projection_verify ad-fuzzy "$AD_SOURCE" "source latestPublished.runId == $run4" \
+    "objects applicability=CONTEMPORARY count == 0" "relationships applicability=CONTEMPORARY count == 0" \
+    "objects applicability=UNCERTAIN findings~entry-fuzzy count >= 1" \
+    "objects nativeId=$(ad_object_id "$victim2") presence=OBSERVED applicability=UNKNOWN count == 1" \
+    || abort "the projection after the fuzzy run does not match the lab's expectations"
+  pass "projection: nothing CONTEMPORARY after the fuzzy run; $victim2 (unseen by it) UNKNOWN, neither absent nor current"
   "$AD_LAB" churn-wait
   ad_discover_once "$rp_out" || abort "fifth Active Directory discovery failed (exit $?)"
   [[ "$(ad_object_presence "$victim2")" == NOT_OBSERVED_IN_COMPLETE_RUN ]] || abort "the quiet run after the fuzzy one did not conclude the absence of $victim2"
   ad_compare "run 5" --absent "$victim" "$victim2"
   pass "run $(source_latest_run "$AD_SOURCE") (quiet again, bracketed): $victim2 not observed in a complete run"
+  projection_verify ad-quiet "$AD_SOURCE" \
+    "objects nativeId=$(ad_object_id "$victim2") applicability=NOT_OBSERVED_IN_COMPLETE_RUN count == 1" \
+    "objects applicability=CONTEMPORARY count >= 1" \
+    || abort "the projection after the quiet run does not match the lab's expectations"
 
   # Refused: an unauthorized subtree, before anything is read or stored.
   local runs_before status
@@ -1601,6 +1701,10 @@ cmd_active_directory_discover() {
                          and close_reason = 'SOURCE_IDENTITY_MISMATCH' and claimed_source_identity = '$new_identity'
                          and expected_source_identity = '$identity' and source_identity is null")" == 1 ]] \
     || abort "the run refused at completion is not closed REJECTED (SOURCE_IDENTITY_MISMATCH) with its evidence"
+  projection_verify ad-rejected "$AD_SOURCE" "source identityConfidence == CONFLICTS_WITH_CONFIGURATION" \
+    "source latestAttempt.status == REJECTED" "source latestAttempt.rejectionBasis == POLICY_PIN" \
+    "objects applicability=CONTEMPORARY count == 0" "objects findings~identity-in-question count >= 1" \
+    || abort "the projection after the rejected run does not match the lab's expectations"
   cat "$CORE_LOG" >> "$RP_LOGS"
   stop_core
   write_active_directory_configuration "$new_identity"
@@ -1613,6 +1717,11 @@ cmd_active_directory_discover() {
     || abort "runs of two domains were published for $AD_SOURCE"
   pass "re-provisioned domain ($identity -> $new_identity): refused (pinned policy: source-identity-mismatch;"
   pass "  re-pinned policy: source-identity-changed); the inventory stays bound to $identity"
+  projection_verify ad-repinned "$AD_SOURCE" "source identityConfidence == CONFLICTS_WITH_CONFIGURATION" \
+    "source identityFindings has configured-identity-differs-from-binding" "source boundIdentity == $identity" \
+    "objects applicability=CONTEMPORARY count == 0" \
+    || abort "the projection after the re-pinned refusal does not match the lab's expectations"
+  pass "projection: identity CONFLICTS_WITH_CONFIGURATION, re-pin differs from the binding; no object CONTEMPORARY"
 
   # Refused, last: the DC's certificate does not carry the name used (LDAPS host-name verification). The
   # read plane refuses the connection (health DOWN, AUTHENTICATION); the run fails without a source
