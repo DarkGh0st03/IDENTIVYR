@@ -1,15 +1,18 @@
+# Public distribution: version updates are evaluated in the authoritative development repository and
+# reach this repository through the controlled publication process, so they are disabled here
+# (open-pull-requests-limit: 0). Dependabot alerts and security updates are unaffected.
 version: 2
 updates:
   - package-ecosystem: maven
     directory: /backend
     schedule:
       interval: weekly
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 0
   - package-ecosystem: npm
     directory: /frontend
     schedule:
       interval: weekly
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 0
     groups:
       angular:
         patterns:
@@ -30,3 +33,4 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    open-pull-requests-limit: 0

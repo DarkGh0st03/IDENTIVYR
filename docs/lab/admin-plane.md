@@ -183,6 +183,27 @@ The same seed and configuration always give byte-identical files. Exit status: 0
 
 Core settings (all off by default): `IDENTIVYR_INGEST_ENABLED`, `IDENTIVYR_INGEST_ADDRESS` (loopback only, unless `IDENTIVYR_INGEST_LAB_NETWORK_BIND=true` allows one literal RFC 1918 address for a disposable lab network: M1.3, ADR-038 amendment), `IDENTIVYR_INGEST_PORT`, `IDENTIVYR_INGEST_KEYSTORE`, `IDENTIVYR_INGEST_TRUSTSTORE`, the secret files `identivyr_ingest_keystore_password` and `identivyr_ingest_truststore_password` in the core's secrets directory, and the allowed clients as additional configuration (`identivyr.observation-ingest.clients[*].identity` and, per connector instance, its authorization policy since M1.2: `id`, `source`, `connector-type`, `modes`, `grants` (partitions with object and relationship types), `consistency`, `capabilities` and optional `source-identity`; ADR-039 §3). The Kubernetes lab and its commands are described in [the Kubernetes lab](kubernetes-lab.md). Read plane: `IDENTIVYR_READ_PLANE_CONFIG` (a properties file, no secrets) and `IDENTIVYR_READ_PLANE_SECRETS_DIR` (`service_keystore_password`, `service_truststore_password`). Exit status of `discover`: 0 complete, 3 partial, 4 failed, 5 delivery failed (nothing published; the run stays open unless the core closed it `REJECTED` for its source identity, M1.4a), 6 connector contract violation, 2 configuration error. Decisions: ADR-037, ADR-038.
 
+### Current-state projection checks (M1.4b, candidate under review)
+
+This section describes candidate functionality that is under review and not yet accepted (see the [architecture overview](../architecture.md#candidate-under-review-current-state-projection-m14b)).
+
+At fixed steps, the four lifecycle scenarios run the core's `projection-report` command (`java -jar core-app-*-exec.jar projection-report`). The steps are:
+- HR, after the second run;
+- Kubernetes, after the recreation, the narrowed run and the refused run;
+- PostgreSQL, after the second run, the partial run, the rejected run and the re-pinned refusal;
+- Active Directory, after the deletion, the fuzzy run, the quiet run, the rejected run and the re-pinned refusal.
+
+The command evaluates the projection once, read-only, with the running core's configuration and runtime database role, and starts no listener.
+
+Each report is kept as `.lab-data/<project>/projection/<step>.json`. `infra/admin-plane/projection_check.py` checks it against the step's expectations and against invariants that no claim exceeds its evidence:
+- an item's own age (`evidence.positiveFreshness`) is anchored on the run that last observed it, never on later coverage of its entry;
+- a `CONTEMPORARY` item is observed, fresh by its own observation, in a complete, non-fuzzy observation of its entry, with no later coverage it was absent from, its identity confirmed, and no later failure;
+- a `CONTEMPORARY` relationship has contemporary endpoints in one consistency scope;
+- an absence names its run (`evidence.negativeObservationRun`) and its own age, and is not proof of deletion;
+- no key names a credential, and source times appear only as claims.
+
+The checker's tests run with the other admin-plane tests (`python3 -m unittest discover -s infra/admin-plane/tests -v`). Design record: ADR-042 (proposed).
+
 ## 5. Container image scan
 
 ```bash

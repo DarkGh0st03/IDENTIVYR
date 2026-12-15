@@ -22,6 +22,8 @@ IDENTIVYR is an early-stage identity security project. Its direction is a hybrid
 - **Observation foundation:** observation runs, coverage boundaries, consistency classes, versioned facts, conservative negative observations, and a run lifecycle that tells failed, rejected, interrupted and abandoned runs apart.
 - **Read-only discovery** of an HR export, Kubernetes RBAC, PostgreSQL privileges and Samba Active Directory, delivered to the core over mutual TLS and authorized per connector instance.
 
+**Under review (candidate, not accepted):** a read-only current-state projection of the observation history (M1.4b). A candidate tree is published only on a `candidate/*` branch for public validation; it is not part of `main` until it is accepted. See [candidate under review](docs/architecture.md#candidate-under-review-current-state-projection-m14b).
+
 See the [architecture overview](docs/architecture.md) for details, what is not implemented, and the known limitations.
 
 ## Getting started

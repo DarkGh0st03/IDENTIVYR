@@ -50,6 +50,8 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Duration;
+import io.identivyr.app.core.projection.JdbcCurrentStateProjection;
+import io.identivyr.app.core.projection.ProjectionDocuments;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -127,7 +129,9 @@ class ConnectorAuthorizationIT {
             "k8s-explicit-race", "k8s-explicit-stepup", "k8s-explicit-ledger", "k8s-lifecycle-db",
             // M1.4a review (R01-R03)
             "generic-absent-pin", "generic-absent-bound", "k8s-decision-idp", "k8s-decision-row", "k8s-decision-ledger",
-            "k8s-publish-guard");
+            "k8s-publish-guard",
+            // M1.4b: current-state projection
+            "k8s-projection");
     /** A connector type without Kubernetes rules: its policy need not pin a source identity. */
     static final String GENERIC = "generic-ci";
 
@@ -1484,6 +1488,63 @@ class ConnectorAuthorizationIT {
     static void abandon(String source) {
         DB.superuser("UPDATE identivyr.observation_run SET status = 'ABANDONED', close_reason = 'STALE', closed_at = now()"
                 + " WHERE source_system = '" + source + "' AND status = 'OPEN'");
+    }
+
+    // --- M1.4b: the current-state projection ------------------------------------------------------
+
+    @Nested
+    @DisplayName("M1.4b: refused requests never reach the projection")
+    class ProjectionInvariance {
+
+        @Test
+        @DisplayName("Unauthenticated and unauthorized requests change no source state, coverage, object or relationship")
+        void refusedRequestsLeaveTheProjectionUnchanged() throws Exception {
+            String source = "k8s-projection";
+            run(source).observe(ALPHA, "a1").observe(BETA, "b1").bind(ALPHA, "a1", "admin")
+                    .deliver(baseline, CLIENT, 201, "PUBLISHED");
+            JdbcCurrentStateProjection projection = baseline.context().getBean(JdbcCurrentStateProjection.class);
+            Instant at = Instant.now();
+            String before = projectionOf(projection, source, at);
+            String runs = sql("SELECT count(*) FROM identivyr.observation_run WHERE source_system = '" + source + "'");
+
+            Run foreign = run(source);
+            assertThat(put(OTHER_CLIENT, baseline, RUNS + "/" + foreign.id, json(foreign.start())).statusCode()).isEqualTo(401);
+            assertStart(run(source).partitions(Partition.CLUSTER, ALPHA, BETA, GAMMA), 403, "boundary-not-authorized");
+            assertStart(run(source).extraType(ALPHA, new ObjectType("k8s.secret")), 403, "boundary-not-authorized");
+            assertStart(run(source).connectorType("hr-csv"), 403, "connector-type-not-authorized");
+            assertStart(run(source).incremental(), 403, "mode-not-authorized");
+            assertStart(run(source).claims("FULL_DISCOVERY", "POINT_IN_TIME_READ", "CHANGE_BRACKETING"), 403,
+                    "capability-not-authorized");
+            Run unknown = run(source).observe(ALPHA, "x1");
+            assertThat(put(CLIENT, baseline, RUNS + "/" + unknown.id + "/batches/0", json(unknown.batches().get(0)))
+                    .statusCode()).isBetween(400, 499);
+            assertThat(put(CLIENT, baseline, RUNS + "/" + unknown.id + "/completion", json(unknown.completion()))
+                    .statusCode()).isBetween(400, 499);
+            assertThat(put(OTHER_CLIENT, baseline, RUNS + "/" + unknown.id + "/completion", json(unknown.completion()))
+                    .statusCode()).isEqualTo(401);
+            assertThat(abandonAsAdmin(baseline, RunId.random().toString(), null, Map.of()).statusCode()).isEqualTo(401);
+            assertThat(abandonAsAdmin(baseline, RunId.random().toString(),
+                    ISSUER.token(c -> c.claim("resource_access", Map.of())), Map.of()).statusCode()).isEqualTo(403);
+
+            assertThat(sql("SELECT count(*) FROM identivyr.observation_run WHERE source_system = '" + source + "'"))
+                    .isEqualTo(runs);
+            assertThat(projectionOf(projection, source, at)).isEqualTo(before);
+        }
+
+        /** The whole projection of a source at a fixed time, as the documents the API and the report give. */
+        String projectionOf(JdbcCurrentStateProjection projection, String source, Instant at) {
+            return projection.read(at, session -> {
+                Map<String, Object> doc = new LinkedHashMap<>();
+                doc.put("epoch", session.context().epochs().get(source));
+                doc.put("source", ProjectionDocuments.source(session.source(source).orElseThrow()));
+                doc.put("coverage", session.coverage(source).stream().map(ProjectionDocuments::entry).toList());
+                doc.put("objects", session.objects(source, Optional.empty(), 500).stream()
+                        .map(ProjectionDocuments::object).toList());
+                doc.put("relationships", session.relationships(source, Optional.empty(), 500).stream()
+                        .map(ProjectionDocuments::relationship).toList());
+                return doc.toString();
+            });
+        }
     }
 
     // --- Cores ------------------------------------------------------------------------------------

@@ -536,11 +536,12 @@ public final class JdbcObservationStore {
     public AbandonedRun abandon(RunId run, String actor, Instant now, Instant deadline, Clock clock,
             AbandonmentRecorder recorder) {
         return inTransaction(c -> {
+            DecisionBound[] bound = new DecisionBound[1];
             try {
-                return abandonWithin(c, run, actor, now, deadline, clock, recorder);
+                return abandonWithin(c, run, actor, now, deadline, clock, recorder, bound);
             } catch (SQLException e) {
-                // A lock wait or statement cut short by the remaining lifetime: the decision ran out.
-                if (DEADLINE_STATES.contains(Optional.ofNullable(e.getSQLState()).orElse("")) && !clock.instant().isBefore(deadline)) {
+                // A lock wait or statement cut short by the limit derived from the decision: the decision ran out.
+                if (interruptedByDecisionLimit(e.getSQLState(), bound[0], clock.instant(), deadline, System.nanoTime())) {
                     throw decisionExpired();
                 }
                 throw e;
@@ -551,13 +552,58 @@ public final class JdbcObservationStore {
     /** {@code lock_not_available} (lock_timeout) and {@code query_canceled} (statement_timeout). */
     private static final Set<String> DEADLINE_STATES = Set.of("55P03", "57014");
 
+    /**
+     * How much earlier than the decision's remaining lifetime, measured by the core's monotonic clock from
+     * when the limit was set, a database timer may fire and still count as the decision's limit (M1.4b
+     * review, R04): the database runs on another clock (in the laboratory, a VM whose timers were seen to
+     * fire some milliseconds early by the host clock). Far below any decision
+     * lifetime (at least one second), so an operation cut short well before its limit is never taken
+     * for an expired decision.
+     */
+    static final Duration TIMER_SKEW_ALLOWANCE = Duration.ofMillis(250);
+
+    /**
+     * The limits {@link #boundBy} set: when ({@link System#nanoTime()}), the decision's remaining lifetime
+     * then, and whether each limit is that remaining lifetime (rather than the role's own, smaller setting).
+     */
+    record DecisionBound(long setAtNanos, long remainingMillis, boolean lockTimeoutIsDecisions,
+            boolean statementTimeoutIsDecisions) {
+    }
+
+    /**
+     * Whether a database failure is the decision's lifetime running out (M1.4b review, R04, a follow-up
+     * to the accepted M1.4a lifecycle). Only a lock or statement timeout qualifies, and only if either the
+     * core's clock has reached the deadline, or the limit that fired ({@code 55P03}: lock_timeout,
+     * {@code 57014}: statement_timeout) was set from the decision's remaining lifetime and fired no
+     * earlier than that lifetime, less {@link #TIMER_SKEW_ALLOWANCE}, by the core's monotonic clock. The
+     * second case is the database's timer enforcing the deadline a few milliseconds ahead of the core's
+     * clock; before M1.4b it surfaced as a generic store failure without the refusal record. Any other
+     * failure, a timeout set by the role's own limit, and a cancellation well before the limit stay
+     * failures of the store.
+     */
+    static boolean interruptedByDecisionLimit(String sqlState, DecisionBound bound, Instant now, Instant deadline,
+            long nowNanos) {
+        if (sqlState == null || !DEADLINE_STATES.contains(sqlState)) {
+            return false;
+        }
+        if (!now.isBefore(deadline)) {
+            return true;
+        }
+        if (bound == null) {
+            return false;
+        }
+        boolean decisionsLimit = sqlState.equals("55P03") ? bound.lockTimeoutIsDecisions() : bound.statementTimeoutIsDecisions();
+        long elapsedMillis = Duration.ofNanos(nowNanos - bound.setAtNanos()).toMillis();
+        return decisionsLimit && elapsedMillis >= bound.remainingMillis() - TIMER_SKEW_ALLOWANCE.toMillis();
+    }
+
     private static AbandonmentRefused decisionExpired() {
         return new AbandonmentRefused(503, "authorization-decision-expired", Optional.empty());
     }
 
     private static AbandonedRun abandonWithin(Connection c, RunId run, String actor, Instant now, Instant deadline,
-            Clock clock, AbandonmentRecorder recorder) throws SQLException {
-        boundBy(c, deadline, clock);
+            Clock clock, AbandonmentRecorder recorder, DecisionBound[] bound) throws SQLException {
+        bound[0] = boundBy(c, deadline, clock);
         AbandonedRun open;
         String status;
         try (PreparedStatement select = c.prepareStatement("SELECT status, source_system, connector_instance, "
@@ -599,7 +645,8 @@ public final class JdbcObservationStore {
      * remains of it: {@code SET LOCAL}, to the smaller of the remaining time and the role's own setting
      * (a setting of 0, no limit, becomes the remaining time).
      */
-    private static void boundBy(Connection c, Instant deadline, Clock clock) throws SQLException {
+    private static DecisionBound boundBy(Connection c, Instant deadline, Clock clock) throws SQLException {
+        long setAt = System.nanoTime();
         long remaining = Duration.between(clock.instant(), deadline).toMillis();
         if (remaining <= 0) {
             throw decisionExpired();
@@ -611,13 +658,16 @@ public final class JdbcObservationStore {
                 current.put(row.getString(1), row.getLong(2));
             }
         }
+        Map<String, Boolean> decisions = new HashMap<>();
         try (Statement set = c.createStatement()) {
             for (String name : List.of("lock_timeout", "statement_timeout")) {
                 long setting = current.getOrDefault(name, 0L);
                 long bound = setting <= 0 ? remaining : Math.min(setting, remaining);
+                decisions.put(name, bound == remaining);
                 set.execute("SET LOCAL " + name + " = " + bound);
             }
         }
+        return new DecisionBound(setAt, remaining, decisions.get("lock_timeout"), decisions.get("statement_timeout"));
     }
 
     /** Every announced batch arrived, and the counts per run and per type match what was stored. */

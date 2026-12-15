@@ -1,0 +1,337 @@
+# Independent expected-results matrix for the current-state projection (M1.4b, ADR-042).
+# Written from the accepted semantics (ADR-037, ADR-039, ADR-040, ADR-041, the M1.4b brief), before the
+# implementation was run; CurrentStateProjectionIT builds each scenario through the real store and checks
+# every row. A row never states more than the evidence of its scenario allows.
+#
+# scenario;subject;field;expected;rule
+# subject: source | run:<label> | entry:<partition>|<type> | object:<type>|<native id> | rel:<type>|<from>|<to>
+# field "has" = the findings include the code; "lacks" = they do not; "count" = number of objects.
+# Item fields (M1.4b review R01): own-* = the item's own evidence (own-anchor: the run whose receipt dates it),
+# negative-* = its recorded negative observation, covering-* = the latest coverage of its entry (never its date).
+#
+# S01 never-observed configured source
+S01;source;health;NEVER_ATTEMPTED;configured, no run recorded
+S01;source;freshness;NEVER_OBSERVED;no published evidence
+S01;source;identity;NOT_APPLICABLE;HR has no source identity
+S01;entry:source|hr.employee;result;NEVER_ATTEMPTED;no closed run requested the entry
+S01;entry:source|hr.employee;in-scope;true;granted by the configuration
+S01;entry:source|hr.employee;freshness;NEVER_OBSERVED;no published evidence
+S01;source;count;0;no published object
+S01K;source;health;NEVER_ATTEMPTED;configured, no run recorded
+S01K;source;identity;UNIDENTIFIED;identity required, never confirmed
+# S02 one complete publication
+S02;source;health;SUCCEEDING;latest closed attempt published COMPLETE
+S02;source;freshness;FRESH;published within the threshold
+S02;entry:source|hr.employee;result;COMPLETE_ELIGIBLE;FULL, COMPLETE, POINT_IN_TIME
+S02;object:hr.employee|e1;applicability;CONTEMPORARY;observed by the latest complete fresh evidence
+S02;object:hr.employee|e1;findings;none;nothing qualifies it
+S02;object:hr.employee|e1;latest-run;R1;provenance
+S02;object:hr.employee|e1;version;1;first fact version
+# S03 repeated unchanged publication
+S03;object:hr.employee|e1;applicability;CONTEMPORARY;re-observed by the latest evidence
+S03;object:hr.employee|e1;version;1;unchanged facts add no version
+S03;object:hr.employee|e1;version-run;R1;the version was recorded by the first run
+S03;object:hr.employee|e1;latest-run;R2;latest positive observation
+S03;object:hr.employee|e1;first-run;R1;history preserved
+# S04 later failed run
+S04;source;health;FAILING;published before, latest closed attempt FAILED
+S04;source;has;latest-attempt-failed;reason recorded
+S04;source;freshness;FRESH;freshness of the last publication is separate from health
+S04;entry:source|hr.employee;result;FAILED_RUN;latest attempt failed as a run
+S04;object:hr.employee|e1;applicability;UNCERTAIN;a failed run adds no fact, earlier evidence is last-known
+S04;object:hr.employee|e1;has;later-attempt-unsuccessful;qualified by the failure
+S04;object:hr.employee|e1;presence;OBSERVED;a failure never removes evidence
+# S05 later partial entry
+S05;source;health;PARTIALLY_SUCCEEDING;latest publication PARTIAL
+S05;entry:source|hr.employee;result;PARTIAL;the entry was partial
+S05;object:hr.employee|e1;applicability;UNCERTAIN;positive evidence from a partial entry
+S05;object:hr.employee|e1;has;entry-partial;qualified
+S05;object:hr.employee|e2;applicability;UNKNOWN;not re-observed, and a partial entry establishes no absence
+S05;object:hr.employee|e2;presence;OBSERVED;no negative observation
+S05;object:hr.employee|e2;has;not-observed-by-latest-evidence;reason
+# S06 complete entry in a partial run
+S06;source;health;PARTIALLY_SUCCEEDING;run outcome PARTIAL
+S06;entry:source|hr.employee;result;COMPLETE_NOT_ELIGIBLE;complete entry, but a PARTIAL run is never eligible
+S06;entry:source|hr.department;result;FAILED;the entry failed inside a published run
+S06;object:hr.employee|e1;applicability;CONTEMPORARY;positives of a complete non-fuzzy entry stand (TC decision D6)
+S06;object:hr.employee|e1;has;run-outcome-partial;informational
+S06;object:hr.employee|e2;applicability;UNKNOWN;no absence from a partial run
+S06;object:hr.employee|e2;presence;OBSERVED;no negative observation
+S06;object:hr.department|d1;applicability;UNCERTAIN;the latest attempt of its entry failed
+S06;object:hr.department|d1;has;later-attempt-unsuccessful;reason
+# S07 stale evidence
+S07;source;health;SUCCEEDING;health is not freshness
+S07;source;freshness;STALE;older than P1D
+S07;entry:source|hr.employee;freshness;STALE;older than P1D
+S07;object:hr.employee|e1;applicability;UNCERTAIN;stale evidence is not contemporary
+S07;object:hr.employee|e1;has;evidence-stale;reason
+# S08 unsupported entry
+S08;source;health;SUCCEEDING;UNSUPPORTED entries do not make the outcome partial
+S08;entry:source|hr.department;result;UNSUPPORTED;the connector did not look
+S08;entry:source|hr.department;has;unsupported-entry;reason
+S08;entry:source|hr.department;has;absence-not-eligible;nothing about absence
+S08;object:hr.employee|e1;applicability;CONTEMPORARY;the other entry is unaffected
+# S09 negative observation and reappearance
+S09;object:hr.employee|e2;applicability;NOT_OBSERVED_IN_COMPLETE_RUN;absent from an eligible complete run
+S09;object:hr.employee|e2;has;negative-observation-not-proof-of-deletion;never deletion
+S09;object:hr.employee|e2;presence;NOT_OBSERVED_IN_COMPLETE_RUN;store's negative observation
+S09;object:hr.employee|e1;applicability;CONTEMPORARY;re-observed
+S09R;object:hr.employee|e2;applicability;CONTEMPORARY;observed again by the latest evidence
+S09R;object:hr.employee|e2;first-run;R1;history preserved
+# S10 identity mismatch with the configured pin
+S10;run:R2;status;REJECTED;completion refused
+S10;run:R2;close-reason;SOURCE_IDENTITY_MISMATCH;stored reason
+S10;run:R2;basis;POLICY_PIN;stored basis
+S10;source;health;FAILING;latest closed attempt rejected
+S10;source;has;latest-attempt-rejected;reason
+S10;source;identity;CONFLICTS_WITH_CONFIGURATION;a completion reported another identity than the pin
+S10;entry:namespace:alpha|k8s.role;result;REJECTED_RUN;the latest attempt was rejected
+S10;object:k8s.role|uid-r1;applicability;UNKNOWN;the identity of the source is in question
+S10;object:k8s.role|uid-r1;has;identity-in-question;reason
+S10;object:k8s.role|uid-r1;presence;OBSERVED;nothing removed
+# S11 identity changed from the binding
+S11;run:R2;close-reason;SOURCE_IDENTITY_CHANGED;stored reason
+S11;run:R2;basis;SOURCE_BINDING;stored basis
+S11;source;identity;CONFLICTS_WITH_BINDING;another identity than the published history
+S11;object:hr.employee|e1;applicability;UNKNOWN;identity in question
+# S11C configured pin differs from the binding (no run since)
+S11C;source;identity;CONFIGURATION_CONFLICTS_WITH_BINDING;pin and binding differ
+S11C;source;health;SUCCEEDING;no attempt since the last publication
+S11C;object:k8s.role|uid-r1;applicability;UNKNOWN;identity in question
+S11C;object:k8s.role|uid-r1;has;identity-in-question;reason
+# S12 target not identified (no identity reported)
+S12;run:R2;close-reason;SOURCE_IDENTITY_ABSENT;stored reason
+S12;source;identity;NOT_RECENTLY_CONFIRMED;absent is not changed
+S12;source;has;target-not-identified-since;reason
+S12;object:k8s.role|uid-r1;applicability;UNCERTAIN;not a conflict, but not reconfirmed
+S12;object:k8s.role|uid-r1;has;identity-not-recently-confirmed;reason
+S12;object:k8s.role|uid-r1;has;later-attempt-unsuccessful;reason
+# S13 recovery after a mismatch
+S13;source;identity;CONFIRMED;a later publication reconfirms
+S13;source;health;SUCCEEDING;published COMPLETE
+S13;object:k8s.role|uid-r1;applicability;CONTEMPORARY;re-observed under the bound identity
+# S14 open run
+S14;source;health;SUCCEEDING;an open run establishes nothing
+S14;source;open-activity;ACTIVE;recent activity
+S14;source;has;open-run-active;reason
+S14;object:hr.employee|e1;applicability;CONTEMPORARY;an open run neither confirms nor contradicts
+S14S;source;health;STALLED;idle beyond the abandonment limit
+S14S;source;open-activity;POSSIBLY_STALLED;no lifecycle mutation implied
+S14S;run:R2;status;OPEN;the projection never closes a run
+S14S;object:hr.employee|e1;applicability;CONTEMPORARY;still no new facts
+# S15 abandoned STALE
+S15;run:R2;status;ABANDONED;abandoned by the next start
+S15;run:R2;close-reason;STALE;stored reason
+S15;source;health;FAILING;latest closed attempt abandoned
+S15;source;has;latest-attempt-abandoned-stale;reason
+S15;source;open-activity;ACTIVE;R3 is open
+S15;object:hr.employee|e1;applicability;UNCERTAIN;an attempt since did not succeed
+S15;object:hr.employee|e1;has;later-attempt-unsuccessful;reason
+# S16 abandoned EXPLICIT and before V6
+S16E;source;has;latest-attempt-abandoned-explicit;stored reason
+S16E;object:hr.employee|e1;applicability;UNCERTAIN;no new facts
+S16L;source;has;latest-attempt-abandoned-reason-not-recorded;pre-V6 NULL reason
+S16L;object:hr.employee|e1;applicability;UNCERTAIN;no new facts
+# S18 scope expansion
+S18;entry:namespace:beta|k8s.role;result;NEVER_ATTEMPTED;newly granted
+S18;entry:namespace:beta|k8s.role;in-scope;true;granted
+S18;entry:namespace:beta|k8s.role;freshness;NEVER_OBSERVED;no evidence
+S18;entry:namespace:alpha|k8s.role;result;COMPLETE_ELIGIBLE;unchanged
+S18;object:k8s.role|uid-r1;applicability;CONTEMPORARY;its own entry is unaffected by the expansion
+S18B;object:k8s.role|uid-r2;applicability;CONTEMPORARY;observed after the expansion
+# S19 scope reduction and a narrower run
+S19;entry:namespace:beta|k8s.role;in-scope;false;no longer granted
+S19;entry:namespace:beta|k8s.role;has;outside-configured-scope;reason
+S19;object:k8s.role|uid-r2;applicability;HISTORICAL_ONLY;out of the configured scope, never absent
+S19;object:k8s.role|uid-r2;presence;OBSERVED;not turned into absence
+S19;object:k8s.role|uid-r1;applicability;CONTEMPORARY;unaffected
+S19N;object:k8s.role|uid-r2;applicability;UNCERTAIN;granted, but the latest attempt did not request it
+S19N;object:k8s.role|uid-r2;has;not-requested-by-latest-attempt;reason
+S19N;object:k8s.role|uid-r1;applicability;CONTEMPORARY;requested and re-observed
+# S20 legacy history before V3
+S20;object:hr.employee|e1;applicability;UNKNOWN;no partition: equivalent to no boundary
+S20;object:hr.employee|e1;has;legacy-entry-without-partition;reason
+S20;entry:source|hr.employee;result;NEVER_ATTEMPTED;a pre-V3 run requested no partitioned entry
+S20;entry:legacy|hr.employee;in-scope;false;legacy entries are not configured entries
+S20;entry:legacy|hr.employee;has;legacy-entry-without-partition;reason
+# S21 different connector instance
+S21;object:hr.employee|e1;applicability;HISTORICAL_ONLY;observed by another instance than configured
+S21;object:hr.employee|e1;has;different-connector-instance;reason
+# S21U source no longer configured
+S21U;source;has;source-not-configured;reason
+S21U;object:hr.employee|e1;applicability;HISTORICAL_ONLY;history only
+# S22 Kubernetes same-name recreation (Role and ServiceAccount get new UIDs)
+S22;object:k8s.role|uid-r1;applicability;NOT_OBSERVED_IN_COMPLETE_RUN;old UID absent from an eligible list
+S22;object:k8s.role|uid-r2;applicability;CONTEMPORARY;new UID, same name
+S22;object:k8s.service-account|uid-s1;applicability;NOT_OBSERVED_IN_COMPLETE_RUN;old UID
+S22;object:k8s.service-account|uid-s2;applicability;CONTEMPORARY;new UID
+S22;rel:k8s.binds-role|uid-b1|uid-r1;applicability;UNKNOWN;historical link: not re-observed, FUZZY gives no absence
+S22;rel:k8s.binds-role|uid-b1|uid-r1;presence;OBSERVED;never negatively observed (FUZZY)
+S22;rel:k8s.binds-role|uid-b1|uid-r2;applicability;UNCERTAIN;FUZZY join, never promoted
+S22;rel:k8s.binds-role|uid-b1|uid-r2;has;entry-fuzzy;reason
+S22;rel:k8s.binds-role|uid-b1|uid-r2;has;cross-consistency-scope;separate lists
+S22;rel:k8s.subject-service-account|uid-b1|uid-s1;applicability;UNKNOWN;historical link
+S22;rel:k8s.subject-service-account|uid-b1|uid-s2;applicability;UNCERTAIN;FUZZY
+# S24 unresolved and negatively observed endpoints
+S24;rel:k8s.binds-role|uid-b1|uid-missing;applicability;UNCERTAIN;unresolved is not absent
+S24;rel:k8s.binds-role|uid-b1|uid-missing;has;endpoint-unresolved;reason
+S24;rel:k8s.binds-role|uid-b1|uid-missing;snapshot;UNRESOLVED;no published endpoint
+S24;rel:k8s.binds-role|uid-b1|uid-r9;applicability;UNKNOWN;re-observed, but its endpoint was not observed in a complete run
+S24;rel:k8s.binds-role|uid-b1|uid-r9;has;endpoint-not-observed-in-complete-run;reason
+S24;object:k8s.role|uid-r9;applicability;NOT_OBSERVED_IN_COMPLETE_RUN;absent from an eligible list
+# S25 PostgreSQL per-database snapshots
+S25;object:pg.role|ro1;applicability;CONTEMPORARY;cluster partition, complete
+S25;object:pg.schema|app1.s1;applicability;CONTEMPORARY;database partition, complete
+S25;rel:pg.contains|app1.s1|app1.s1.t1;applicability;CONTEMPORARY;same database snapshot
+S25;rel:pg.contains|app1.s1|app1.s1.t1;snapshot;SAME_SCOPE;database and schema partitions of one database
+S25;rel:pg.owns|ro1|app1.s1;applicability;UNCERTAIN;cluster partition is a separate snapshot
+S25;rel:pg.owns|ro1|app1.s1;has;cross-consistency-scope;reason
+S25;rel:pg.owns|ro1|app1.s1;snapshot;DIFFERENT_SCOPES_SAME_RUN;join of two transactions
+S25;rel:pg.uses|app1.s1|app2.s2;applicability;UNCERTAIN;cross-database
+S25;source;has-limitation;cluster-partition-not-atomic-with-databases;standing limit
+S25F;object:pg.schema|app2.s2;applicability;UNCERTAIN;its database failed later
+S25F;object:pg.schema|app2.s2;has;later-attempt-unsuccessful;reason
+S25F;object:pg.schema|app1.s1;applicability;CONTEMPORARY;other database unaffected
+S25F;object:pg.schema|app1.s1;has;run-outcome-partial;informational
+# S26 Active Directory BRACKETED and FUZZY
+S26;object:ad.user|u1;applicability;CONTEMPORARY;BRACKETED entry, eligible under the policy
+S26;rel:ad.member-of|u1|g1;applicability;CONTEMPORARY;same bracket
+S26;rel:ad.member-of|u1|g1;snapshot;SAME_SCOPE;one bracket per run
+S26;source;has-limitation;bracketed-is-not-atomic;standing limit
+S26;source;has-limitation;incremental-deletions-invisible;standing limit
+S26F;object:ad.user|u1;applicability;UNCERTAIN;FUZZY entry
+S26F;object:ad.user|u1;has;entry-fuzzy;reason
+S26F;object:ad.user|u2;applicability;UNKNOWN;not re-observed, FUZZY gives no absence
+S26F;object:ad.user|u2;presence;OBSERVED;no negative observation
+S26F;entry:subtree:ou=staff,dc=lab|ad.user;result;COMPLETE_NOT_ELIGIBLE;FUZZY
+# S28 freshness boundaries (Kubernetes PT1H)
+S28A;source;freshness;FRESH;age equal to the threshold is fresh
+S28B;source;freshness;STALE;one second over the threshold
+S28C;source;freshness;UNDETERMINED;evidence dated after the evaluation time
+S28C;object:k8s.role|uid-r1;has;freshness-undetermined;reason
+# S31 delayed publication
+S31;source;freshness;STALE;anchored at the core's receipt of the start, not the publication
+S31;object:k8s.role|uid-r1;applicability;UNCERTAIN;old observations do not look new
+S31;object:k8s.role|uid-r1;has;evidence-stale;reason
+# --- M1.4b review (R01): item-level freshness and consistency -------------------------------------------
+# S40 object observed in R1; R2 three hours later covers the entry FUZZY and does not observe it
+S40;object:k8s.role|uid-r2;applicability;UNKNOWN;FUZZY coverage cannot establish absence, nor re-observe
+S40;object:k8s.role|uid-r2;own-freshness;STALE;its own observation is three hours old (threshold PT1H)
+S40;object:k8s.role|uid-r2;own-anchor;R1;dated by the run that observed it, not by R2
+S40;object:k8s.role|uid-r2;own-consistency;POINT_IN_TIME;the consistency of its own observation
+S40;object:k8s.role|uid-r2;covering-freshness;FRESH;the later coverage is fresh, it qualifies only
+S40;object:k8s.role|uid-r2;covering-consistency;FUZZY;the later coverage's consistency is kept apart
+S40;object:k8s.role|uid-r2;covering-later;true;later coverage did not re-observe it
+S40;object:k8s.role|uid-r2;has;not-observed-by-latest-evidence;reason
+S40;object:k8s.role|uid-r2;has;evidence-stale;its own age
+S40;object:k8s.role|uid-r2;presence;OBSERVED;no negative observation recorded
+S40;object:k8s.role|uid-r1;applicability;UNCERTAIN;re-observed, but by a FUZZY entry
+S40;object:k8s.role|uid-r1;own-freshness;FRESH;re-observed by R2
+S40;object:k8s.role|uid-r1;own-anchor;R2;dated by R2
+S40;object:k8s.role|uid-r1;own-consistency;FUZZY;its own observation is FUZZY
+S40;object:k8s.role|uid-r1;covering-later;false;the latest coverage is its own observation
+S40;object:k8s.role|uid-r1;has;entry-fuzzy;reason
+# S41 object observed in R1; R2 three hours later covers the entry PARTIAL and does not observe it
+S41;object:k8s.role|uid-r2;applicability;UNKNOWN;PARTIAL coverage cannot establish absence
+S41;object:k8s.role|uid-r2;own-freshness;STALE;its own observation is three hours old
+S41;object:k8s.role|uid-r2;own-anchor;R1;dated by the run that observed it
+S41;object:k8s.role|uid-r2;own-status;COMPLETE;its own entry coverage was complete
+S41;object:k8s.role|uid-r2;covering-result;PARTIAL;the later attempt was partial
+S41;object:k8s.role|uid-r2;covering-freshness;FRESH;later coverage fresh, qualifies only
+S41;object:k8s.role|uid-r2;covering-later;true;not re-observed by later coverage
+S41;object:k8s.role|uid-r1;applicability;UNCERTAIN;positive from a PARTIAL entry
+S41;object:k8s.role|uid-r1;own-status;PARTIAL;its own observation came from a partial entry
+S41;object:k8s.role|uid-r1;has;entry-partial;reason
+# S42 relationship observed in R1 (BRACKETED); R2 seven hours later covers member-of FUZZY without it
+S42;rel:ad.member-of|u1|g1;applicability;UNKNOWN;not re-observed, FUZZY gives no absence
+S42;rel:ad.member-of|u1|g1;own-freshness;STALE;its own observation is seven hours old (threshold PT6H)
+S42;rel:ad.member-of|u1|g1;own-anchor;R1;dated by its own run
+S42;rel:ad.member-of|u1|g1;own-consistency;BRACKETED;consistency of its own observation
+S42;rel:ad.member-of|u1|g1;covering-consistency;FUZZY;the later coverage's consistency, apart
+S42;rel:ad.member-of|u1|g1;covering-freshness;FRESH;later coverage fresh
+S42;rel:ad.member-of|u1|g1;covering-later;true;later coverage did not re-observe it
+S42;rel:ad.member-of|u1|g1;latest-run;R1;provenance unchanged
+S42;rel:ad.member-of|u1|g1;has;evidence-stale;its own age
+S42;object:ad.user|u1;applicability;CONTEMPORARY;endpoint re-observed by complete bracketed coverage
+# S50 relationship observed in R1 (BRACKETED); R2 seven hours later covers member-of PARTIAL without it
+S50;rel:ad.member-of|u1|g1;applicability;UNKNOWN;not re-observed, PARTIAL gives no absence
+S50;rel:ad.member-of|u1|g1;own-freshness;STALE;its own observation is seven hours old (threshold PT6H)
+S50;rel:ad.member-of|u1|g1;own-anchor;R1;dated by its own run
+S50;rel:ad.member-of|u1|g1;own-status;COMPLETE;its own entry coverage was complete
+S50;rel:ad.member-of|u1|g1;covering-result;PARTIAL;the later attempt was partial
+S50;rel:ad.member-of|u1|g1;covering-freshness;FRESH;later coverage fresh, qualifies only
+S50;rel:ad.member-of|u1|g1;covering-later;true;later coverage did not re-observe it
+S50;rel:ad.member-of|u1|g1;latest-run;R1;provenance unchanged
+S50;rel:ad.member-of|u1|g1;has;evidence-stale;its own age
+# S43 historical negative observation (R2), later re-covered by a PARTIAL run two days later
+S43;object:hr.employee|e2;applicability;NOT_OBSERVED_IN_COMPLETE_RUN;the stored negative observation
+S43;object:hr.employee|e2;negative-run;R2;the run that recorded it
+S43;object:hr.employee|e2;negative-anchor;R2;dated by that run
+S43;object:hr.employee|e2;negative-freshness;STALE;two days old (threshold P1D)
+S43;object:hr.employee|e2;has;negative-observation-stale;historical, not recent absence
+S43;object:hr.employee|e2;has;negative-observation-not-renewed;the later coverage recorded nothing new
+S43;object:hr.employee|e2;has;negative-observation-not-proof-of-deletion;never proof of deletion
+S43;object:hr.employee|e2;own-anchor;R1;its last positive observation
+S43;object:hr.employee|e2;covering-later;true;covered again since
+S43;object:hr.employee|e2;covering-freshness;FRESH;the later coverage is fresh, the absence is not
+S43;object:hr.employee|e1;applicability;UNCERTAIN;re-observed by a partial entry
+# S43E the same, re-covered by a COMPLETE eligible run: still the old negative observation
+S43E;object:hr.employee|e2;applicability;NOT_OBSERVED_IN_COMPLETE_RUN;the stored negative observation stands
+S43E;object:hr.employee|e2;negative-run;R2;not re-recorded by R3
+S43E;object:hr.employee|e2;negative-freshness;STALE;dated by R2, not by R3
+S43E;object:hr.employee|e2;has;negative-observation-not-renewed;no newer negative observation is recorded
+S43E;object:hr.employee|e1;applicability;CONTEMPORARY;re-observed by complete fresh evidence
+# S44 historical negative observation of a relationship, later re-covered FUZZY
+S44;rel:ad.member-of|u1|g1;applicability;NOT_OBSERVED_IN_COMPLETE_RUN;the stored negative observation
+S44;rel:ad.member-of|u1|g1;negative-run;R2;the bracketed eligible run that did not observe it
+S44;rel:ad.member-of|u1|g1;negative-freshness;STALE;seven hours old
+S44;rel:ad.member-of|u1|g1;has;negative-observation-stale;historical
+S44;rel:ad.member-of|u1|g1;has;negative-observation-not-renewed;later FUZZY coverage renews nothing
+S44;rel:ad.member-of|u1|g1;covering-consistency;FUZZY;the later coverage, apart
+# --- M1.4b review (R02): bounded history never decides (max-runs-per-source = 2) ---------------------------
+# S45 a mismatch (R2) older than the listed runs, then three abandoned attempts that never reconfirm
+S45;source;identity;CONFLICTS_WITH_CONFIGURATION;the conflict since the confirmation decides, listed or not
+S45;source;has;identity-mismatch-with-configuration;the decisive rejection is named
+S45;source;has;run-history-truncated;the listing is bounded
+S45;source;confirmation;R1;the latest accepted run of the bound identity
+S45;source;unsuccessful-count;4;all unsuccessful runs since the publication
+S45;source;listed-unsuccessful;2;at most the bound is listed
+S45;object:k8s.role|uid-r1;applicability;UNKNOWN;identity in question
+S45;object:k8s.role|uid-r1;has;identity-in-question;reason
+# S46 an abandoned attempt (R2) on an entry no recent run requested
+S46;entry:source|hr.department;result;ABANDONED_RUN;the latest attempt on the entry was abandoned
+S46;entry:source|hr.department;attempt;R2;found beyond the listed runs
+S46;entry:source|hr.department;has;not-requested-by-latest-attempt;R4 requested employees only
+S46;object:hr.department|d1;applicability;UNCERTAIN;qualified
+S46;object:hr.department|d1;has;later-attempt-unsuccessful;the abandoned attempt qualifies it
+S46;entry:source|hr.employee;result;COMPLETE_ELIGIBLE;unaffected
+S46;object:hr.employee|e1;applicability;CONTEMPORARY;unaffected
+# S47 a FAILED run reporting the bound identity: identity evidence, no refresh (D5)
+S47;source;identity;CONFIRMED;the failed run confirmed the identity recently
+S47;source;confirmation;R2;the failed run is the latest confirmation
+S47;source;health;FAILING;its discovery failed
+S47;source;freshness;STALE;the published evidence is two hours old (threshold PT1H)
+S47;source;freshness-anchor;R1;freshness is the publication's, not the failure's
+S47;entry:namespace:alpha|k8s.role;result;FAILED_RUN;the failed run refreshed no coverage
+S47;object:k8s.role|uid-r1;applicability;UNCERTAIN;not refreshed by the failure
+S47;object:k8s.role|uid-r1;own-anchor;R1;dated by the publication
+S47;object:k8s.role|uid-r1;has;later-attempt-unsuccessful;reason
+S47;object:k8s.role|uid-r1;has;evidence-stale;its own age
+# S48 a failure received and closed at the same instant as the publication: ambiguous order, weaker conclusion
+S48;source;has;run-order-ambiguous;receipt and close are equal
+S48;source;health;FAILING;the tie is resolved against the publication
+S48;source;unsuccessful-count;1;the tied failure counts as since the publication
+S48;entry:source|hr.employee;result;FAILED_RUN;the tied failure is the latest attempt
+S48;object:hr.employee|e1;applicability;UNCERTAIN;never CONTEMPORARY on an ambiguous order
+S48;object:hr.employee|e1;has;later-attempt-unsuccessful;reason
+S48;object:hr.employee|e1;has;run-order-ambiguous;its run is tied with the failure at the entry's latest coverage
+# S49 two publications at the same instant (receipt and close): R1 observes uid-r1 and uid-r2; R2 covers the entry FUZZY with uid-r2 only
+S49;source;has;run-order-ambiguous;receipt and close are equal
+S49;entry:namespace:alpha|k8s.role;has;run-order-ambiguous;neither publication is the later one
+S49;object:k8s.role|uid-r1;applicability;UNCERTAIN;never CONTEMPORARY: the tied R2 may be later and did not observe it
+S49;object:k8s.role|uid-r1;has;run-order-ambiguous;reason
+S49;object:k8s.role|uid-r1;own-anchor;R1;dated by its own run
+S49;object:k8s.role|uid-r1;covering-later;false;no tied run is later than its own
+S49;object:k8s.role|uid-r1;presence;OBSERVED;FUZZY coverage records no absence
+S49;object:k8s.role|uid-r2;applicability;UNCERTAIN;observed by both tied runs, one of them FUZZY
+S49;object:k8s.role|uid-r2;has;run-order-ambiguous;reason

@@ -3,6 +3,7 @@ package io.identivyr.app.core.security;
 import io.identivyr.app.core.api.AdminSessionController;
 import io.identivyr.app.core.api.LedgerController;
 import io.identivyr.app.core.api.ObservationRunAdministrationController;
+import io.identivyr.app.core.api.ProjectionController;
 import io.identivyr.app.core.audit.AdminAuditRecorder;
 import io.identivyr.app.core.audit.CorrelationIdFilter;
 import java.time.Clock;
@@ -77,6 +78,11 @@ public class AdminApiSecurityConfiguration {
                         .requestMatchers(HttpMethod.GET, LedgerController.EVENTS_PATH)
                                 .hasRole(AdminAuthoritiesConverter.PLATFORM_ADMIN)
                         .requestMatchers(HttpMethod.GET, LedgerController.VERIFICATION_PATH)
+                                .hasRole(AdminAuthoritiesConverter.PLATFORM_ADMIN)
+                        // The current-state projection (M1.4b): read-only views, no step-up needed.
+                        .requestMatchers(HttpMethod.GET, ProjectionController.SOURCES_PATH,
+                                ProjectionController.SOURCE_MATCHER, ProjectionController.OBJECTS_MATCHER,
+                                ProjectionController.RELATIONSHIPS_MATCHER)
                                 .hasRole(AdminAuthoritiesConverter.PLATFORM_ADMIN)
                         // M1.4a, ADR-041: the only administrative mutation; role and a recent step-up.
                         .requestMatchers(HttpMethod.POST, ObservationRunAdministrationController.ABANDONMENT_MATCHER)
