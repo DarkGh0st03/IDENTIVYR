@@ -30,6 +30,8 @@ final class ModuleGraph {
     static {
         domain("model", "io.identivyr.model");
         domain("observation", "io.identivyr.observation", "model");
+        // ADR-043 §9 (proposed amendment of ADR-032): correlation over the projection contract, read-only.
+        domain("identity", "io.identivyr.identity", "model", "observation");
         domain("connector-spi", "io.identivyr.connector.spi", "model", "observation");
         domain("access", "io.identivyr.access", "model");
         domain("governance", "io.identivyr.governance", "model", "access");
@@ -41,8 +43,8 @@ final class ModuleGraph {
         add("security-baseline", "io.identivyr.platform.security", Kind.PLATFORM);
 
         add("core-app", "io.identivyr.app.core", Kind.RUNTIME,
-                "model", "observation", "access", "governance", "approval", "remediation", "evidence", "authz",
-                "security-baseline");
+                "model", "observation", "identity", "access", "governance", "approval", "remediation", "evidence",
+                "authz", "security-baseline");
         add("read-plane-app", "io.identivyr.app.readplane", Kind.RUNTIME,
                 "model", "observation", "connector-spi", "evidence", "security-baseline");
         add("executor-app", "io.identivyr.app.executor", Kind.RUNTIME,

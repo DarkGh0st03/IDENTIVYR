@@ -42,6 +42,23 @@
 #   admin-plane.sh active-directory-lifecycle
 #                              bootstrap, up, migrate, seed, Samba AD target, active-directory-discover, teardown
 #                              of both: the Active Directory lab lifecycle, as CI runs it
+#   admin-plane.sh identity-discover
+#                              M1.4c end to end (Samba AD lab target already bootstrapped): HR and Active
+#                              Directory discovery into one core, then the identity derivation with the
+#                              core's identity-report (read-only; trusted binding twice, for
+#                              reproducibility; candidate rule only; rule declared but not enabled;
+#                              classification only), checked to change nothing, and compared with the
+#                              ground truth by infra/active-directory-lab/identity_evaluation.py; exports the
+#                              published HR and directory state (inventory-dataset.json, synthetic data only)
+#                              for the opt-in inventory contract measurement (IdentityInventoryContractIT)
+#   admin-plane.sh identity-adversarial
+#                              after identity-discover, in the same lab: adds the separate adversarial
+#                              account (C-61, a unique spoof), discovers the directory again, evaluates, and
+#                              checks with identity_adversarial.py that the comparison reports exactly the
+#                              expected false definitive association
+#   admin-plane.sh identity-lifecycle
+#                              bootstrap, up, migrate, seed, Samba AD target, identity-discover,
+#                              identity-adversarial, teardown of both: the identity lab lifecycle
 #   admin-plane.sh status      show service state
 #   admin-plane.sh down        stop; data is kept
 #   admin-plane.sh reset       delete this lab's data, then up, migrate and seed again
@@ -1771,6 +1788,262 @@ cmd_active_directory_lifecycle() {
   echo "Active Directory lab lifecycle completed (project $PROJECT)."
 }
 
+# --- M1.4c: the identity derivation over HR and Active Directory -------------------------------------
+# One core holds the HR and the Active Directory discoveries; identity-report evaluates the identity
+# derivation in one read-only snapshot with the core's runtime role and configuration, plus the identity
+# rules below (a trusted binding: laboratory only, approved for the synthetic laboratory, ADR-043 §4).
+IDENTITY_WORK_DIR="$REPOSITORY/.lab-data/$PROJECT/identity"
+OBSERVATION_TABLES="observation_run observation_batch object_observation relationship_observation observation_coverage
+observation_problem source_object source_object_version source_relationship"
+
+write_identity_configuration() { # ad-source
+  mkdir -p "$IDENTITY_WORK_DIR"
+  cat > "$IDENTITY_WORK_DIR/core-identity.yml" <<EOF
+identivyr:
+  identity:
+    authoritative-source: hr
+    laboratory: true
+    rules:
+      - id: ad-employee-identifier
+        enabled: true
+        trusted: true
+        source: $1
+        principal-type: ad.user
+        attributes: [employee_id, employee_number]
+        authoritative-source: hr
+        approval: "Technical Coordinator, M1.4c implementation authorization: synthetic laboratory only"
+        approval-scope: synthetic-laboratory
+EOF
+  # The candidate-only variant: the same rule as a candidate rule, outside the laboratory flag.
+  cat > "$IDENTITY_WORK_DIR/core-identity-candidate.yml" <<EOF
+identivyr:
+  identity:
+    authoritative-source: hr
+    laboratory: false
+    rules:
+      - id: ad-employee-identifier-candidate
+        enabled: true
+        trusted: false
+        source: $1
+        principal-type: ad.user
+        attributes: [employee_id, employee_number]
+        authoritative-source: hr
+EOF
+  # The no-rule variant: the authoritative source configured, the rule declared but not enabled.
+  cat > "$IDENTITY_WORK_DIR/core-identity-no-rule.yml" <<EOF
+identivyr:
+  identity:
+    authoritative-source: hr
+    laboratory: true
+    rules:
+      - id: ad-employee-identifier
+        enabled: false
+        trusted: true
+        source: $1
+        principal-type: ad.user
+        attributes: [employee_id, employee_number]
+        authoritative-source: hr
+        approval: "Technical Coordinator, M1.4c implementation authorization: synthetic laboratory only"
+        approval-scope: synthetic-laboratory
+EOF
+}
+
+observation_state() { # a digest of every observation and inventory table, rows and contents
+  local table all=""
+  for table in $OBSERVATION_TABLES; do
+    all+="$table:$(platform_sql "select count(*) || ':' || coalesce(md5(string_agg(t::text, '|' order by t::text)), '-')
+                                from identivyr.$table t");"
+  done
+  printf '%s' "$all"
+}
+
+identity_dataset_export() { # file: the published state of HR and the directory, as the identity evaluation reads it
+  # The M1.5 inventory consumer contract is measured over this dataset by the opt-in
+  # IdentityInventoryContractIT (real store, projection, identity service and authenticated API): per source,
+  # its latest published run (connector, source identity, coverage entries) and every observed object (with
+  # its current facts) and relationship. Synthetic laboratory data only; no secret is stored in these tables.
+  local sources="'hr', '$AD_SOURCE'"
+  platform_sql "select json_build_object('format', 'idv-inventory-dataset/1', 'sources', json_agg(s order by s->>'source'))
+    from (select json_build_object(
+        'source', r.source_system, 'connectorInstance', r.connector_instance, 'connectorType', r.connector_type,
+        'sourceIdentity', r.source_identity,
+        'coverage', (select json_agg(json_build_object('partition', c.partition, 'kind', c.kind, 'type', c.observed_type,
+                                                       'status', c.status, 'consistency', c.consistency)
+                                     order by c.partition, c.kind, c.observed_type)
+                     from identivyr.observation_coverage c where c.run_id = r.run_id),
+        'objects', coalesce((select json_agg(json_build_object('partition', o.partition, 'type', o.object_type,
+                                                                'nativeId', o.native_id, 'facts', v.facts)
+                                             order by o.object_type, o.native_id)
+                             from identivyr.source_object o
+                             join identivyr.source_object_version v on v.object_id = o.object_id and v.version = o.current_version
+                             where o.source_system = r.source_system and o.presence = 'OBSERVED'), '[]'::json),
+        'relationships', coalesce((select json_agg(json_build_object('partition', x.partition, 'type', x.relationship_type,
+                                                                      'fromType', x.from_type, 'from', x.from_native_id,
+                                                                      'toType', x.to_type, 'to', x.to_native_id)
+                                                   order by x.relationship_type, x.from_native_id, x.to_native_id)
+                                   from identivyr.source_relationship x
+                                   where x.source_system = r.source_system and x.presence = 'OBSERVED'), '[]'::json)) as s
+      from identivyr.observation_run r
+      where r.source_system in ($sources) and r.status = 'PUBLISHED'
+        and r.received_at = (select max(received_at) from identivyr.observation_run l
+                             where l.source_system = r.source_system and l.status = 'PUBLISHED')) d" > "$1"
+}
+
+identity_report() { # label [extra configuration file]
+  local label="$1" config="file:$(mixed_path "$READ_PLANE_WORK_DIR/core-ingest.yml")" status=0
+  [[ -n "${2:-}" ]] && config+=",file:$(mixed_path "$2")"
+  IDENTIVYR_CORE_SECRETS_DIR="$(native_path "$SECRETS_DIR/core-runtime")" IDENTIVYR_PLATFORM_DB_PORT="$PLATFORM_DB_PORT" \
+    IDENTIVYR_IDENTITY_REPORT="$(native_path "$IDENTITY_WORK_DIR/$label.json")" \
+    java -jar "$(native_path "$(core_jar)")" identity-report "--spring.config.additional-location=$config" >&2 || status=$?
+  return "$status"
+}
+
+projection_report() { # label
+  IDENTIVYR_CORE_SECRETS_DIR="$(native_path "$SECRETS_DIR/core-runtime")" IDENTIVYR_PLATFORM_DB_PORT="$PLATFORM_DB_PORT" \
+    IDENTIVYR_PROJECTION_REPORT="$(native_path "$IDENTITY_WORK_DIR/$1.json")" \
+    java -jar "$(native_path "$(core_jar)")" projection-report \
+    "--spring.config.additional-location=file:$(mixed_path "$READ_PLANE_WORK_DIR/core-ingest.yml")" >&2
+}
+
+identity_comparison() { # identity-label projection-label output-label [--adversarial]: the comparator's exit status
+  "$(python_cmd)" "$(native_path "$REPOSITORY/infra/active-directory-lab/identity_evaluation.py")" \
+    "$(native_path "$IDENTITY_WORK_DIR/$1.json")" "$(native_path "$IDENTITY_WORK_DIR/$2.json")" \
+    "$(native_path "$AD_WORK_DIR/evaluation/evaluation.json")" "$(native_path "$DATASET_DIR")" --ad-source "$AD_SOURCE" \
+    --hr-source hr --output "$(native_path "$IDENTITY_WORK_DIR/$3.json")" "${@:4}" | sed 's/^/     /'
+  return "${PIPESTATUS[0]}"
+}
+
+identity_field() { # label python-expression over r (the report)
+  "$(python_cmd)" -c 'import json,sys; r=json.load(open(sys.argv[1], encoding="utf-8")); print(eval(sys.argv[2]))' \
+    "$(native_path "$IDENTITY_WORK_DIR/$1.json")" "$2"
+}
+
+cmd_identity_discover() {
+  require_secrets
+  cmd_service_pki
+  cmd_hr_export
+  ad_service_identity
+  read_plane_jar >/dev/null
+  build_read_plane_image
+  "$AD_LAB" fixtures
+  "$AD_LAB" identity
+  "$AD_LAB" credential
+  local base rp_out
+  base="$(ad_setting base-dns)"
+  write_discovery_configuration
+  write_active_directory_read_plane "$base"
+  # Both read planes deliver to one core: HR (the authoritative identity source) and the AD domain.
+  cat > "$READ_PLANE_WORK_DIR/core-ingest.yml" <<EOF
+identivyr:
+  observation-ingest:
+    clients:
+      - identity: "$READ_PLANE_IDENTITY"
+        connector-instances:
+$(hr_connector_policy)
+      - identity: "$AD_READ_PLANE_IDENTITY"
+        connector-instances:
+$(active_directory_connector_policy)
+EOF
+  write_identity_configuration "$AD_SOURCE"
+  rp_out="$(mktemp)"
+  RP_LOGS="$(mktemp)"
+  INGEST_ADDRESS="$(ingest_bind "$(ad_setting network)")"
+  start_core
+  abort() { stop_core; tail -n 40 "$CORE_LOG" >&2; cat "$rp_out" >&2; rm -f "$rp_out" "$RP_LOGS"; fail "$1"; }
+  pass "core ready (ingest on $INGEST_ADDRESS:$INGEST_PORT): HR and Active Directory clients"
+  run_read_plane_discovery >"$rp_out" 2>&1 || abort "HR discovery failed (exit $?)"
+  [[ "$(platform_sql "select status from identivyr.observation_run where run_id = '$(source_latest_run hr)'")" == PUBLISHED ]] \
+    || abort "the HR run was not published"
+  ad_discover_once "$rp_out" || abort "Active Directory discovery failed (exit $?)"
+  [[ "$(platform_sql "select status || ' ' || outcome from identivyr.observation_run where run_id = '$(source_latest_run "$AD_SOURCE")'")" \
+     == "PUBLISHED COMPLETE" ]] || abort "the Active Directory run was not published complete"
+  ad_compare "identity fixtures"
+  stop_core
+  rm -f "$rp_out" "$RP_LOGS"
+  pass "HR and Active Directory published; the directory, identity fixtures included, matches its evaluation manifest"
+
+  # The identity derivation: read-only, reproducible, and never manufacturing identities without HR.
+  local before
+  before="$(observation_state)"
+  identity_report baseline "$IDENTITY_WORK_DIR/core-identity.yml" || fail "identity-report failed"
+  identity_report repeat "$IDENTITY_WORK_DIR/core-identity.yml" || fail "identity-report failed (repeat)"
+  identity_report candidate-only "$IDENTITY_WORK_DIR/core-identity-candidate.yml" || fail "identity-report failed (candidate only)"
+  identity_report no-rule "$IDENTITY_WORK_DIR/core-identity-no-rule.yml" || fail "identity-report failed (no rule enabled)"
+  identity_report classification-only || fail "identity-report failed (classification only)"
+  [[ "$(observation_state)" == "$before" ]] || fail "an identity evaluation changed the observation or inventory tables"
+  pass "five identity evaluations changed no observation or inventory table"
+  [[ "$(identity_field baseline 'r["semanticDigest"]')" == "$(identity_field repeat 'r["semanticDigest"]')" ]] \
+    || fail "two evaluations of unchanged evidence differ semantically"
+  pass "unchanged evidence, same semantic outcome ($(identity_field baseline 'r["semanticDigest"][:16]')...)"
+  [[ "$(identity_field classification-only 'len(r["identities"])')" == 0 \
+     && "$(identity_field classification-only 'r["authoritativeSource"]["configured"]')" == False ]] \
+    || fail "the classification-only evaluation manufactured identities"
+  pass "classification only: no identity manufactured without an authoritative source"
+  local outcomes='__import__("collections").Counter(p["association"]["outcome"] for p in r["principals"] if p["ref"]["type"] == "ad.user")'
+  [[ "$(identity_field candidate-only "$outcomes"'["CONFIRMED"]')" == 0 \
+     && "$(identity_field candidate-only 'r["summary"]["definitiveCurrentAssociations"]')" == 0 \
+     && "$(identity_field candidate-only "$outcomes"'["CANDIDATE"]')" -gt 0 \
+     && "$(identity_field candidate-only 'len(r["identities"])')" == "$(identity_field baseline 'len(r["identities"])')" ]] \
+    || fail "the candidate-only evaluation confirmed an association or produced no candidate"
+  pass "candidate rule only: $(identity_field candidate-only "$outcomes"'["CANDIDATE"]') candidates, no confirmed or definitive association"
+  [[ "$(identity_field no-rule "sum(v for k, v in $outcomes.items() if k != \"UNSUPPORTED\")")" == 0 \
+     && "$(identity_field no-rule 'all("no-rule-enabled" in p["association"]["reasons"] for p in r["principals"] if p["ref"]["type"] == "ad.user")')" == True \
+     && "$(identity_field no-rule 'sum(len(i["associations"]) for i in r["identities"])')" == 0 \
+     && "$(identity_field no-rule 'len(r["identities"])')" == "$(identity_field baseline 'len(r["identities"])')" ]] \
+    || fail "the evaluation with the rule declared but not enabled associated a principal"
+  pass "rule declared, not enabled: every directory user UNSUPPORTED (no-rule-enabled), no association"
+  projection_report projection || fail "projection-report failed"
+  identity_comparison baseline projection ground-truth-comparison || fail "the identity evaluation has defects (see above)"
+  pass "ground truth: the expected population reconciles; no false definitive association, no confirmed seeded ambiguity, every seeded case as expected"
+  identity_dataset_export "$IDENTITY_WORK_DIR/inventory-dataset.json"
+  [[ "$("$(python_cmd)" -c 'import json,sys; d=json.load(open(sys.argv[1], encoding="utf-8")); print(sorted(s["source"] for s in d["sources"]))' \
+        "$(native_path "$IDENTITY_WORK_DIR/inventory-dataset.json")")" == "['$AD_SOURCE', 'hr']" ]] \
+    || fail "the inventory dataset export does not hold both sources"
+  pass "published HR and directory state exported for the inventory contract measurement (inventory-dataset.json)"
+}
+
+cmd_identity_adversarial() {
+  # The separate adversarial validation (C-61): after identity-discover, in the same lab.
+  require_secrets
+  [[ -s "$IDENTITY_WORK_DIR/ground-truth-comparison.json" ]] || fail "no baseline identity comparison: run identity-discover first"
+  "$AD_LAB" adversarial
+  local rp_out status=0
+  rp_out="$(mktemp)"
+  RP_LOGS="$(mktemp)"
+  INGEST_ADDRESS="$(ingest_bind "$(ad_setting network)")"
+  start_core
+  abort() { stop_core; tail -n 40 "$CORE_LOG" >&2; cat "$rp_out" >&2; rm -f "$rp_out" "$RP_LOGS"; fail "$1"; }
+  ad_discover_once "$rp_out" || abort "Active Directory discovery failed (exit $?)"
+  [[ "$(platform_sql "select status || ' ' || outcome from identivyr.observation_run where run_id = '$(source_latest_run "$AD_SOURCE")'")" \
+     == "PUBLISHED COMPLETE" ]] || abort "the Active Directory run was not published complete"
+  stop_core
+  rm -f "$rp_out" "$RP_LOGS"
+  pass "adversarial account discovered (Active Directory published complete)"
+  identity_report adversarial "$IDENTITY_WORK_DIR/core-identity.yml" || fail "identity-report failed (adversarial)"
+  projection_report adversarial-projection || fail "projection-report failed (adversarial)"
+  identity_comparison adversarial adversarial-projection adversarial-comparison --adversarial || status=$?
+  [[ "$status" == 1 ]] || fail "the adversarial comparison exited $status: it must report the spoof (exit 1)"
+  "$(python_cmd)" "$(native_path "$REPOSITORY/infra/active-directory-lab/identity_adversarial.py")" \
+    "$(native_path "$IDENTITY_WORK_DIR/adversarial-comparison.json")" "$(native_path "$AD_WORK_DIR/evaluation/evaluation.json")" \
+    | sed 's/^/     /'
+  [[ "${PIPESTATUS[0]}" == 0 ]] || fail "the adversarial validation did not report exactly the expected findings"
+  pass "adversarial: the unique spoof is confirmed under the trust model, and the comparison reports it as a false definitive association"
+}
+
+cmd_identity_lifecycle() {
+  cmd_bootstrap
+  cmd_up
+  cmd_migrate
+  cmd_seed
+  "$AD_LAB" bootstrap
+  cmd_identity_discover
+  cmd_identity_adversarial
+  "$AD_LAB" status
+  "$AD_LAB" teardown
+  cmd_teardown
+  echo "Identity lab lifecycle completed (project $PROJECT)."
+}
+
 cmd_status() {
   compose ps
 }
@@ -1867,13 +2140,16 @@ case "${1:-}" in
   postgresql-lifecycle) cmd_postgresql_lifecycle ;;
   active-directory-discover) cmd_active_directory_discover ;;
   active-directory-lifecycle) cmd_active_directory_lifecycle ;;
+  identity-discover) cmd_identity_discover ;;
+  identity-adversarial) cmd_identity_adversarial ;;
+  identity-lifecycle) cmd_identity_lifecycle ;;
   status) cmd_status ;;
   down) cmd_down ;;
   reset) cmd_reset ;;
   teardown) cmd_teardown ;;
   lifecycle) cmd_lifecycle ;;
   *)
-    sed -n '2,65p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,80p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
     ;;
 esac

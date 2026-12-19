@@ -1,0 +1,117 @@
+# M1.4c independent expected-results matrix (revised after the Technical Coordinator's review, R01-R06).
+# Written before the correlation rules. Each row is one expectation; several rows may share a case.
+# Columns:
+#   case      scenario id (C-01..C-40 from the design, adapted; C-41.. added by the review)
+#   subject   the principal's native id in the scenario, identity:<anchor native id>, or result:<check>
+#   outcome   CONFIRMED|CANDIDATE|AMBIGUOUS|UNRESOLVED|UNSUPPORTED|NOT_APPLICABLE, or - (not a principal row)
+#   currency  CONTEMPORARY|UNCERTAIN|UNKNOWN|HISTORICAL, or -
+#   reasons   correlation reasons that must be present (;-separated), or -
+#   identity  the anchor (employee number) of the association; for AMBIGUOUS the candidate anchors (|-separated); or -
+#   definitive  true only when the definitive-current consumer predicate must hold
+#   operator  expected operator indication, or -
+#   layer     it (CorrelationExpectedResultsIT), unit (identity module tests), config (startup validation), api
+#   fixture   S = the existing synthetic organization covers it; N = new IT-built publication or fixture
+case,subject,outcome,currency,reasons,identity,definitive,operator,layer,fixture
+C-01,u-confirmed,CONFIRMED,CONTEMPORARY,trusted-binding,e1001,true,HUMAN_ASSOCIATED,it,S
+C-01,identity:e1001,-,-,-,-,-,-,it,S
+C-02,u-confirmed,CANDIDATE,CONTEMPORARY,candidate-rule,e1001,false,UNDETERMINED,it,S
+C-03,u-confirmed,UNSUPPORTED,CONTEMPORARY,no-rule-enabled,-,false,UNDETERMINED,it,S
+C-04,u-ordinary,AMBIGUOUS,CONTEMPORARY,shared-identifier,e1002,false,UNDETERMINED,it,N
+C-04,u-admin,AMBIGUOUS,CONTEMPORARY,shared-identifier,e1002,false,UNDETERMINED,it,N
+C-04,identity:e1002,-,-,shared-identifier-conflict,-,-,-,it,N
+C-04B,u-legit,AMBIGUOUS,CONTEMPORARY,shared-identifier,e1003,false,UNDETERMINED,it,N
+C-04B,u-fraud,AMBIGUOUS,CONTEMPORARY,shared-identifier,e1003,false,UNDETERMINED,it,N
+C-04B,identity:e1003,-,-,shared-identifier-conflict,-,-,-,it,N
+C-05,u-disagree,AMBIGUOUS,CONTEMPORARY,identifiers-disagree,e1004|e1005,false,UNDETERMINED,it,N
+C-06,u-one-attribute,CONFIRMED,CONTEMPORARY,trusted-binding,e1006,true,HUMAN_ASSOCIATED,it,N
+C-07,u-no-identifier,UNRESOLVED,CONTEMPORARY,no-identifier,-,false,UNDETERMINED,it,S
+C-08,u-unknown-employee,UNRESOLVED,CONTEMPORARY,references-unknown-identity,-,false,UNDETERMINED,it,N
+C-09,u-unknown-employee,UNRESOLVED,CONTEMPORARY,references-unknown-identity;authoritative-source-incomplete,-,false,UNDETERMINED,it,N
+C-10,u-rules-disagree,AMBIGUOUS,CONTEMPORARY,identifiers-disagree;rules-disagree,e1007|e1008,false,UNDETERMINED,it,N
+C-11,u-namesake,CONFIRMED,CONTEMPORARY,trusted-binding,e1010,true,HUMAN_ASSOCIATED,it,N
+C-12,u-login-collision,CONFIRMED,CONTEMPORARY,trusted-binding,e1009,true,HUMAN_ASSOCIATED,it,N
+C-13,pg-namesake,UNSUPPORTED,CONTEMPORARY,no-identifier-evidence,-,false,UNDETERMINED,it,N
+C-14,k8s-user-ref,UNSUPPORTED,CONTEMPORARY,no-identifier-evidence,-,false,UNDETERMINED,it,S
+C-15,k8s-sa,UNSUPPORTED,CONTEMPORARY,no-identifier-evidence,-,false,NON_HUMAN_BY_NATIVE_TYPE,it,S
+C-16,ad-computer,UNSUPPORTED,CONTEMPORARY,no-identifier-evidence,-,false,NON_HUMAN_BY_NATIVE_TYPE,it,S
+C-16,ad-gmsa,UNSUPPORTED,CONTEMPORARY,no-identifier-evidence,-,false,NON_HUMAN_BY_NATIVE_TYPE,it,N
+C-17,u-spn-only,UNRESOLVED,CONTEMPORARY,no-identifier,-,false,SERVICE_INDICATED,it,S
+C-18,u-spn-confirmed,CONFIRMED,CONTEMPORARY,trusted-binding,e1001,true,HUMAN_ASSOCIATED,it,N
+C-19,pg-login,UNSUPPORTED,CONTEMPORARY,no-identifier-evidence,-,false,UNDETERMINED,it,S
+C-20,ad-group,NOT_APPLICABLE,CONTEMPORARY,-,-,false,-,it,S
+C-20,pg-group,NOT_APPLICABLE,CONTEMPORARY,-,-,false,-,it,S
+C-20,k8s-group-ref,NOT_APPLICABLE,CONTEMPORARY,-,-,false,-,it,S
+C-21,pg-owner,UNSUPPORTED,CONTEMPORARY,no-identifier-evidence,-,false,UNDETERMINED,it,S
+C-22,u-renamed,CONFIRMED,CONTEMPORARY,trusted-binding,e1001,true,HUMAN_ASSOCIATED,it,N
+C-23,u-old,CONFIRMED,HISTORICAL,trusted-binding;current-claimant-present,e1001,false,HUMAN_ASSOCIATED,it,N
+C-23,u-new,CONFIRMED,CONTEMPORARY,trusted-binding;retired-claimant-present,e1001,true,HUMAN_ASSOCIATED,it,N
+C-24,u-confirmed,CONFIRMED,UNKNOWN,principal-source-identity-conflict,e1001,false,HUMAN_ASSOCIATED,it,S
+C-25,u-confirmed,CONFIRMED,UNKNOWN,authoritative-source-identity-conflict,e1001,false,HUMAN_ASSOCIATED,it,N
+C-26,u-confirmed,CONFIRMED,UNCERTAIN,trusted-binding,e1001,false,HUMAN_ASSOCIATED,it,S
+C-27,u-confirmed,CONFIRMED,UNCERTAIN,trusted-binding,e1001,false,HUMAN_ASSOCIATED,it,S
+C-28,u-confirmed,CONFIRMED,UNCERTAIN,trusted-binding,e1001,false,HUMAN_ASSOCIATED,it,S
+C-29,u-confirmed,CONFIRMED,UNCERTAIN,trusted-binding,e1001,false,HUMAN_ASSOCIATED,it,N
+C-30,u-out-of-scope,CONFIRMED,HISTORICAL,trusted-binding,e1001,false,HUMAN_ASSOCIATED,it,N
+C-31,u-gone,CONFIRMED,HISTORICAL,trusted-binding,e1001,false,HUMAN_ASSOCIATED,it,S
+C-32,u-confirmed,CONFIRMED,HISTORICAL,trusted-binding,e1001,false,HUMAN_ASSOCIATED,it,N
+C-32,identity:e1001,-,-,anchor-historical,-,-,-,it,N
+C-33,u-leaver,CONFIRMED,CONTEMPORARY,trusted-binding,e1011,true,HUMAN_ASSOCIATED,it,S
+C-33,identity:e1011,-,-,employment-status=terminated,-,-,-,it,S
+C-34,identity:e1001,-,-,no-anchor-redefined-finding,-,-,-,it,N
+C-35,result:semantic-equal-context-differs,-,-,-,-,-,-,it,S
+C-36,result:snapshot-isolated,-,-,-,-,-,-,it,N
+C-37,result:permutation-invariant,-,-,-,-,-,-,unit,N
+C-38,config:name-attribute-refused,-,-,-,-,-,-,config,N
+C-39,config:authority-mismatch-refused,-,-,-,-,-,-,config,N
+C-40,result:ownership-undetermined,-,-,no-ownership-evidence-source,-,-,-,it,S
+C-41,u-a,AMBIGUOUS,CONTEMPORARY,shared-identifier,e1002,false,UNDETERMINED,it,N
+C-41,u-b,AMBIGUOUS,CONTEMPORARY,shared-identifier,e1002,false,UNDETERMINED,it,N
+C-41,u-c,AMBIGUOUS,CONTEMPORARY,shared-identifier,e1002,false,UNDETERMINED,it,N
+C-42,u-current,CONFIRMED,CONTEMPORARY,trusted-binding;retired-claimant-present,e1001,true,HUMAN_ASSOCIATED,it,N
+C-42,u-retired-1,AMBIGUOUS,HISTORICAL,shared-identifier,e1001,false,UNDETERMINED,it,N
+C-42,u-retired-2,AMBIGUOUS,HISTORICAL,shared-identifier,e1001,false,UNDETERMINED,it,N
+C-43,u-clear,AMBIGUOUS,CONTEMPORARY,shared-identifier,e1002,false,UNDETERMINED,it,N
+C-43,u-fuzzy,AMBIGUOUS,UNCERTAIN,shared-identifier,e1002,false,UNDETERMINED,it,N
+C-44,u-in-scope,AMBIGUOUS,CONTEMPORARY,shared-identifier,e1002,false,UNDETERMINED,it,N
+C-44,u-out-of-scope,AMBIGUOUS,HISTORICAL,shared-identifier,e1002,false,UNDETERMINED,it,N
+C-44B,u-requested,AMBIGUOUS,CONTEMPORARY,shared-identifier,e1002,false,UNDETERMINED,it,N
+C-44B,u-not-requested,AMBIGUOUS,UNCERTAIN,shared-identifier,e1002,false,UNDETERMINED,it,N
+C-45,result:legitimate-and-fraudulent-indistinguishable,-,-,-,-,-,-,it,N
+C-46,u-rules-agree,CONFIRMED,CONTEMPORARY,trusted-binding,e1001,true,HUMAN_ASSOCIATED,it,N
+C-47,u-trusted-missing,CANDIDATE,CONTEMPORARY,candidate-rule;trusted-binding-without-identifier,e1001,false,UNDETERMINED,it,N
+C-48,u-one-resolves,AMBIGUOUS,CONTEMPORARY,identifiers-disagree,e1004,false,UNDETERMINED,it,N
+C-49,u-confirmed,UNSUPPORTED,CONTEMPORARY,no-authoritative-identity-source,-,false,UNDETERMINED,it,N
+C-49,result:no-identities-authoritative-not-configured,-,-,-,-,-,-,it,N
+C-50,u-confirmed,UNRESOLVED,CONTEMPORARY,references-unknown-identity;authoritative-source-incomplete,-,false,UNDETERMINED,it,N
+C-51,u-complete-entry,CONFIRMED,CONTEMPORARY,trusted-binding,e1001,true,HUMAN_ASSOCIATED,it,N
+C-52,result:human-associated-keeps-currency,-,-,-,-,-,-,it,N
+C-53,k8s-ref-1,UNSUPPORTED,CONTEMPORARY,no-identifier-evidence,-,false,UNDETERMINED,it,N
+C-53,k8s-ref-2,UNSUPPORTED,CONTEMPORARY,no-identifier-evidence,-,false,UNDETERMINED,it,N
+C-53,result:references-not-merged-with-binding-provenance,-,-,-,-,-,-,it,N
+C-54,result:canonical-identity-encoding,-,-,-,-,-,-,unit,N
+C-55,result:bounds-refuse-whole-evaluation,-,-,-,-,-,-,unit,N
+C-55B,result:api-bounds-and-capacity,-,-,-,-,-,-,api,N
+C-56,result:semantic-equal-context-differs,-,-,-,-,-,-,it,S
+C-57,result:exact-reproducibility,-,-,-,-,-,-,it,N
+C-58,result:definitive-predicate-only-confirmed-contemporary,-,-,-,-,-,-,unit,N
+C-59,u-confirmed,CONFIRMED,CONTEMPORARY,authoritative-source-identity-not-verified,e1001,true,HUMAN_ASSOCIATED,it,S
+C-60,u-domain-a,CONFIRMED,CONTEMPORARY,trusted-binding,e1001,true,HUMAN_ASSOCIATED,it,N
+C-60,u-domain-b,CONFIRMED,CONTEMPORARY,trusted-binding,e1001,true,HUMAN_ASSOCIATED,it,N
+C-60,identity:e1001,-,-,principals-in-multiple-sources,-,-,-,it,N
+# Added by the corrective implementation after the independent technical review (2026-12-15).
+# C-61: a unique spoof (an account claiming an active person's number, the only claimant). Under the trusted
+#   binding the evaluator confirms it: the evidence is the same as for the person's own account. The lab's
+#   ground-truth comparison must report it as a false definitive association (separate adversarial validation).
+C-61,u-spoof,CONFIRMED,CONTEMPORARY,trusted-binding,e1001,true,HUMAN_ASSOCIATED,it,N
+# C-62: identifier attributes naming two people while the authoritative source's identity is in conflict.
+C-62,u,AMBIGUOUS,UNKNOWN,identifiers-disagree;authoritative-source-identity-conflict,e1001|e1002,false,UNDETERMINED,unit,N
+# C-63: concentrated claimant sets and real resource bounds.
+C-63,result:concentrated-claimants-one-shared-group,-,-,-,-,-,-,unit,N
+C-63,result:nested-evidence-beyond-bound-refused,-,-,-,-,-,-,unit,N
+C-63,result:time-bound-throughout-correlation-and-digests,-,-,-,-,-,-,unit,N
+C-63,result:api-concentrated-claimants-refusal-and-audit,-,-,-,-,-,-,api,N
+# C-64: a persistent binding-subject reference whose ServiceAccount is deleted and recreated (new UID).
+C-64,result:recreated-service-account-links-preserved,-,-,-,-,-,-,it,N
+C-64,result:links-independent-of-reading-order,-,-,-,-,-,-,unit,N
+# C-65: the evaluation context identifies the approved bindings reproducibly.
+C-65,result:configuration-digest-reproducible-from-context,-,-,-,-,-,-,unit,N

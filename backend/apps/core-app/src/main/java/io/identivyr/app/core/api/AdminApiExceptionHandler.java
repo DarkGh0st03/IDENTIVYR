@@ -1,5 +1,6 @@
 package io.identivyr.app.core.api;
 
+import io.identivyr.app.core.identity.IdentityService;
 import io.identivyr.app.core.observation.JdbcObservationStore;
 import io.identivyr.app.core.projection.JdbcCurrentStateProjection;
 import io.identivyr.evidence.LedgerUnavailableException;
@@ -19,6 +20,9 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
  *       result is returned for an operation whose audit event was not recorded (SR-029; the
  *       security architecture's "critical audit not persistable" rule).
  *   <li>{@code 503}: the current-state projection cannot be read (nothing is concluded).
+ *   <li>{@code 503}: the identity configuration does not match the projected sources (M1.4c; nothing is
+ *       concluded).
+ *   <li>{@code 429}: the identity evaluation capacity is in use (M1.4c; refused at once, not queued).
  *   <li>{@code 400}: an invalid request parameter.
  * </ul>
  */
@@ -43,6 +47,17 @@ class AdminApiExceptionHandler {
     ResponseEntity<Void> projectionUnavailable(JdbcCurrentStateProjection.ProjectionUnavailableException e) {
         LOG.warn("Admin API request failed closed: {}", e.getMessage());
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build();
+    }
+
+    @ExceptionHandler(IdentityController.IdentityConfigurationMismatchException.class)
+    ResponseEntity<Void> identityConfigurationMismatch(IdentityController.IdentityConfigurationMismatchException e) {
+        LOG.warn("Admin API request failed closed: {}", e.getMessage());
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build();
+    }
+
+    @ExceptionHandler(IdentityService.CapacityExhaustedException.class)
+    ResponseEntity<Void> identityCapacity(IdentityService.CapacityExhaustedException e) {
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).build();
     }
 
     @ExceptionHandler(InvalidRequestException.class)

@@ -8,6 +8,8 @@
 #   ad-lab.sh fixtures      export the synthetic directory fixtures of the lab dataset and add them as the
 #                           provisioning identity; the evaluation manifest is written apart and never given
 #                           to discovery
+#   ad-lab.sh adversarial   add the separate adversarial accounts (adversarial.ldif, M1.4c C-61) as the
+#                           provisioning identity; run only after the baseline identity evaluation
 #   ad-lab.sh identity      create the discovery identity svc-idv-discovery: an ordinary domain user outside
 #                           the covered subtree, no group but Domain Users, no delegation
 #   ad-lab.sh credential    copy the discovery identity's password and the target CA into the read plane's
@@ -220,6 +222,20 @@ replace: ms-DS-MachineAccountQuota
 ms-DS-MachineAccountQuota: 0
 EOF
   pass "fixtures added under $ROOT_DN (and one user under OU=Outside); primary group of one account changed; machine account quota 0"
+}
+
+cmd_adversarial() {
+  require_target
+  local ldif="$FIXTURES_DIR/adversarial.ldif" sam
+  [[ -s "$ldif" ]] || fail "no adversarial fixtures in $FIXTURES_DIR: run '$0 fixtures' first"
+  sam="$(sed -n 's/^sAMAccountName: //p' "$ldif" | head -n 1)"
+  [[ "$sam" =~ ^[a-z0-9.-]{1,40}$ ]] || fail "$ldif names no account"
+  if [[ -n "$(ldb_value "$ROOT_DN" sub "(&(objectClass=user)(sAMAccountName=$sam))" sAMAccountName)" ]]; then
+    pass "adversarial account $sam already added; kept"
+    return
+  fi
+  dc_ldb ldbadd < "$ldif" >/dev/null
+  pass "adversarial account $sam added under $ROOT_DN (C-61); the baseline fixtures are unchanged"
 }
 
 cmd_identity() {
@@ -455,6 +471,7 @@ cmd_teardown() {
 case "${1:-}" in
   bootstrap) cmd_bootstrap ;;
   fixtures) cmd_fixtures ;;
+  adversarial) cmd_adversarial ;;
   identity) cmd_identity ;;
   credential) cmd_credential ;;
   denials) cmd_denials ;;
@@ -468,5 +485,5 @@ case "${1:-}" in
   facts) cmd_facts ;;
   status) cmd_status ;;
   teardown) cmd_teardown ;;
-  *) sed -n '2,33p' "$0" >&2; exit 2 ;;
+  *) sed -n '2,35p' "$0" >&2; exit 2 ;;
 esac
