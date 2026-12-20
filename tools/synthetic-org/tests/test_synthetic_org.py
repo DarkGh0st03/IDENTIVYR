@@ -592,6 +592,69 @@ class ActiveDirectoryExportTest(unittest.TestCase):
             if line.startswith("member: "):
                 self.assertLess(position[line[8:]], i, line)
 
+    def test_identity_cases_are_seeded_with_their_expected_outcomes(self):
+        # M1.4c (ADR-043): the matrix's directory cases, their expected outcomes and their owners by construction.
+        ldif, evaluation = self.export()
+        organization = json.loads((self.dataset / "organization.json").read_bytes())
+        hr = {p["employee_number"]: p for p in organization["hr_records"]}
+        objects = evaluation["objects"]
+        cases = evaluation["identity_cases"]
+        by_case = {}
+        for c in cases:
+            by_case.setdefault(c["case"], []).append(c)
+            self.assertIn(c["sam"], objects, c)
+            self.assertIn(c["expected_outcome"], {"CONFIRMED", "AMBIGUOUS", "UNRESOLVED"})
+            if c["true_owner_employee_number"] is not None:
+                self.assertIn(c["true_owner_employee_number"], hr, c)
+        self.assertEqual({"C-04", "C-04B", "C-05", "C-08", "C-18"}, set(by_case))
+        # C-04 and C-04B: the same evidence (two claimants of one number); only the owner differs.
+        c04 = {c["sam"]: c for c in by_case["C-04"]}
+        c04b = {c["sam"]: c for c in by_case["C-04B"]}
+        self.assertEqual(objects["idv-c04-admin"]["employee_id"], c04["idv-c04-admin"]["true_owner_employee_number"])
+        self.assertIsNone(c04b["idv-c04b-dup"]["true_owner_employee_number"])
+        for group in (c04, c04b):
+            numbers = {objects[s]["employee_id"] for s in group}
+            self.assertEqual(1, len(numbers), "both claim one number")
+            self.assertTrue(all(c["seeded_ambiguity"] and c["expected_outcome"] == "AMBIGUOUS" for c in group.values()))
+        # C-05: the two attributes differ, and both name HR records.
+        disagree = objects["idv-c05-disagree"]
+        self.assertNotEqual(disagree["employee_id"], disagree["employee_number"])
+        self.assertTrue({disagree["employee_id"], disagree["employee_number"]} <= set(hr))
+        self.assertIn(f"employeeNumber: {disagree['employee_number']}", ldif)
+        # C-08: the number is in no HR record. C-18: the only claimant of its number, with an SPN.
+        self.assertNotIn(objects["idv-c08-unknown"]["employee_id"], hr)
+        spn = objects["idv-c18-spn"]
+        self.assertTrue(spn["has_spn"])
+        claimants = [s for s, o in objects.items() if o["type"] == "ad.user"
+                     and spn["employee_id"] in {o.get("employee_id"), o.get("employee_number")}]
+        self.assertEqual(["idv-c18-spn"], claimants)
+        # No fixture name is a correlation input: the owners appear in the evaluation manifest only.
+        self.assertNotIn("true_owner", ldif)
+
+    def test_the_adversarial_spoof_is_kept_apart_from_the_baseline(self):
+        # C-61: a unique spoof in its own LDIF and its own manifest section, never in the baseline.
+        ldif, evaluation = self.export()
+        adversarial_ldif = (self.dir / "a" / "fixtures" / af.ADVERSARIAL_FILE).read_text(encoding="utf-8")
+        organization = json.loads((self.dataset / "organization.json").read_bytes())
+        hr = {p["employee_number"]: p for p in organization["hr_records"]}
+        section = evaluation["adversarial"]
+        self.assertEqual(["idv-adv-spoof"], list(section["objects"]))
+        self.assertNotIn("idv-adv-spoof", evaluation["objects"])
+        self.assertNotIn("idv-adv-spoof", ldif)
+        self.assertIn("sAMAccountName: idv-adv-spoof", adversarial_ldif)
+        (case,) = section["identity_cases"]
+        spoof = section["objects"]["idv-adv-spoof"]
+        number = spoof["employee_id"]
+        self.assertEqual(number, case["claimed_employee_number"])
+        self.assertEqual("active", hr[number]["employment_status"], "it claims an existing, active person")
+        claimants = [s for s, o in evaluation["objects"].items() if o["type"] == "ad.user"
+                     and number in {o.get("employee_id"), o.get("employee_number")}]
+        self.assertEqual([], claimants, "no other directory account claims that number: the spoof is unique")
+        self.assertIsNone(case["true_owner_employee_number"], "the ground truth: no person owns the spoof")
+        self.assertEqual(("CONFIRMED", "false-definitive-association"),
+                         (case["expected_outcome"], case["expected_comparator_defect"]))
+        self.assertNotIn("true_owner", adversarial_ldif)
+
     def test_cli_exports(self):
         result = subprocess.run([sys.executable, str(TOOL / "generate.py"), "export-active-directory", str(self.dataset),
                                  "--output", str(self.dir / "f"), "--evaluation", str(self.dir / "e")],

@@ -204,6 +204,57 @@ Each report is kept as `.lab-data/<project>/projection/<step>.json`. `infra/admi
 
 The checker's tests run with the other admin-plane tests (`python3 -m unittest discover -s infra/admin-plane/tests -v`). Design record: ADR-042.
 
+### Identity derivation over HR and Active Directory
+
+These steps exercise the identity derivation (M1.4c; see the [architecture overview](../architecture.md#identity-derivation)). They run locally; CI does not run them.
+
+`admin-plane.sh identity-lifecycle` runs the whole lab in its own Compose project: bootstrap, up, migrate, seed, the Samba AD target, `identity-discover`, `identity-adversarial`, then teardown of both. Run it with a project of its own (for example `IDV_LAB_PROJECT=identivyr-m14c`) so that the teardown never touches another lab's data. `identity-discover` alone needs a running lab and a bootstrapped AD target; `identity-adversarial` alone needs a lab on which `identity-discover` has run.
+
+`identity-discover` (the baseline):
+- adds the directory fixtures, identity cases included (two accounts claiming one person's employee number, legitimately or as an indistinguishable duplicate; an account whose two identifier attributes name two people; an employee number in no HR record; a service-principal account carrying an active person's number), and discovers HR and Active Directory into one core (two read-plane identities, one ingest policy);
+- checks that both runs were published complete and that the directory matches its evaluation manifest;
+- runs the core's `identity-report` command five times, each a whole evaluation over one projection snapshot:
+  - `baseline` and `repeat`, with the lab's identity rules (`.lab-data/<project>/identity/core-identity.yml`: one trusted binding on `employee_id` and `employee_number`, laboratory only, with a non-secret approval reference);
+  - `candidate-only` (`core-identity-candidate.yml`: the same attributes as a candidate rule, not trusted): no `CONFIRMED` and no definitive association, at least one `CANDIDATE`, the same identities;
+  - `no-rule` (`core-identity-no-rule.yml`: the rule declared but not enabled): every directory user `UNSUPPORTED (no-rule-enabled)`, no association, the same identities;
+  - `classification-only` (no identity configuration): principals are classified, and no identity is manufactured without an authoritative source;
+- checks that the five evaluations changed no observation or inventory table, and that `baseline` and `repeat` agree semantically;
+- writes the projection report of the same snapshot (`projection.json`) and compares the baseline with the ground truth (`infra/active-directory-lab/identity_evaluation.py`, below). It fails on any defect;
+- exports the published HR and directory state (`inventory-dataset.json`: per source, its latest published run's connector, source identity and coverage entries, every observed object with its current facts, every observed relationship; synthetic data only) for the inventory contract measurement below.
+
+**The ground-truth comparison** is independent of the evaluator's success. Its expected population is the evaluation manifest's objects (the dataset's accounts and every fixture), not the principals the evaluator reports. It reconciles four inputs: the expected population, the projection report, the manifest and the identity report. It also checks that the identity report and the projection report carry the same projection configuration and source epochs (compatible reports; it does not claim they read one snapshot). It requires both report contexts to hold a projection configuration digest and source epochs for HR and the directory before it compares them: two missing values never make reports compatible. It resolves a principal by its complete reference (source, object type, native id), never by its native id alone. It checks every association against the published contract, from the report's structure, without correlating anything itself:
+- recognized outcome and currency;
+- `definitiveCurrent` exactly for `CONFIRMED` × `CONTEMPORARY`;
+- for `CONFIRMED` and `CANDIDATE`, a complete HR anchor whose identity identifier it recomputes and which equals the identity record's anchor, the identity record listing the association with the same outcome and currency;
+- no identity on the other outcomes; complete, consistent candidate references.
+
+It reports as defects: an expected principal not projected, projected under another type or not evaluated, a duplicate or unexpected principal, a reference it cannot resolve or whose type contradicts the projection or its native kind, an identity not anchored on its HR employee, an association to an unknown identity, with a missing, incomplete or foreign anchor, or inconsistent with its identity record, an inconsistent definitive flag, a definitive association it cannot verify, a false definitive association, a confirmed seeded ambiguity and a seeded case with another outcome. It counts definitive associations before it looks up the ground truth, so a failed lookup still counts. It keeps apart incorrect associations, missed correct ones, unverifiable ones and intentionally excluded fixtures (objects outside the covered subtree). It reports denominators, not thresholds: they describe this synthetic dataset and its seeded cases, not accuracy on real directories. Exit 0 no defect, 1 defects, 2 unreadable input. Its tests run with the other admin-plane tests (`python3 -m unittest discover -s infra/admin-plane/tests -v`).
+
+`identity-adversarial` (separate from the baseline): adds one directory account (`adversarial.ldif`, generated at run time) that is the only claimant of an existing, active employee number. The independent ground truth says it does not belong to that employee. It discovers Active Directory again and evaluates with the baseline rules. Under the trusted binding the evaluator confirms the association (`CONFIRMED` × `CONTEMPORARY`): it has the same evidence as the person's own account. This is the unique-claimant residual risk the architecture overview describes. The comparison must report it as a false definitive association (exit 1), and `identity_adversarial.py` checks the exact experiment the manifest describes (exit 0):
+- the seeded account is `CONFIRMED` × `CONTEMPORARY` with `definitiveCurrent` true;
+- its anchor and identity identifier are those of the employee number the fixture asserts (`claimed_employee_number` in the manifest, never a constant in the harness);
+- there is exactly one false definitive association, for that account and that anchor, and no other defect.
+
+A false association to another person does not satisfy the experiment. An ownership declaration is not, by itself, independent evidence of account-to-person identity association: the lab does not use one, and nothing in the identity derivation derives or accepts one.
+
+The reports are kept under `.lab-data/<project>/identity/` (`baseline.json`, `repeat.json`, `candidate-only.json`, `no-rule.json`, `classification-only.json`, `projection.json`, `ground-truth-comparison.json`, `inventory-dataset.json`, `adversarial.json`, `adversarial-projection.json`, `adversarial-comparison.json`). They are generated laboratory data and are not part of the repository.
+
+**Datasets.** Keep these apart:
+- the synthetic organization's Small profile (`tools/synthetic-org/`, the dataset `seed` writes): 100 employees and their accounts in several fictional systems, of which only the HR and directory sources have connectors in this lab;
+- the laboratory dataset that `identity-discover` actually discovers: the Small profile's HR source and directory accounts plus the directory fixtures and identity cases (100 HR employees; 178 directory principals: users, groups and computers);
+- the performance stress fixtures of `IdentityPerformanceIT` (opt-in, `-Didentivyr.identity.performance=small,medium,concentrated`), generated directly in a test database. Their "small" fixture has 1,000 employees, ten times the Small profile's people, and "medium" ten times that. They are named for their scale only; they measure the evaluation's cost and are not the laboratory dataset.
+
+**Inventory contract measurement (opt-in).** After `identity-discover`, `IdentityInventoryContractIT` replays `inventory-dataset.json` through the real observation store into a dedicated test database and calls `GET /api/v1/admin/identity/inventory` on the real core, with the lab's identity configuration and every API bound at its default. The admin token comes from the local issuer of the API integration tests, because the lab's Keycloak requires an interactive TOTP login. It checks the status, the complete population and its qualifications, the entries against `max-listing-entries`, the audit, the semantic digest against a direct evaluation and the lab's batch `baseline.json`, and concurrency; it writes `backend/apps/core-app/target/identity-inventory-contract.md`:
+
+```bash
+cd backend && ./mvnw -B -ntp -o -pl apps/core-app -am verify -Dtest=NoSuchTest -Dsurefire.failIfNoSpecifiedTests=false \
+  -Dfailsafe.failIfNoSpecifiedTests=false -Dit.test=IdentityInventoryContractIT \
+  -Didentivyr.identity.inventory-dataset=<lab>/identity/inventory-dataset.json \
+  -Didentivyr.identity.inventory-batch=<lab>/identity/baseline.json
+```
+
+On the laboratory dataset the complete listing stays well inside the default bound (about 600 of 5,000 entries in the measurement made for this increment). The figures depend on the dataset and the measuring host; they are not a capacity statement. Design record: ADR-043 (proposed).
+
 ## 5. Container image scan
 
 ```bash

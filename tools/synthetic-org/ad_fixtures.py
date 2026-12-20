@@ -21,6 +21,23 @@ nesting level (a universal group of the department groups); a large group (every
 range windows); a universal distribution group and a domain-local group; an empty group; a member
 outside the covered subtree; and a non-default primary group (applied by the lab after the import, as it
 needs the group's RID).
+
+M1.4c adds the identity cases of the expected-results matrix (ADR-043): a second account carrying a person's
+employee number (C-04, two legitimate accounts), a duplicate carrying another person's (C-04B, a fraudulent
+duplicate: the same evidence), an account whose two identifier attributes name two people (C-05), one whose
+employee number is in no HR record (C-08), and a service-principal account carrying the employee number of
+a person whose own account lacks the attribute (C-18). The evaluation manifest's ``identity_cases`` say what
+the correlation must conclude and who, by construction, owns each account; they are never given to the
+evaluator. Their owners are fixed by this file's construction, not read from ``ground-truth.json``.
+
+Kept apart from the baseline, ``adversarial.ldif`` holds one adversarial account (C-61, a unique spoof): an
+account carrying the employee number of an active person whom no directory account represents, so that it
+is that number's only claimant, while the manifest's ``adversarial`` section states, independently of any
+evaluation, that no person owns it. Under the laboratory trust model the trusted binding confirms it: the
+comparison must report that confirmation as a false definitive association. The lab adds it only after the
+baseline has been evaluated, and judges it separately (``identity_adversarial.py``). An ownership
+declaration is not, by itself, independent evidence of an account-to-person association; this case does
+not model one.
 """
 
 from __future__ import annotations
@@ -32,6 +49,7 @@ from pathlib import Path
 import synthetic_org as so
 
 FIXTURES_FILE = "fixtures.ldif"
+ADVERSARIAL_FILE = "adversarial.ldif"
 EVALUATION_FILE = "evaluation.json"
 DOMAIN = "DC=lab,DC=identivyr,DC=test"
 ROOT = f"OU=IDV-Sample-Bank,{DOMAIN}"
@@ -83,19 +101,21 @@ def active_directory_fixtures(organization: dict) -> tuple[str, dict]:
         record(dn, "objectClass: organizationalUnit")
         return dn
 
-    def user(sam: str, parent: str, enabled: bool, employee: str | None = None, spn: str | None = None, covered=True) -> None:
+    def user(sam: str, parent: str, enabled: bool, employee: str | None = None, spn: str | None = None, covered=True,
+             employee_number: str | None = None) -> None:
         dn = f"CN={sam},{parent}"
         uac = NORMAL | (0 if enabled else DISABLED)
         attributes = ["objectClass: user", f"sAMAccountName: {sam}", f"userPrincipalName: {sam}@{UPN_SUFFIX}",
                       f"userAccountControl: {uac}"]
         if employee:
-            attributes += [f"employeeID: {employee}", f"employeeNumber: {employee}"]
+            attributes += [f"employeeID: {employee}", f"employeeNumber: {employee_number or employee}"]
         if spn:
             attributes.append(f"servicePrincipalName: {spn}")
         record(dn, *attributes)
         dns[sam] = dn
         if covered:
             objects[sam] = {"type": "ad.user", "dn": dn, "disabled": not enabled, "employee_id": employee,
+                            "employee_number": (employee_number or employee) if employee else None,
                             "upn": f"{sam}@{UPN_SUFFIX}", "has_spn": spn is not None, "primary_group": "Domain Users"}
 
     def computer(name: str, enabled: bool) -> None:
@@ -131,6 +151,8 @@ def active_directory_fixtures(organization: dict) -> tuple[str, dict]:
     user("svc-reporting", services, True, spn=f"MSSQLSvc/reporting.{UPN_SUFFIX}:1433")
     user("svc-legacy-ftp", services, False)
     user("ext-auditor", OUTSIDE, True, covered=False)
+    identity_cases = _identity_cases(accounts, organization["hr_records"], people, user)
+    adversarial = _adversarial_case(accounts, organization["hr_records"], people, identity_cases)
     for i in range(1, 5):
         computer(f"WS-{i:04d}", True)
     computer("SRV-APP01", True)
@@ -167,6 +189,8 @@ def active_directory_fixtures(organization: dict) -> tuple[str, dict]:
         "members": group_members,
         "outside_members": {"grp-external-audit": ["ext-auditor"]},
         "never_observed": ["ext-auditor"],
+        "identity_cases": identity_cases,
+        "adversarial": adversarial,
         "primary_group_change": {"account": account, "group": primary, "account_dn": dns[account], "group_dn": dns[primary]},
         "counts": {"users": sum(1 for o in objects.values() if o["type"] == "ad.user"),
                    "computers": sum(1 for o in objects.values() if o["type"] == "ad.computer"),
@@ -177,24 +201,99 @@ def active_directory_fixtures(organization: dict) -> tuple[str, dict]:
     return "\n".join(ldif) + "\n", evaluation
 
 
+UNKNOWN_EMPLOYEE = "E999999"
+
+
+def _identity_cases(accounts: list[dict], hr_records: list[dict], people: str, user) -> list[dict]:
+    """Adds the M1.4c identity fixtures; returns the evaluation entries (ADR-043; matrix C-04 to C-18)."""
+    numbered = [a for a in accounts if a["enabled"] and a["attributes"].get("employee_number")]
+    carried = {a["attributes"].get("employee_number") for a in accounts}
+    uncarried = sorted(p["employee_number"] for p in hr_records
+                       if p["employment_status"] == "active" and p["employee_number"] not in carried)
+    if len(numbered) < 4 or not uncarried:
+        return []
+    n = [a["attributes"]["employee_number"] for a in numbered[:4]]
+    cases = []
+
+    def case(matrix, sam, outcome, owner, seeded_ambiguity, note):
+        cases.append({"case": matrix, "sam": sam, "expected_outcome": outcome, "true_owner_employee_number": owner,
+                      "seeded_ambiguity": seeded_ambiguity, "note": note})
+
+    # C-04: a second, legitimate account of the person with n[0]; both claim n[0].
+    user("idv-c04-admin", people, True, n[0])
+    case("C-04", "idv-c04-admin", "AMBIGUOUS", n[0], True, "second account of the same person")
+    case("C-04", numbered[0]["login"], "AMBIGUOUS", n[0], True, "the person's own account, now one of two claimants")
+    # C-04B: a duplicate carrying n[1] that the person does not own: the evidence is the same as C-04.
+    user("idv-c04b-dup", people, True, n[1])
+    case("C-04B", "idv-c04b-dup", "AMBIGUOUS", None, True, "fraudulent duplicate, indistinguishable from C-04")
+    case("C-04B", numbered[1]["login"], "AMBIGUOUS", n[1], True, "the person's own account, now one of two claimants")
+    # C-05: two identifier attributes naming two people; it claims both numbers.
+    user("idv-c05-disagree", people, True, n[2], employee_number=n[3])
+    case("C-05", "idv-c05-disagree", "AMBIGUOUS", None, True, "identifier attributes disagree")
+    case("C-05", numbered[2]["login"], "AMBIGUOUS", n[2], True, "claimed also by idv-c05-disagree")
+    case("C-05", numbered[3]["login"], "AMBIGUOUS", n[3], True, "claimed also by idv-c05-disagree")
+    # C-08: an employee number in no HR record.
+    user("idv-c08-unknown", people, True, UNKNOWN_EMPLOYEE)
+    case("C-08", "idv-c08-unknown", "UNRESOLVED", None, False, "references an unknown identity")
+    # C-18: a service-principal account issued, by construction, to an active person whose number no other
+    # directory account carries: the only claimant, so associated, with the service indicator kept.
+    owner = uncarried[0]
+    user("idv-c18-spn", people, True, owner, spn=f"HTTP/idv-c18.{UPN_SUFFIX}")
+    case("C-18", "idv-c18-spn", "CONFIRMED", owner, False, "service indicator present; associated, not concluded human")
+    return cases
+
+
+def _adversarial_case(accounts: list[dict], hr_records: list[dict], people: str, identity_cases: list[dict]) -> dict:
+    """The separate adversarial section of the manifest (C-61): a unique spoof, never part of the baseline."""
+    carried = {a["attributes"].get("employee_number") for a in accounts}
+    used = {c["true_owner_employee_number"] for c in identity_cases}
+    spoofable = sorted(p["employee_number"] for p in hr_records
+                       if p["employment_status"] == "active" and p["employee_number"] not in carried | used)
+    if not spoofable or not identity_cases:
+        return {"objects": {}, "identity_cases": []}
+    number, sam = spoofable[0], "idv-adv-spoof"
+    dn = f"CN={sam},{people}"
+    return {
+        "file": ADVERSARIAL_FILE,
+        "objects": {sam: {"type": "ad.user", "dn": dn, "disabled": False, "employee_id": number, "employee_number": number,
+                          "upn": f"{sam}@{UPN_SUFFIX}", "has_spn": False, "primary_group": "Domain Users"}},
+        "identity_cases": [{"case": "C-61", "sam": sam, "expected_outcome": "CONFIRMED", "true_owner_employee_number": None,
+                            "seeded_ambiguity": False, "expected_comparator_defect": "false-definitive-association",
+                            "claimed_employee_number": number,
+                            "note": "unique spoof: the only claimant of an active person's number; no person owns it"}],
+    }
+
+
+def adversarial_ldif(evaluation: dict) -> str:
+    """The LDIF of the manifest's adversarial section (added by the lab only after the baseline)."""
+    out = []
+    for sam, o in sorted(evaluation.get("adversarial", {}).get("objects", {}).items()):
+        out += [f"dn: {o['dn']}", "objectClass: user", f"sAMAccountName: {sam}", f"userPrincipalName: {o['upn']}",
+                f"userAccountControl: {NORMAL | (DISABLED if o['disabled'] else 0)}",
+                f"employeeID: {o['employee_id']}", f"employeeNumber: {o['employee_number']}", ""]
+    return "\n".join(out) + ("\n" if out else "")
+
+
 def export_active_directory(dataset: Path, output: Path, evaluation_dir: Path, force: bool = False) -> dict[str, str]:
-    """Writes fixtures.ldif to ``output`` and evaluation.json to ``evaluation_dir``; returns their SHA-256."""
+    """Writes fixtures.ldif and adversarial.ldif to ``output`` and evaluation.json to ``evaluation_dir``; returns
+    their SHA-256."""
     dataset, output, evaluation_dir = Path(dataset), Path(output), Path(evaluation_dir)
     if output.resolve() == evaluation_dir.resolve():
         raise so.ConfigurationError("the fixtures and the evaluation manifest must be in different directories")
     problems = so.validate_directory(dataset)
     if problems:
         raise so.ConfigurationError(f"{dataset} is not a valid dataset ({len(problems)} problem(s))")
-    for directory, name in ((output, FIXTURES_FILE), (evaluation_dir, EVALUATION_FILE)):
+    for directory, names in ((output, {FIXTURES_FILE, ADVERSARIAL_FILE}), (evaluation_dir, {EVALUATION_FILE})):
         if directory.exists() and any(directory.iterdir()):
             present = {p.name for p in directory.iterdir()}
-            if present != {name}:
+            if not present <= names:
                 raise so.ConfigurationError(f"{directory} holds other files; refusing to write there")
             if not force:
-                raise so.ConfigurationError(f"{directory} already holds {name}; pass --force to replace it")
+                raise so.ConfigurationError(f"{directory} already holds {', '.join(sorted(present))}; pass --force to replace it")
     organization = json.loads((dataset / "organization.json").read_bytes())
     ldif, evaluation = active_directory_fixtures(organization)
-    files = {output / FIXTURES_FILE: ldif.encode("utf-8"), evaluation_dir / EVALUATION_FILE: so.canonical_bytes(evaluation)}
+    files = {output / FIXTURES_FILE: ldif.encode("utf-8"), output / ADVERSARIAL_FILE: adversarial_ldif(evaluation).encode("utf-8"),
+             evaluation_dir / EVALUATION_FILE: so.canonical_bytes(evaluation)}
     digests = {}
     for path, data in files.items():
         path.parent.mkdir(parents=True, exist_ok=True)

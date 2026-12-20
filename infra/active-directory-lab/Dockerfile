@@ -6,9 +6,10 @@
 # published after the base image (for example glibc, zstd) are applied without waiting for a new base.
 FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 
-# deb13u2: the Debian security update published after E-02a (which pinned deb13u1, no longer on the mirror).
-# A pin that no longer resolves fails the build: it is never loosened silently.
-ARG SAMBA_VERSION=2:4.22.11+dfsg-0+deb13u2
+# deb13u3: the Debian security update that replaced deb13u2 on the security mirror (December 2026; deb13u2
+# replaced the deb13u1 that E-02a pinned). A pin that no longer resolves fails the build: it is never
+# loosened silently, only moved deliberately to the published security update.
+ARG SAMBA_VERSION=2:4.22.11+dfsg-0+deb13u3
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y --no-install-recommends \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
