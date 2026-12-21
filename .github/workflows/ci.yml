@@ -8,11 +8,17 @@
 #
 # Security posture: read-only token, actions pinned by commit SHA, third-party binaries verified
 # by SHA-256, no secrets used, no step allowed to fail silently.
+#
+# Triggers (M1.4c): pushes to main and to release/** branches (a release candidate is checked on its
+# own branch before main is fast-forwarded to it), pull requests, and manual dispatch.
+# Maven cache (M1.4c): every Maven job restores the shared repository cache; only the backend job of a
+# push to main saves it (the trusted ref, after the job that downloads every dependency). Every other
+# job, and every job of a pull request, a release branch or a manual run, restores read-only.
 name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, "release/**"]
   pull_request:
   workflow_dispatch:
 
@@ -62,6 +68,8 @@ jobs:
           architecture: x64
           cache: maven
           cache-dependency-path: backend/**/pom.xml
+          # The only job that saves the Maven cache, and only on a push to main.
+          cache-read-only: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/main') }}
       - name: Show Java version
         run: java -version
       - name: Docker available for Testcontainers
@@ -111,6 +119,7 @@ jobs:
           architecture: x64
           cache: maven
           cache-dependency-path: backend/**/pom.xml
+          cache-read-only: true
       - name: Show Java version
         run: java -version
       - name: Forbidden dependencies (module boundary, token and persistence stacks outside the core) must fail the build
@@ -175,6 +184,7 @@ jobs:
           architecture: x64
           cache: maven
           cache-dependency-path: backend/**/pom.xml
+          cache-read-only: true
       - name: Show Docker, Compose, Java and Python versions
         run: |
           docker version --format 'Docker Engine {{.Server.Version}}'
@@ -223,6 +233,7 @@ jobs:
           architecture: x64
           cache: maven
           cache-dependency-path: backend/**/pom.xml
+          cache-read-only: true
       - name: Install kind and kubectl (pinned, checksum verified)
         working-directory: ${{ runner.temp }}
         run: |
@@ -323,6 +334,7 @@ jobs:
           architecture: x64
           cache: maven
           cache-dependency-path: backend/**/pom.xml
+          cache-read-only: true
       - name: Show Docker, Java and Python versions
         run: |
           docker version --format 'Docker Engine {{.Server.Version}}'
@@ -374,6 +386,7 @@ jobs:
           architecture: x64
           cache: maven
           cache-dependency-path: backend/**/pom.xml
+          cache-read-only: true
       - name: Show Docker, Java and Python versions
         run: |
           docker version --format 'Docker Engine {{.Server.Version}}'

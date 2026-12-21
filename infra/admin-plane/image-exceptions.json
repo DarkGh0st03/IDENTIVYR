@@ -1,22 +1,23 @@
 {
   "schema": 1,
   "policy": {
-    "status": "ACCEPTED on 2026-12-07 by the Project Owner, after the Technical Coordinator's independent review. Temporary acceptance; each group keeps its own reachability classification. M0.3 reassessment (2026-12-07): the PostgreSQL image digest now also runs platform-db, which publishes TCP 5432 on 127.0.0.1 and adds SQL-capable login roles. The three groups whose justification depends on network exposure or on which roles can run SQL (OpenSSL QUIC, libxml2 XPointer/XInclude, libxml2 SQL/XML; 10 findings) were re-assessed and, after the Technical Coordinator's independent review, ACCEPTED on 2026-12-07 by the Project Owner, temporarily, with classifications, bindings, evidence and expiry unchanged. The other groups were not affected by the change: their justification does not depend on exposure or roles. M1.3 (2026-12-14), after the Technical Coordinator's independent review, the Project Owner ACCEPTED temporarily the Keycloak glibc group (CVE-2026-136270, 3 findings, demonstrated-non-reachable), restricted to the assessed digest and configuration, and extended the 40 PostgreSQL findings (6 groups) to the disposable PostgreSQL discovery target configuration, with findings, classifications, bindings, evidence and expiry unchanged. All groups expire on 2027-01-06.",
+    "status": "ACCEPTED on 2026-12-07 by the Project Owner, after the Technical Coordinator's independent review. Temporary acceptance; each group keeps its own reachability classification. M0.3 reassessment (2026-12-07): the PostgreSQL image digest now also runs platform-db, which publishes TCP 5432 on 127.0.0.1 and adds SQL-capable login roles. The three groups whose justification depends on network exposure or on which roles can run SQL (OpenSSL QUIC, libxml2 XPointer/XInclude, libxml2 SQL/XML; 10 findings) were re-assessed and, after the Technical Coordinator's independent review, ACCEPTED on 2026-12-07 by the Project Owner, temporarily, with classifications, bindings, evidence and expiry unchanged. The other groups were not affected by the change: their justification does not depend on exposure or roles. M1.3 (2026-12-14), after the Technical Coordinator's independent review, the Project Owner ACCEPTED temporarily the Keycloak glibc group (CVE-2026-136270, 3 findings, demonstrated-non-reachable), restricted to the assessed digest and configuration, and extended the 40 PostgreSQL findings (6 groups) to the disposable PostgreSQL discovery target configuration, with findings, classifications, bindings, evidence and expiry unchanged. All groups expire on 2027-01-06. M1.4c PostgreSQL image remediation (2026-12-21): the PostgreSQL image digest changed, so the 6 accepted PostgreSQL groups (40 findings), bound to the previous digest sha256:0115267a..., were removed and none was transferred. 4 groups (33 findings) were proposed for the new digest and ACCEPTED on 2026-12-21 by the Project Owner, temporarily, restricted to the assessed digest sha256:8b91ad9f..., the linux/amd64 platform and the three assessed laboratory configurations; the residual risk of the BusyBox wget group is explicitly accepted. The Keycloak groups are unchanged. Technical review, separate from that risk acceptance: the Technical Coordinator independently verified the remediation and the consolidated evidence, and asked that the linux/amd64 limit be enforced for all 33 findings. Each of the 4 groups therefore names its platform, and the gate applies it only to a scan of that platform. The accepted risk, findings, approval date and expiry are unchanged.",
     "scope": "Temporary acceptance for the isolated local admin-plane lab only, and only for the exact image digests named in each group.",
     "renewal": "None. An expired group fails validation and the gate; it is removed or re-assessed and re-approved, never extended automatically.",
     "reassessment": "Mandatory when an image digest, the network exposure, a trust boundary or the relevant functionality changes, even before expiry.",
     "maximum_validity_days": 90,
-    "gate": "CRITICAL and HIGH findings with a fixed version fail the gate unless matched exactly by image digest, vulnerability id, package URL (with version) and location. Findings without a fix are not gated and are reviewed as residual risk.",
+    "gate": "CRITICAL and HIGH findings with a fixed version fail the gate unless matched exactly by image digest, vulnerability id, package URL (with version) and location. A group with a platform applies only if the scan report identifies the image and shows exactly that platform. Findings without a fix are not gated and are reviewed as residual risk.",
     "approval": "Only accepted groups apply on main. A proposed group is applied only for review on a pull request or feature branch (--allow-proposed) and fails validation on main until it is explicitly accepted and its approval is recorded."
   },
   "groups": [
     {
-      "image": "postgres:18.7-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71",
+      "image": "postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5",
+      "platform": "linux/amd64",
       "classification": "demonstrated-non-reachable",
       "status": "accepted",
-      "justification": "Go standard library v1.24.6 compiled into /usr/local/bin/gosu (gosu 1.20, SHA-256 b1892636c281...), which the official entrypoint runs once, as root, to drop to the postgres user before it executes PostgreSQL. The affected packages and functions are not in the binary: its symbol table (not stripped) has no crypto, net, mime, encoding/asn1, encoding/xml or html/template package and no os.Root method; govulncheck v1.10.0 in binary mode reports no reachable vulnerability; and the complete transitive package graph of gosu 1.20 built with go1.24.6 (go list -deps, 66 packages) contains none of the affected packages. Removable only by an upstream rebuild of the official image; none newer on 2026-12-07.",
-      "evidence": "docs/security/container-image-findings.md#a-gosu-go-standard-library-26-findings",
-      "created": "2026-12-07",
+      "justification": "Reassessed on 2026-12-21 for this digest, not carried over. Go standard library v1.24.6 compiled into /usr/local/bin/gosu (gosu 1.20). The binary extracted from this image is byte-identical to the one assessed in M0.2 (SHA-256 b1892636c281590f34bc63c1118f058cd9de66c4ea463772e3909672d8b302ac). The analysis was repeated on it: 2,621 symbols, none from crypto, net, mime, encoding/asn1, encoding/xml, html/template or vendored packages, and no os.Root method; govulncheck v1.10.0 in binary mode (database of 2026-12-16) reports none of these vulnerabilities at symbol level. The official entrypoint runs gosu once, as root, to drop to the postgres user; in the disposable discovery target the health check also runs it every few seconds, with constant arguments. Every official PostgreSQL 18.7 variant examined ships the same binary, and gosu 1.20 is the latest upstream release, so no official image removes these findings.",
+      "evidence": "docs/security/container-image-findings.md#a-gosu-go-standard-library-30-findings",
+      "created": "2026-12-21",
       "expires": "2027-01-06",
       "findings": [
         {
@@ -151,165 +152,99 @@
         }
       ],
       "approval": {
-        "approved_by": "Project Owner, on the Technical Coordinator's independent review",
-        "approved_on": "2026-12-14",
-        "decision": "M1.3 reassessment: extended on 2026-12-14 by the Project Owner, after the Technical Coordinator's independent review, to the disposable PostgreSQL discovery target configuration (no published port, one disposable lab network per target, TLS 1.3 with the lab CA, certificate-only non-superuser discovery login, synthetic data only, deleted after each lifecycle and CI job; docs/security/container-image-findings.md section 2). Same findings, classification, digest binding, evidence and expiry (2027-01-06); no automatic renewal; reassessment is mandatory when the image digest, network exposure, trust boundaries or relevant functionality change. Earlier acceptance, kept: approved on 2026-12-07 (docs/security/image-exception-decisions.md#1-2026-12-07-initial-acceptance): Temporary acceptance for the isolated local laboratory and this exact image digest and configuration only, classified demonstrated-non-reachable. Expires on 2027-01-06; no automatic renewal; reassessment is mandatory when the image digest, network exposure, trust boundaries or relevant functionality change.",
-        "record": "docs/security/image-exception-decisions.md#3-2026-12-14-keycloak-glibc-acceptance-and-postgresql-target-extension"
+        "approved_by": "Project Owner",
+        "approved_on": "2026-12-21",
+        "decision": "Temporary acceptance, restricted to this exact image digest, the linux/amd64 platform and the three assessed laboratory configurations (the admin-plane PostgreSQL, platform-db published on 127.0.0.1:15432 only, and the disposable PostgreSQL discovery target), classified demonstrated-non-reachable. Expires on 2027-01-06; no automatic renewal; reassessment is mandatory when the image digest, network exposure, trust boundaries or relevant functionality change.",
+        "record": "docs/security/image-exception-decisions.md#4-2026-12-21-postgresql-image-change-and-new-acceptance"
       }
     },
     {
-      "image": "postgres:18.7-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71",
+      "image": "postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5",
+      "platform": "linux/amd64",
       "classification": "demonstrated-non-reachable",
       "status": "accepted",
-      "justification": "CVE-2026-140044 is an information disclosure in BusyBox httpd as started by the busybox-extras-openrc service. The image installs neither busybox-extras nor OpenRC, and its BusyBox binary has no httpd applet (busybox --list; no httpd string in the binary). busybox-binsh and ssl_client are reported only because they come from the same BusyBox source package. The vulnerable code is not present in the image.",
-      "evidence": "docs/security/container-image-findings.md#b-busybox-httpd-3-findings",
-      "created": "2026-12-07",
+      "justification": "New findings, published on 2026-12-10, in the same gosu binary (Go standard library v1.24.6). CVE-2026-97044 affects IDNA processing (net/http, golang.org/x/net/idna), CVE-2026-97048 and CVE-2026-97049 affect mime/multipart and net/http form parsing, and CVE-2026-97053 affects the net/http client with an HTTPS proxy. None of these packages is in the binary: no symbol of net, mime or vendored packages, and govulncheck v1.10.0 in binary mode (database of 2026-12-16) reports the four advisories at module level only. gosu opens no network connection and parses no HTTP or MIME input.",
+      "evidence": "docs/security/container-image-findings.md#a-gosu-go-standard-library-30-findings",
+      "created": "2026-12-21",
       "expires": "2027-01-06",
       "findings": [
         {
-          "id": "CVE-2026-140044",
-          "purl": "pkg:apk/alpine/busybox@1.37.0-r31?arch=x86_64&distro=3.24.4",
-          "location": "postgres:18.7-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71 (alpine 3.24.4)"
+          "id": "CVE-2026-97044",
+          "purl": "pkg:golang/stdlib@v1.24.6",
+          "location": "usr/local/bin/gosu"
         },
         {
-          "id": "CVE-2026-140044",
-          "purl": "pkg:apk/alpine/busybox-binsh@1.37.0-r31?arch=x86_64&distro=3.24.4",
-          "location": "postgres:18.7-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71 (alpine 3.24.4)"
+          "id": "CVE-2026-97048",
+          "purl": "pkg:golang/stdlib@v1.24.6",
+          "location": "usr/local/bin/gosu"
         },
         {
-          "id": "CVE-2026-140044",
-          "purl": "pkg:apk/alpine/ssl_client@1.37.0-r31?arch=x86_64&distro=3.24.4",
-          "location": "postgres:18.7-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71 (alpine 3.24.4)"
+          "id": "CVE-2026-97049",
+          "purl": "pkg:golang/stdlib@v1.24.6",
+          "location": "usr/local/bin/gosu"
+        },
+        {
+          "id": "CVE-2026-97053",
+          "purl": "pkg:golang/stdlib@v1.24.6",
+          "location": "usr/local/bin/gosu"
         }
       ],
       "approval": {
-        "approved_by": "Project Owner, on the Technical Coordinator's independent review",
-        "approved_on": "2026-12-14",
-        "decision": "M1.3 reassessment: extended on 2026-12-14 by the Project Owner, after the Technical Coordinator's independent review, to the disposable PostgreSQL discovery target configuration (no published port, one disposable lab network per target, TLS 1.3 with the lab CA, certificate-only non-superuser discovery login, synthetic data only, deleted after each lifecycle and CI job; docs/security/container-image-findings.md section 2). Same findings, classification, digest binding, evidence and expiry (2027-01-06); no automatic renewal; reassessment is mandatory when the image digest, network exposure, trust boundaries or relevant functionality change. Earlier acceptance, kept: approved on 2026-12-07 (docs/security/image-exception-decisions.md#1-2026-12-07-initial-acceptance): Temporary acceptance for the isolated local laboratory and this exact image digest and configuration only, classified demonstrated-non-reachable. Expires on 2027-01-06; no automatic renewal; reassessment is mandatory when the image digest, network exposure, trust boundaries or relevant functionality change.",
-        "record": "docs/security/image-exception-decisions.md#3-2026-12-14-keycloak-glibc-acceptance-and-postgresql-target-extension"
+        "approved_by": "Project Owner",
+        "approved_on": "2026-12-21",
+        "decision": "Temporary acceptance, restricted to this exact image digest, the linux/amd64 platform and the three assessed laboratory configurations (the admin-plane PostgreSQL, platform-db published on 127.0.0.1:15432 only, and the disposable PostgreSQL discovery target), classified demonstrated-non-reachable. Expires on 2027-01-06; no automatic renewal; reassessment is mandatory when the image digest, network exposure, trust boundaries or relevant functionality change.",
+        "record": "docs/security/image-exception-decisions.md#4-2026-12-21-postgresql-image-change-and-new-acceptance"
       }
     },
     {
-      "image": "postgres:18.7-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71",
+      "image": "postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5",
+      "platform": "linux/amd64",
       "classification": "likely-non-reachable",
       "status": "accepted",
-      "justification": "Both vulnerabilities are in the OpenSSL QUIC stack (unbounded RETIRE_CONNECTION_ID queueing; QUIC server stream state retained after a reset). The QUIC code is present in libssl, but no executable or library in the image imports a QUIC entry point (dynamic-symbol analysis of all 250 ELF files of this digest, M0.2). PostgreSQL uses OpenSSL for SCRAM and for TLS over TCP (TLS is not enabled), never QUIC. M0.3 reassessment: the same digest now also runs platform-db, which publishes TCP port 5432 on 127.0.0.1:15432 only; no UDP port, which QUIC needs, is published by any service, and the admin PostgreSQL still publishes none. Not demonstrated: a call reaching QUIC through dynamic symbol lookup is not excluded by this method.",
-      "evidence": "docs/security/container-image-findings.md#c-openssl-quic-4-findings",
-      "created": "2026-12-07",
+      "justification": "CVE-2026-124747: heap buffer overflow in the BusyBox wget applet when it resumes (-c) an FTP download from a malicious server. The applet and its FTP code are in /bin/busybox of this image. Nothing in the repository or in the official entrypoint runs wget: the entrypoint, the discovery target's start command and the init scripts download nothing, and the health checks run pg_isready or, in the discovery target, psql through gosu and grep. Exploitation needs a process in the container that runs wget -c against an attacker's FTP server. Not demonstrated: a superuser can run programs through COPY ... PROGRAM, but could then already run any command as the postgres user. In platform-db and the discovery target the superuser can log in only through the Unix socket; in the admin PostgreSQL also over TCP with its password, from the internal network that only Keycloak shares. The admin and discovery networks are laboratory networks, and the containers run with no-new-privileges. Fixed in Alpine 3.25 by busybox 1.38.0-r12; neither current official Alpine image of PostgreSQL 18.7 contained it on 2026-12-21.",
+      "evidence": "docs/security/container-image-findings.md#b-busybox-wget-3-findings",
+      "created": "2026-12-21",
       "expires": "2027-01-06",
       "findings": [
         {
-          "id": "CVE-2026-107494",
-          "purl": "pkg:apk/alpine/libcrypto3@3.5.9-r0?arch=x86_64&distro=3.24.4",
-          "location": "postgres:18.7-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71 (alpine 3.24.4)"
-        },
-        {
-          "id": "CVE-2026-107494",
-          "purl": "pkg:apk/alpine/libssl3@3.5.9-r0?arch=x86_64&distro=3.24.4",
-          "location": "postgres:18.7-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71 (alpine 3.24.4)"
-        },
-        {
-          "id": "CVE-2026-124709",
-          "purl": "pkg:apk/alpine/libcrypto3@3.5.9-r0?arch=x86_64&distro=3.24.4",
-          "location": "postgres:18.7-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71 (alpine 3.24.4)"
-        },
-        {
-          "id": "CVE-2026-124709",
-          "purl": "pkg:apk/alpine/libssl3@3.5.9-r0?arch=x86_64&distro=3.24.4",
-          "location": "postgres:18.7-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71 (alpine 3.24.4)"
+          "id": "CVE-2026-124747",
+          "purl": "pkg:apk/alpine/busybox@1.38.0-r9?arch=x86_64&distro=3.25.1",
+          "location": "postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5 (alpine 3.25.1)"
         }
       ],
       "approval": {
-        "approved_by": "Project Owner, on the Technical Coordinator's independent review",
-        "approved_on": "2026-12-14",
-        "decision": "M1.3 reassessment: extended on 2026-12-14 by the Project Owner, after the Technical Coordinator's independent review, to the disposable PostgreSQL discovery target configuration (no published port, one disposable lab network per target, TLS 1.3 with the lab CA, certificate-only non-superuser discovery login, synthetic data only, deleted after each lifecycle and CI job; docs/security/container-image-findings.md section 2). Same findings, classification, digest binding, evidence and expiry (2027-01-06); no automatic renewal; reassessment is mandatory when the image digest, network exposure, trust boundaries or relevant functionality change. Earlier acceptance, kept: approved on 2026-12-07 (docs/security/image-exception-decisions.md#2-2026-12-07-reassessment-for-the-platform-database): Temporary acceptance after the M0.3 reassessment (platform-db on the same digest, TCP published on 127.0.0.1:15432, new SQL-capable login roles), for the isolated local laboratory and this exact image digest and M0.3 configuration only, classified likely-non-reachable. Expires on 2027-01-06; no automatic renewal; reassessment is mandatory when the image digest, network exposure, trust boundaries or relevant functionality change.",
-        "record": "docs/security/image-exception-decisions.md#3-2026-12-14-keycloak-glibc-acceptance-and-postgresql-target-extension"
+        "approved_by": "Project Owner",
+        "approved_on": "2026-12-21",
+        "decision": "Temporary acceptance, restricted to this exact image digest, the linux/amd64 platform and the three assessed laboratory configurations (the admin-plane PostgreSQL, platform-db published on 127.0.0.1:15432 only, and the disposable PostgreSQL discovery target), classified likely-non-reachable. The residual risk of this group is explicitly accepted: the vulnerable code is present, and only the absence of a caller was established. Expires on 2027-01-06; no automatic renewal; reassessment is mandatory when the image digest, network exposure, trust boundaries or relevant functionality change.",
+        "record": "docs/security/image-exception-decisions.md#4-2026-12-21-postgresql-image-change-and-new-acceptance"
       }
     },
     {
-      "image": "postgres:18.7-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71",
+      "image": "postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5",
+      "platform": "linux/amd64",
       "classification": "demonstrated-non-reachable",
       "status": "accepted",
-      "justification": "CVE-2026-11979 is a set of stack buffer overflows in the xmlcatalog command-line utility (--shell mode), not in the libxml2 library. The image does not contain xmlcatalog (the libxml2-utils package is not installed).",
-      "evidence": "docs/security/container-image-findings.md#d-libxml2-xmlcatalog-1-finding",
-      "created": "2026-12-07",
+      "justification": "CVE-2026-124747 is in the wget applet of the BusyBox binary. busybox-binsh and ssl_client are reported only because they are built from the same BusyBox source package: in this image busybox-binsh installs only the /bin/sh symbolic link, and ssl_client installs only /usr/bin/ssl_client, a separate 14 KB TLS helper whose strings contain no FTP command. Neither package contains the vulnerable code. The busybox package itself is assessed in its own group.",
+      "evidence": "docs/security/container-image-findings.md#b-busybox-wget-3-findings",
+      "created": "2026-12-21",
       "expires": "2027-01-06",
       "findings": [
         {
-          "id": "CVE-2026-11979",
-          "purl": "pkg:apk/alpine/libxml2@2.13.9-r2?arch=x86_64&distro=3.24.4",
-          "location": "postgres:18.7-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71 (alpine 3.24.4)"
+          "id": "CVE-2026-124747",
+          "purl": "pkg:apk/alpine/busybox-binsh@1.38.0-r9?arch=x86_64&distro=3.25.1",
+          "location": "postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5 (alpine 3.25.1)"
+        },
+        {
+          "id": "CVE-2026-124747",
+          "purl": "pkg:apk/alpine/ssl_client@1.38.0-r9?arch=x86_64&distro=3.25.1",
+          "location": "postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5 (alpine 3.25.1)"
         }
       ],
       "approval": {
-        "approved_by": "Project Owner, on the Technical Coordinator's independent review",
-        "approved_on": "2026-12-14",
-        "decision": "M1.3 reassessment: extended on 2026-12-14 by the Project Owner, after the Technical Coordinator's independent review, to the disposable PostgreSQL discovery target configuration (no published port, one disposable lab network per target, TLS 1.3 with the lab CA, certificate-only non-superuser discovery login, synthetic data only, deleted after each lifecycle and CI job; docs/security/container-image-findings.md section 2). Same findings, classification, digest binding, evidence and expiry (2027-01-06); no automatic renewal; reassessment is mandatory when the image digest, network exposure, trust boundaries or relevant functionality change. Earlier acceptance, kept: approved on 2026-12-07 (docs/security/image-exception-decisions.md#1-2026-12-07-initial-acceptance): Temporary acceptance for the isolated local laboratory and this exact image digest and configuration only, classified demonstrated-non-reachable. Expires on 2027-01-06; no automatic renewal; reassessment is mandatory when the image digest, network exposure, trust boundaries or relevant functionality change.",
-        "record": "docs/security/image-exception-decisions.md#3-2026-12-14-keycloak-glibc-acceptance-and-postgresql-target-extension"
-      }
-    },
-    {
-      "image": "postgres:18.7-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71",
-      "classification": "likely-non-reachable",
-      "status": "accepted",
-      "justification": "CVE-2026-86142 (XPointer evaluation) and CVE-2026-86144 (XInclude parse-flag propagation) are reached through the libxml2 XPointer and XInclude functions. PostgreSQL does not import them (none of its 60 imported libxml2 symbols); in the image only libxslt and xsltproc import them. xsltproc is never run, and libxslt is loaded only by the contrib xml2 extension (pgxml.so), which is installed in no database and can be created only by a superuser. M0.3 reassessment: platform-db adds the login roles identivyr_migrator and identivyr_app, reachable over loopback TCP; neither is a superuser, identivyr_owner (which the migrator may SET ROLE to) cannot create an untrusted extension, and the superuser can log in only through the Unix socket inside the container (pg_hba.conf rejects it over TCP; checked by admin-plane.sh verify). Not demonstrated: internal libxml2 call paths to these functions were not traced.",
-      "evidence": "docs/security/container-image-findings.md#e-libxml2-xpointer-and-xinclude-2-findings",
-      "created": "2026-12-07",
-      "expires": "2027-01-06",
-      "findings": [
-        {
-          "id": "CVE-2026-86142",
-          "purl": "pkg:apk/alpine/libxml2@2.13.9-r2?arch=x86_64&distro=3.24.4",
-          "location": "postgres:18.7-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71 (alpine 3.24.4)"
-        },
-        {
-          "id": "CVE-2026-86144",
-          "purl": "pkg:apk/alpine/libxml2@2.13.9-r2?arch=x86_64&distro=3.24.4",
-          "location": "postgres:18.7-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71 (alpine 3.24.4)"
-        }
-      ],
-      "approval": {
-        "approved_by": "Project Owner, on the Technical Coordinator's independent review",
-        "approved_on": "2026-12-14",
-        "decision": "M1.3 reassessment: extended on 2026-12-14 by the Project Owner, after the Technical Coordinator's independent review, to the disposable PostgreSQL discovery target configuration (no published port, one disposable lab network per target, TLS 1.3 with the lab CA, certificate-only non-superuser discovery login, synthetic data only, deleted after each lifecycle and CI job; docs/security/container-image-findings.md section 2). Same findings, classification, digest binding, evidence and expiry (2027-01-06); no automatic renewal; reassessment is mandatory when the image digest, network exposure, trust boundaries or relevant functionality change. Earlier acceptance, kept: approved on 2026-12-07 (docs/security/image-exception-decisions.md#2-2026-12-07-reassessment-for-the-platform-database): Temporary acceptance after the M0.3 reassessment (platform-db on the same digest, TCP published on 127.0.0.1:15432, new SQL-capable login roles), for the isolated local laboratory and this exact image digest and M0.3 configuration only, classified likely-non-reachable. Expires on 2027-01-06; no automatic renewal; reassessment is mandatory when the image digest, network exposure, trust boundaries or relevant functionality change.",
-        "record": "docs/security/image-exception-decisions.md#3-2026-12-14-keycloak-glibc-acceptance-and-postgresql-target-extension"
-      }
-    },
-    {
-      "image": "postgres:18.7-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71",
-      "classification": "reachable-with-compensating-controls",
-      "status": "accepted",
-      "justification": "CVE-2026-86138 (dictionary), CVE-2026-86139 (URI escaping), CVE-2026-86140 (validation message formatting) and CVE-2026-86143 (output write callbacks) are in libxml2 code that the PostgreSQL SQL/XML functions can reach with XML supplied in SQL (built-in syntax and the xml type, not revocable per role). M0.3 reassessment, because the same digest now runs platform-db: on the admin PostgreSQL only the keycloak role and the socket-only superuser can run SQL (the identivyr_core role and database are retired), with no published port and the internal admin-db network; on platform-db, identivyr_migrator and identivyr_app (and identivyr_owner, by SET ROLE from the migrator) authenticate with SCRAM-SHA-256 and locally generated credentials, may connect only to the identivyr database, and reach the server only on 127.0.0.1:15432; the runtime role has a connection limit and no administrative attributes (its statement and lock timeouts are overridable session defaults, not a control); the superuser is socket-only. The exposure grew from internal-network-only to loopback TCP on the host. Residual risk: a local process holding one of these role passwords, or code running inside the core runtime, could attempt memory corruption in a platform-db backend process, which would put the evidence ledger's database at risk; chain verification detects later tampering only within the limits of ADR-035.",
-      "evidence": "docs/security/container-image-findings.md#f-libxml2-sqlxml-4-findings",
-      "created": "2026-12-07",
-      "expires": "2027-01-06",
-      "findings": [
-        {
-          "id": "CVE-2026-86138",
-          "purl": "pkg:apk/alpine/libxml2@2.13.9-r2?arch=x86_64&distro=3.24.4",
-          "location": "postgres:18.7-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71 (alpine 3.24.4)"
-        },
-        {
-          "id": "CVE-2026-86139",
-          "purl": "pkg:apk/alpine/libxml2@2.13.9-r2?arch=x86_64&distro=3.24.4",
-          "location": "postgres:18.7-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71 (alpine 3.24.4)"
-        },
-        {
-          "id": "CVE-2026-86140",
-          "purl": "pkg:apk/alpine/libxml2@2.13.9-r2?arch=x86_64&distro=3.24.4",
-          "location": "postgres:18.7-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71 (alpine 3.24.4)"
-        },
-        {
-          "id": "CVE-2026-86143",
-          "purl": "pkg:apk/alpine/libxml2@2.13.9-r2?arch=x86_64&distro=3.24.4",
-          "location": "postgres:18.7-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71 (alpine 3.24.4)"
-        }
-      ],
-      "approval": {
-        "approved_by": "Project Owner, on the Technical Coordinator's independent review",
-        "approved_on": "2026-12-14",
-        "decision": "M1.3 reassessment: extended on 2026-12-14 by the Project Owner, after the Technical Coordinator's independent review, to the disposable PostgreSQL discovery target configuration (no published port, one disposable lab network per target, TLS 1.3 with the lab CA, certificate-only non-superuser discovery login, synthetic data only, deleted after each lifecycle and CI job; docs/security/container-image-findings.md section 2). Same findings, classification, digest binding, evidence and expiry (2027-01-06); no automatic renewal; reassessment is mandatory when the image digest, network exposure, trust boundaries or relevant functionality change. Earlier acceptance, kept: approved on 2026-12-07 (docs/security/image-exception-decisions.md#2-2026-12-07-reassessment-for-the-platform-database): Temporary acceptance after the M0.3 reassessment (platform-db on the same digest, TCP published on 127.0.0.1:15432, new SQL-capable login roles), for the isolated local laboratory and this exact image digest and M0.3 configuration only, classified reachable-with-compensating-controls. Expires on 2027-01-06; no automatic renewal; reassessment is mandatory when the image digest, network exposure, trust boundaries or relevant functionality change.",
-        "record": "docs/security/image-exception-decisions.md#3-2026-12-14-keycloak-glibc-acceptance-and-postgresql-target-extension"
+        "approved_by": "Project Owner",
+        "approved_on": "2026-12-21",
+        "decision": "Temporary acceptance, restricted to this exact image digest, the linux/amd64 platform and the three assessed laboratory configurations (the admin-plane PostgreSQL, platform-db published on 127.0.0.1:15432 only, and the disposable PostgreSQL discovery target), classified demonstrated-non-reachable. Expires on 2027-01-06; no automatic renewal; reassessment is mandatory when the image digest, network exposure, trust boundaries or relevant functionality change.",
+        "record": "docs/security/image-exception-decisions.md#4-2026-12-21-postgresql-image-change-and-new-acceptance"
       }
     },
     {
@@ -317,7 +252,7 @@
       "classification": "unknown-reachability",
       "status": "accepted",
       "justification": "CVE-2026-102554: memory exhaustion when Java deserialization of a Guava CompactHashMap, CompactHashSet or MapMakerInternalMap reads an attacker-chosen size. Guava 33.6.0-jre is bundled in Keycloak 26.8.2; whether any Keycloak code path deserializes attacker-controlled Java objects of these types has not been established. Controls: Keycloak listens on 127.0.0.1 only, in the isolated local lab. Residual risk: a local denial of service of the admin IdP. No newer Keycloak image on 2026-12-07 (26.8.2-4).",
-      "evidence": "docs/security/container-image-findings.md#g-guava-in-keycloak-1-finding",
+      "evidence": "docs/security/container-image-findings.md#c-guava-in-keycloak-1-finding",
       "created": "2026-12-07",
       "expires": "2027-01-06",
       "findings": [
@@ -339,7 +274,7 @@
       "classification": "demonstrated-non-reachable",
       "status": "accepted",
       "justification": "glibc 2.34-290.el9_9 (glibc, glibc-common, glibc-langpack-en): CVE-2026-136270 is a privilege escalation that needs an AT_SECURE process, that is a set-user-ID or set-group-ID program or one with file capabilities, run by a less privileged user who controls OUTPUT_CHARSET. Nothing in this image can start such a process: a recursive scan of the image (5905 files) finds no set-user-ID or set-group-ID file, getcap -r / finds no file capability, and the service runs as uid 1000 with no-new-privileges and cap_drop ALL (infra/admin-plane/compose.yaml), so the kernel never grants privileges on exec and never sets AT_SECURE. Published after the M1.2 closure; the same digest passed the gate before. Removable only by an upstream rebuild of the Keycloak image (fixed glibc 2.34-290.el9_9.2); none for 26.8.2 on 2026-12-13.",
-      "evidence": "docs/security/container-image-findings.md#h-keycloak-glibc-at_secure-3-findings",
+      "evidence": "docs/security/container-image-findings.md#d-keycloak-glibc-at_secure-3-findings",
       "created": "2026-12-13",
       "expires": "2027-01-06",
       "findings": [

@@ -199,6 +199,22 @@ def option(args, flag):
 
 fail = set(filter(None, os.environ.get("FAKE_FAIL", "").split(",")))
 with_findings = set(filter(None, os.environ.get("FAKE_FINDINGS", "").split(",")))
+
+def metadata(image, scan):
+    name = name_of(image)
+    if "nometadata:" + name in fail:
+        return {}
+    platform = os.environ.get("FAKE_PLATFORM", "linux/amd64")
+    if scan == "gate" and "gateplatform:" + name in fail:
+        platform = "linux/s390x"
+    system, architecture = platform.split("/")
+    if "badplatform:" + name in fail:
+        architecture = {"unexpected": architecture}
+    layer = "9" if scan == "gate" and "gatelayers:" + name in fail else "1"
+    return {"Metadata": {"ImageID": "sha256:" + "5" * 64, "DiffIDs": ["sha256:" + layer * 64],
+                         "RepoDigests": [image.split(":")[0] + "@" + image.split("@")[1]] if "@" in image else [],
+                         "ImageConfig": {"os": system, "architecture": architecture}}}
+
 args = sys.argv[1:]
 command, target = args[0], args[-1]
 
@@ -206,15 +222,19 @@ if command == "convert":
     name = os.path.basename(target)[:-len(".json")]
     if "convert:" + name in fail:
         sys.exit("FATAL fake convert failure")
-    open(option(args, "--output"), "w").write("table\n")
+    if option(args, "--output"):
+        open(option(args, "--output"), "w").write("table\n")
+    else:
+        print("table of " + name)
     sys.exit(0)
 
 name = name_of(target)
 if "--exit-code" in args:
     if "gate:" + name in fail:
         sys.exit("FATAL fake scanner failure in the gate scan")
-    if name in with_findings:
-        print("HIGH CVE-2026-0001 fakepkg 1.0 fixed 1.1")
+    json.dump({"SchemaVersion": 2, "ArtifactName": target, **metadata(target, "gate"), "Results": []},
+              open(option(args, "--output"), "w"))
+    if name in with_findings and "CVE-2026-0001" not in open(option(args, "--ignorefile")).read():
         sys.exit(int(option(args, "--exit-code")))
     sys.exit(0)
 
@@ -230,7 +250,7 @@ if name in with_findings:
                   "InstalledVersion": "1.0", "FixedVersion": "1.1",
                   "PkgIdentifier": {"PURL": "pkg:deb/debian/fakepkg@1.0?distro=debian-13"}})
 artifact = "registry.example/someone-else:1@sha256:" + "0" * 64 if "artifact:" + name in fail else target
-json.dump({"SchemaVersion": 2, "ArtifactName": artifact,
+json.dump({"SchemaVersion": 2, "ArtifactName": artifact, **metadata(target, "full"),
            "Results": [{"Target": target + " (debian 13)", "Vulnerabilities": vulns}]}, open(output, "w"))
 '''
 
@@ -290,8 +310,8 @@ class ScanScriptTest(unittest.TestCase):
     def gate(self, document):
         (self.root / "infra" / "admin-plane" / "lab-image-gate.json").write_text(json.dumps(document), encoding="utf-8")
 
-    def scan(self, findings=(), fail=()):
-        env = dict(os.environ, PATH=self.path, FAKE_FINDINGS=",".join(findings), FAKE_FAIL=",".join(fail))
+    def scan(self, findings=(), fail=(), platform="linux/amd64"):
+        env = dict(os.environ, PATH=self.path, FAKE_FINDINGS=",".join(findings), FAKE_FAIL=",".join(fail), FAKE_PLATFORM=platform)
         env.pop("IDV_EXCEPTIONS_MODE", None)
         script = (self.root / "infra" / "admin-plane" / "scan-images.sh").as_posix()
         result = subprocess.run([BASH, script, self.trivy.as_posix(), (self.root / "reports").as_posix()],
@@ -337,13 +357,18 @@ class ScanScriptTest(unittest.TestCase):
                            ("badjson", "report summary (validation of the JSON report)"),
                            ("convert", "table report generation"),
                            ("gate", "Trivy gate scan"),
-                           ("artifact", "reconciliation")):
+                           ("artifact", "ignore-file generation"),
+                           ("gateplatform", "check that both scans are of the same image and platform"),
+                           ("gatelayers", "check that both scans are of the same image and platform"),
+                           ("nometadata", "check that both scans are of the same image and platform"),
+                           ("convert-gate", "gate table generation")):
             with self.subTest(step=step):
-                code, output = self.scan(findings=["kind-node"], fail=[f"{step}:kind-node"])
+                failure = "convert:kind-node.gate" if step == "convert-gate" else f"{step}:kind-node"
+                code, output = self.scan(findings=["kind-node"], fail=[failure])
                 self.assertOperational(code, output)
                 self.assertIn(f"{LAB}: {what} failed", output)
                 with self.subTest("without findings"):
-                    self.assertOperational(*self.scan(fail=[f"{step}:kind-node"]))
+                    self.assertOperational(*self.scan(fail=[failure]))
 
     def test_operational_failures_of_a_compose_image_fail_the_scan(self):
         self.assertOperational(*self.scan(fail=["gate:db"]))
@@ -410,6 +435,74 @@ class ScanScriptTest(unittest.TestCase):
         code, output = self.scan()
         self.assertOperational(code, output)
         self.assertIn("reassessment was due", output)
+
+    def accepted_exception(self, **fields):
+        """An accepted exception for the Compose image's only finding."""
+        today = dt.datetime.now(dt.timezone.utc).date()
+        (self.root / "infra" / "admin-plane" / "image-exceptions.json").write_text(json.dumps({
+            "schema": 1, "policy": {}, "groups": [{
+                "image": COMPOSE, "classification": "unknown-reachability", "status": "accepted",
+                "justification": "Accepted exception of a test: it is not a risk decision of any kind.",
+                "evidence": "docs/assessment.md", "created": today.isoformat(),
+                "expires": (today + dt.timedelta(days=10)).isoformat(),
+                "approval": {"approved_by": "Test fixture", "approved_on": today.isoformat(), "record": "docs/assessment.md",
+                             "decision": "Test register, not a risk decision; used only in this test run."},
+                "findings": [{"id": "CVE-2026-0001", "purl": "pkg:deb/debian/fakepkg@1.0?distro=debian-13",
+                              "location": COMPOSE + " (debian 13)"}], **fields}]}), encoding="utf-8")
+
+    def test_a_platform_bound_exception_applies_on_its_platform(self):
+        self.accepted_exception(platform="linux/amd64")
+        code, output = self.scan(findings=["db"])
+        self.assertEqual(0, code, output)
+        self.assertIn(f"Reconciliation for {COMPOSE}: 1 suppressed by an exact exception, 0 not covered", output)
+
+    def test_on_another_platform_its_finding_fails_the_gate_as_a_finding(self):
+        self.accepted_exception(platform="linux/amd64")
+        code, output = self.scan(findings=["db"], platform="linux/arm64")
+        self.assertEqual(1, code, output)
+        self.assertIn("::error title=Image findings::" + COMPOSE + ": 1 CRITICAL or HIGH", output)
+        self.assertIn("Scan result: 0 operational failure(s); 1 image(s) failing the gate on findings", output)
+
+    def test_on_another_platform_without_findings_the_scan_fails_operationally(self):
+        self.accepted_exception(platform="linux/amd64")
+        code, output = self.scan(platform="linux/arm64")
+        self.assertOperational(code, output)
+        self.assertIn("this platform was never assessed", output)
+
+    def test_an_unidentified_platform_is_operational_and_nothing_is_suppressed(self):
+        self.accepted_exception(platform="linux/amd64")
+        for step in ("nometadata", "badplatform"):
+            with self.subTest(step=step):
+                code, output = self.scan(findings=["db"], fail=[f"{step}:db"])
+                self.assertOperational(code, output)
+                self.assertIn(f"{COMPOSE}: ignore-file generation failed", output)
+                self.assertIn("Scan result: 1 operational failure(s); 0 image(s) failing the gate on findings", output)
+                self.assertNotIn(f"Reconciliation for {COMPOSE}", output)
+                self.assertFalse((self.root / "reports" / "db.trivyignore.yaml").exists())
+
+    def test_an_exception_without_a_platform_applies_on_any_platform_as_before(self):
+        self.accepted_exception()
+        for platform in ("linux/amd64", "linux/arm64"):
+            with self.subTest(platform=platform):
+                code, output = self.scan(findings=["db"], platform=platform)
+                self.assertEqual(0, code, output)
+
+    def test_a_pending_proposal_fails_the_accepted_only_scan_before_any_scan(self):
+        # The default mode, and main's: a proposed exception is not applied, and the scan does not go on
+        # without it either. The failure is operational (a pending decision), not a finding.
+        today = dt.datetime.now(dt.timezone.utc).date()
+        (self.root / "infra" / "admin-plane" / "image-exceptions.json").write_text(json.dumps({
+            "schema": 1, "policy": {}, "groups": [{
+                "image": COMPOSE, "classification": "unknown-reachability", "status": "proposed",
+                "justification": "Proposed exception of a test: no risk decision has been recorded.",
+                "evidence": "docs/assessment.md", "created": today.isoformat(),
+                "expires": (today + dt.timedelta(days=10)).isoformat(),
+                "findings": [{"id": "CVE-2026-0001", "purl": "pkg:deb/debian/fakepkg@1.0?distro=debian-13",
+                              "location": COMPOSE + " (debian 13)"}]}]}), encoding="utf-8")
+        code, output = self.scan()
+        self.assertOperational(code, output)
+        self.assertIn("'proposed' exceptions are not applied here", output)
+        self.assertIn("No image was scanned", output)
 
     def test_invalid_exceptions_fail_before_any_scan(self):
         (self.root / "infra" / "admin-plane" / "image-exceptions.json").write_text("{ not json", encoding="utf-8")

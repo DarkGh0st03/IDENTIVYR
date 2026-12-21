@@ -5,7 +5,7 @@ A disposable Samba AD domain controller is the target of Active Directory discov
 ## What it is, and what it never touches
 
 - **One DC, one network, no published port.** The Compose project `<IDV_LAB_PROJECT>-ad` contains the container `dc` (host name `dc1.lab.identivyr.test`), its volume and its network. The network also gives the DC the alias `idv-ad-wrongname`, which is used to prove that a wrong TLS name is refused. Nothing is published to the host.
-- **Image.** `identivyr-ad-dc:m1.3`, built from [`infra/active-directory-lab/Dockerfile`](../../infra/active-directory-lab/Dockerfile): Debian trixie-slim pinned by digest, and Samba pinned to `2:4.22.11+dfsg-0+deb13u2`. The image is built and scanned with a failing gate in CI ([built images](../security/container-image-findings.md#8-built-images)).
+- **Image.** `identivyr-ad-dc:m1.3`, built from [`infra/active-directory-lab/Dockerfile`](../../infra/active-directory-lab/Dockerfile): Debian trixie-slim pinned by digest, and Samba pinned to `2:4.22.11+dfsg-0+deb13u3`. The image is built and scanned with a failing gate in CI ([built images](../security/container-image-findings.md#8-built-images)).
 - **Hardened DC configuration:**
   - TLS 1.3 only, with the lab CA's certificate for `dc1.lab.identivyr.test`;
   - `ldap server require strong auth = yes` and `restrict anonymous = 2`;

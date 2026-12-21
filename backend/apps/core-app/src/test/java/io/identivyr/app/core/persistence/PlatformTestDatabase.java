@@ -74,10 +74,22 @@ public final class PlatformTestDatabase implements AutoCloseable {
         return new PlatformTestDatabase();
     }
 
-    /** Points the core runtime at this database, as the runtime role. */
+    /**
+     * Points the core runtime at this database, as the runtime role.
+     *
+     * <p>Test contexts only: the pool keeps no idle connection ({@code minimum-idle} 0) and closes an
+     * idle one after 10 s (Hikari's minimum), retired by its housekeeper within about 30 s more. Spring
+     * caches every test context for the JVM, and each keeps its own pool against the shared database,
+     * whose runtime role has the deployed connection limit (20). Without this, connections opened
+     * under load stay open in every cached context until the limit refuses the next context. The pool
+     * maximum stays the runtime's (5), so concurrency tests are unchanged, and so does the role's
+     * limit.
+     */
     public void register(DynamicPropertyRegistry registry) {
         registry.add("spring.datasource.url", this::jdbcUrl);
         registry.add("spring.datasource.password", () -> appPassword);
+        registry.add("spring.datasource.hikari.minimum-idle", () -> "0");
+        registry.add("spring.datasource.hikari.idle-timeout", () -> "10000");
     }
 
     public String jdbcUrl() {

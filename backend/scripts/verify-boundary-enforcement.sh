@@ -10,6 +10,7 @@
 #   3. read-plane-app -> HikariCP, and -> Spring JDBC: persistence stack outside the core (ADR-035; the
 #      read plane may hold the PostgreSQL JDBC driver alone, for target discovery: ADR-040 §2).
 #   4. executor-app -> PostgreSQL JDBC driver: persistence stack outside the core (ADR-035).
+#   5. identity -> remediation: the correlation module has no write path (ADR-043 §9, proposed amendment of ADR-032).
 #
 # Usage: backend/scripts/verify-boundary-enforcement.sh   (extra Maven flags may follow)
 set -euo pipefail
@@ -46,6 +47,11 @@ probe() {
   grep -F "$expected" "$log" | head -n 2 || true
   echo "OK: $description was rejected"
 }
+
+probe modules/identity \
+  '    <dependency><groupId>io.identivyr</groupId><artifactId>remediation</artifactId><version>${project.version}</version></dependency>' \
+  'Illegal IDENTIVYR module dependency' \
+  'illegal module dependency identity -> remediation' "$@"
 
 probe apps/core-app \
   '    <dependency><groupId>io.identivyr</groupId><artifactId>executor-app</artifactId><version>${project.version}</version></dependency>' \

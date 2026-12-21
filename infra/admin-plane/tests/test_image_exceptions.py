@@ -247,6 +247,22 @@ class ValidateTest(unittest.TestCase):
         self.assertRejected(d, "pinned by digest")
         self.assertRejected(valid_document(), "is not an image of compose.yaml", compose=(IMAGE_B,))
 
+    def test_a_platform_is_optional_but_never_loose(self):
+        d = valid_document(); self.group(d)["platform"] = "linux/amd64"
+        self.assertEqual([], self.errors(d))
+        for value in (None, "", "amd64", "linux", "linux/*", "linux/AMD64", "Linux/amd64", " linux/amd64", "linux/amd64\n",
+                      "linux/amd64/v3", "linux/arm64", "any", ["linux/amd64"], {"os": "linux", "architecture": "amd64"}, 1, True):
+            with self.subTest(value=value):
+                d = valid_document(); self.group(d)["platform"] = value
+                self.assertRejected(d, "groups[0].platform: must be one of linux/amd64")
+
+    def test_a_package_of_another_architecture_contradicts_the_platform(self):
+        d = valid_document(); self.group(d)["platform"] = "linux/amd64"
+        self.group(d)["findings"][0]["purl"] = APK.replace("x86_64", "aarch64")
+        self.assertRejected(d, "architecture 'aarch64' is not of the group's platform linux/amd64")
+        del self.group(d)["platform"]
+        self.assertEqual([], self.errors(d))
+
     def test_duplicates_and_unknown_fields_are_rejected(self):
         d = valid_document(); self.group(d)["findings"].append(dict(self.group(d)["findings"][0]))
         self.assertRejected(d, "duplicate")
@@ -276,6 +292,11 @@ class CommandLineTest(unittest.TestCase):
         path.write_text(content if isinstance(content, str) else json.dumps(content), encoding="utf-8")
         return path
 
+    def report(self, image):
+        path = self.dir / (image[-4:] + ".json")
+        path.write_text(json.dumps(report(image, [])), encoding="utf-8")
+        return str(path)
+
     def run_main(self, *args):
         out, err = io.StringIO(), io.StringIO()
         with redirect_stdout(out), redirect_stderr(err):
@@ -289,7 +310,8 @@ class CommandLineTest(unittest.TestCase):
 
     def test_expired_file_fails_validation_and_generation(self):
         path = self.write(valid_document())
-        for command in (["validate"], ["generate", "--image", IMAGE_A, "--output", str(self.dir / "x.yaml")]):
+        for command in (["validate"], ["generate", "--image", IMAGE_A, "--report", self.report(IMAGE_A),
+                                      "--output", str(self.dir / "x.yaml")]):
             code, _, err = self.run_main(*command, "--file", str(path), "--compose", str(self.compose), "--today", "2027-01-06")
             self.assertEqual(1, code)
             self.assertIn("expired on 2027-01-06", err)
@@ -299,9 +321,11 @@ class CommandLineTest(unittest.TestCase):
         path = self.write(valid_document())
         out_a, out_b = self.dir / "a.yaml", self.dir / "b.yaml"
         self.assertEqual(0, self.run_main("generate", "--file", str(path), "--compose", str(self.compose),
-                                          "--today", "2026-12-07", "--image", IMAGE_A, "--output", str(out_a))[0])
+                                          "--today", "2026-12-07", "--image", IMAGE_A, "--report", self.report(IMAGE_A),
+                                          "--output", str(out_a))[0])
         self.assertEqual(0, self.run_main("generate", "--file", str(path), "--compose", str(self.compose),
-                                          "--today", "2026-12-07", "--image", IMAGE_B, "--output", str(out_b))[0])
+                                          "--today", "2026-12-07", "--image", IMAGE_B, "--report", self.report(IMAGE_B),
+                                          "--output", str(out_b))[0])
         text_a = out_a.read_text(encoding="utf-8")
         self.assertEqual(2, text_a.count("- id:"))
         self.assertIn(f'"{APK}"', text_a)
@@ -312,7 +336,8 @@ class CommandLineTest(unittest.TestCase):
     def test_proposed_file_is_not_generated_without_review_mode(self):
         d = valid_document(); d["groups"][0]["status"] = "proposed"; del d["groups"][0]["approval"]
         path, out = self.write(d), self.dir / "p.yaml"
-        common = ["--file", str(path), "--compose", str(self.compose), "--today", "2026-12-07", "--image", IMAGE_A, "--output", str(out)]
+        common = ["--file", str(path), "--compose", str(self.compose), "--today", "2026-12-07", "--image", IMAGE_A,
+                  "--report", self.report(IMAGE_A), "--output", str(out)]
         code, _, err = self.run_main("generate", *common)
         self.assertEqual(1, code)
         self.assertIn("'proposed' exceptions are not applied here", err)
@@ -325,7 +350,8 @@ class CommandLineTest(unittest.TestCase):
         path = self.write(valid_document())
         other = "registry.example/db:1.1@sha256:" + "c" * 64
         code, _, err = self.run_main("generate", "--file", str(path), "--compose", str(self.compose),
-                                     "--today", "2026-12-07", "--image", other, "--output", str(self.dir / "c.yaml"))
+                                     "--today", "2026-12-07", "--image", other, "--report", self.report(other),
+                                     "--output", str(self.dir / "c.yaml"))
         self.assertEqual(1, code)
         self.assertIn("is not an image of compose.yaml", err)
 

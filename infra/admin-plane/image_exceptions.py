@@ -7,6 +7,19 @@ justification and one validity window. Each finding is bound by vulnerability id
 URL (with version and, for OS packages, distribution qualifiers) and by exact location (the file
 path of a binary or library, or the image's OS target). There are no CVE-only exceptions.
 
+A group may also be bound to one platform ("platform": "linux/amd64"). An index digest names one image
+per platform, and a Go binary has the same package URL and path on all of them, so the digest and the
+finding alone do not limit an exception to the assessed platform. The scanned platform is read from the
+Trivy report, never from the host or from what was requested: Trivy can return a local image of another
+platform than --platform asks for. If the report does not identify the image and its platform, nothing is
+generated or reconciled for a platform-bound group (exit 1). If the platform is another one, none of the
+group's exceptions apply, and the image cannot pass: its findings are uncovered (exit 3), or, without any
+finding, the unusable exceptions are an operational failure (exit 1).
+
+The generated Trivy ignore file is an intermediate file of scan-images.sh, not a security decision: Trivy
+matches it by id, package URL and path only, and knows neither the image digest nor the platform it was
+generated for. Used on its own, on another image, it can hide findings nobody accepted.
+
 Only ACCEPTED exceptions apply by default. A group with status "proposed" is a request for a
 decision: it is applied only with --allow-proposed, which CI passes for pull requests and feature
 branches (review), never for main. An accepted group must record its approval (who, when, the
@@ -16,15 +29,18 @@ without an explicit acceptance: there, validation fails instead.
 Commands (standard library only). Exit status: 0 success; 3 FINDINGS (reconcile: a gated finding is
 not covered); 4 NOT APPROVED (lab-gate: the image has no report-only approval, so its gate fails like
 a Compose image's); 1 for every OPERATIONAL failure (invalid exceptions or gate file, missing or
-malformed report, report of another image). scan-images.sh never treats 1 as a finding: an
+malformed report, report of another image, unidentified platform, gate scan of another image). scan-images.sh never treats 1 as a finding: an
 operational failure fails the scan for every image, report-only or not (M1.2 review, R04).
 
   validate   Check the exceptions file: required fields, justification, expiry not reached,
              validity at most 90 days, known classification, exact bindings, image pinned in
              compose.yaml or in the Kubernetes lab's versions.env, no duplicates, no unknown fields.
-  generate   Write the Trivy ignore file for ONE image digest: only that image's entries. An
-             image without exceptions gets an empty file, so a new or changed image (a new
-             digest) inherits nothing.
+  generate   Write the Trivy ignore file for ONE image digest, from the full Trivy JSON report of
+             that image: only that image's entries, and platform-bound ones only for the platform in
+             the report. An image without exceptions gets an empty file, so a new or changed image
+             (a new digest) inherits nothing.
+  same-scan  Check that the full report and the gate scan's report are of the requested image and of the
+             same image content and platform.
   reconcile  Compare a full Trivy JSON report with the exceptions, independently of Trivy's own
              ignore matching: every CRITICAL or HIGH finding with a fixed version must match an
              exception exactly (id, package URL, location), or the command fails. Unused
@@ -38,8 +54,9 @@ operational failure fails the scan for every image, report-only or not (M1.2 rev
 
 Usage:
   image_exceptions.py validate  [--allow-proposed] [--file F] [--compose C] [--today YYYY-MM-DD]
-  image_exceptions.py generate  --image REF --output OUT [--allow-proposed] [--file F] [--compose C] [--today D]
+  image_exceptions.py generate  --image REF --report REPORT.json --output OUT [--allow-proposed] [--file F] [--compose C] [--today D]
   image_exceptions.py reconcile --image REF --report REPORT.json [--allow-proposed] [--file F] [--compose C] [--today D]
+  image_exceptions.py same-scan --image REF --report REPORT.json --gate-report GATE.json
   image_exceptions.py summary   --report REPORT.json
   image_exceptions.py lab-gate  --image REF [--gate-file F] [--compose C] [--today D]
 """
@@ -76,7 +93,10 @@ STATUSES = ("proposed", "accepted")
 OS_PURL_TYPES = ("apk", "deb", "rpm")
 GROUP_FIELDS = {"image", "classification", "status", "justification", "evidence", "created",
                 "expires", "findings"}
-OPTIONAL_GROUP_FIELDS = {"approval"}
+OPTIONAL_GROUP_FIELDS = {"approval", "platform"}
+# The platforms an exception can be bound to, with the architecture names that OS package URLs use for
+# them. Only assessed platforms are listed: another one needs an assessment and a change here.
+PLATFORMS = {"linux/amd64": ("x86_64", "amd64", "noarch", "all")}
 APPROVAL_FIELDS = {"approved_by", "approved_on", "decision", "record"}
 FINDING_FIELDS = {"id", "purl", "location"}
 TOP_FIELDS = {"schema", "policy", "groups"}
@@ -208,6 +228,11 @@ def validate(data: dict, compose_images: list[str], today: dt.date, allow_propos
         elif image not in compose_images:
             errors.append(f"{where}.image: {image} is not an image of compose.yaml")
 
+        platform = group.get("platform")
+        if "platform" in group and (not isinstance(platform, str) or platform not in PLATFORMS):
+            errors.append(f"{where}.platform: must be one of {', '.join(PLATFORMS)}, got {platform!r}")
+            platform = None
+
         if group.get("classification") not in CLASSIFICATIONS:
             errors.append(f"{where}.classification: must be one of {', '.join(CLASSIFICATIONS)}, got {group.get('classification')!r}")
         if group.get("status") not in STATUSES:
@@ -262,6 +287,10 @@ def validate(data: dict, compose_images: list[str], today: dt.date, allow_propos
                 errors.append(f"{f_where}.purl: must be a package URL with a version (pkg:type/name@version), got {purl!r}")
             elif purl_type(purl) in OS_PURL_TYPES and "distro=" not in purl:
                 errors.append(f"{f_where}.purl: an OS package URL must carry the distro qualifier: {purl}")
+            elif platform:
+                arch = dict(p for p in normalize_purl(purl)[1] if len(p) == 2).get("arch")
+                if arch is not None and arch not in PLATFORMS[platform]:
+                    errors.append(f"{f_where}.purl: architecture {arch!r} is not of the group's platform {platform}")
             if not isinstance(location, str) or not location.strip():
                 errors.append(f"{f_where}.location: mandatory (file path, or the image's OS target)")
             else:
@@ -311,21 +340,97 @@ def validate_approval(group: dict, where: str, created: dt.date | None, today: d
     return errors
 
 
+# --- the scanned image and its platform -------------------------------------------------------
+
+PLATFORM_PART_RE = re.compile(r"[a-z0-9]+")
+SHA256_RE = re.compile(r"sha256:[0-9a-f]{64}")
+
+
+def check_artifact(report: dict, image: str) -> None:
+    artifact = report.get("ArtifactName") if isinstance(report, dict) else None
+    if artifact != image:
+        raise Violation(f"the report is for {artifact!r}, not for {image}")
+
+
+def metadata_of(report: dict) -> dict:
+    metadata = report.get("Metadata")
+    if not isinstance(metadata, dict):
+        raise Violation("the report has no image metadata: the scanned image cannot be identified")
+    return metadata
+
+
+def scanned_platform(report: dict) -> str:
+    """os/architecture[/variant] of the scanned image, from its own configuration in the report."""
+    config = metadata_of(report).get("ImageConfig")
+    if not isinstance(config, dict):
+        raise Violation("the report has no image configuration: the scanned platform is unknown")
+    parts = [config.get("os"), config.get("architecture")]
+    if config.get("variant") not in (None, ""):
+        parts.append(config["variant"])
+    if not all(isinstance(part, str) and PLATFORM_PART_RE.fullmatch(part) for part in parts):
+        raise Violation(f"the report's platform is missing or malformed (os, architecture, variant: {parts})")
+    return "/".join(parts)
+
+
+def scan_identity(report: dict) -> dict:
+    """What a report says it scanned. The image id alone is not enough: for an image in a local Docker
+    engine it can be the index digest, the same for every platform. The layers are always the image's own."""
+    metadata = metadata_of(report)
+    image_id, layers = metadata.get("ImageID"), metadata.get("DiffIDs")
+    if not isinstance(image_id, str) or not SHA256_RE.fullmatch(image_id):
+        raise Violation(f"the report's image id is missing or malformed: {image_id!r}")
+    if not isinstance(layers, list) or not layers or not all(isinstance(d, str) and SHA256_RE.fullmatch(d) for d in layers):
+        raise Violation("the report's layer list is missing or malformed")
+    return {"platform": scanned_platform(report), "image id": image_id, "layers": layers}
+
+
+def same_scan(image: str, report: dict, gate_report: dict) -> str:
+    """Both scans are of the requested image, with the same content and platform. Returns the platform."""
+    check_artifact(report, image)
+    check_artifact(gate_report, image)
+    full, gate = scan_identity(report), scan_identity(gate_report)
+    different = [key for key in full if full[key] != gate[key]]
+    if different:
+        raise Violation(f"the full scan and the gate scan of {image} are not of the same image: different {', '.join(different)} "
+                        f"(platforms {full['platform']} and {gate['platform']})")
+    return full["platform"]
+
+
+def applicable_groups(data: dict, image: str, report: dict) -> tuple[list[dict], list[dict]]:
+    """The image's groups that apply to the scanned image, and those bound to another platform. The only
+    place that selects exceptions for generate and reconcile."""
+    check_artifact(report, image)
+    groups = [g for g in data["groups"] if g["image"] == image]
+    if not any("platform" in g for g in groups):
+        return groups, []
+    # ArtifactName repeats what was requested; RepoDigests is what was found.
+    digests = metadata_of(report).get("RepoDigests")
+    if not isinstance(digests, list) or not any(isinstance(d, str) and d.endswith("@" + image.split("@", 1)[1]) for d in digests):
+        raise Violation(f"the report does not confirm the digest of {image} (repository digests: {digests!r})")
+    platform = scanned_platform(report)
+    return ([g for g in groups if "platform" not in g or g["platform"] == platform],
+            [g for g in groups if "platform" in g and g["platform"] != platform])
+
+
+def not_applied(groups: list[dict], report: dict) -> list[str]:
+    return [f"{len(g['findings'])} exception(s) bound to {g['platform']} do not apply: the scanned platform is "
+            f"{scanned_platform(report)}" for g in groups]
+
+
 # --- generate -------------------------------------------------------------------------------
 
-def trivy_ignore(data: dict, image: str) -> dict:
-    """Trivy ignore file content for one image: exact id, purl and path for each entry."""
+def trivy_ignore(data: dict, image: str, report: dict) -> dict:
+    """Trivy ignore file content for one scanned image: exact id, purl and path for each entry."""
     entries = []
-    for group in data["groups"]:
-        if group["image"] != image:
-            continue
+    for group in applicable_groups(data, image, report)[0]:
+        scope = group["classification"] + ", " + group["status"] + (f", {group['platform']} only" if "platform" in group else "")
         for finding in group["findings"]:
             entries.append({
                 "id": finding["id"],
                 "purls": [finding["purl"]],
                 "paths": [finding["location"]],
                 "expired_at": group["expires"],
-                "statement": f"[{group['classification']}, {group['status']}] {group['justification']}",
+                "statement": f"[{scope}] {group['justification']}",
             })
     return {"vulnerabilities": entries}
 
@@ -335,7 +440,9 @@ def to_yaml(content: dict) -> str:
     is a plain YAML date, which Trivy reads as a timestamp."""
     if not content["vulnerabilities"]:
         return "# No exceptions for this image.\nvulnerabilities: []\n"
-    lines = ["# Generated by image_exceptions.py from image-exceptions.json. Do not edit.", "vulnerabilities:"]
+    lines = ["# Generated by image_exceptions.py from image-exceptions.json. Do not edit.",
+             "# Not a security decision: valid only inside scan-images.sh, for the scan it was generated from. Trivy",
+             "# checks neither the image digest nor the platform of these entries.", "vulnerabilities:"]
     for entry in content["vulnerabilities"]:
         lines.append(f"  - id: {json.dumps(entry['id'])}")
         lines.append("    purls:")
@@ -375,13 +482,8 @@ def reconcile(data: dict, image: str, report: dict) -> tuple[list[str], list[str
     """Returns (suppressed lines, unsuppressed gating findings, unused exceptions)."""
     if not isinstance(report, dict) or not isinstance(report.get("Results") or [], list):
         raise Violation("the report is not a Trivy JSON report")
-    artifact = report.get("ArtifactName")
-    if artifact != image:
-        raise Violation(f"the report is for {artifact!r}, not for {image}")
     index = {}
-    for group in data["groups"]:
-        if group["image"] != image:
-            continue
+    for group in applicable_groups(data, image, report)[0]:
         for finding in group["findings"]:
             index[(finding["id"], normalize_purl(finding["purl"]), finding["location"])] = group
     used, suppressed, unsuppressed = set(), [], []
@@ -504,8 +606,12 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--image", required=True)
         if name == "generate":
             p.add_argument("--output", type=Path, required=True)
-        if name == "reconcile":
+        if name != "validate":
             p.add_argument("--report", type=Path, required=True)
+    p = sub.add_parser("same-scan")
+    p.add_argument("--image", required=True)
+    p.add_argument("--report", type=Path, required=True)
+    p.add_argument("--gate-report", type=Path, required=True)
     p = sub.add_parser("summary")
     p.add_argument("--report", type=Path, required=True)
     p = sub.add_parser("lab-gate")
@@ -522,6 +628,14 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.command == "lab-gate":
             return lab_gate_command(args)
+
+        if args.command == "same-scan":
+            platform = same_scan(args.image, load_report(args.report), load_report(args.gate_report))
+            print(f"Full scan and gate scan are of the same image and platform ({platform}): {args.image}")
+            return 0
+
+        if args.command == "generate":
+            args.output.unlink(missing_ok=True)  # a failure must not leave an earlier run's file behind
 
         data = load_exceptions(args.file)
         errors = validate(data, pinned_images(args.compose), args.today, args.allow_proposed)
@@ -544,13 +658,17 @@ def main(argv: list[str] | None = None) -> int:
         if args.image not in pinned_images(args.compose):
             raise Violation(f"{args.image} is not an image of compose.yaml")
 
+        report = load_report(args.report)
+        refused = not_applied(applicable_groups(data, args.image, report)[1], report)
+
         if args.command == "generate":
-            content = trivy_ignore(data, args.image)
+            content = trivy_ignore(data, args.image, report)
             args.output.write_text(to_yaml(content), encoding="utf-8")
             print(f"{args.output.name}: {len(content['vulnerabilities'])} exception(s) for {args.image}")
+            for line in refused:
+                print(f"  {line}")
             return 0
 
-        report = load_report(args.report)
         suppressed, unsuppressed, unused = reconcile(data, args.image, report)
         print(f"Reconciliation for {args.image}: {len(suppressed)} suppressed by an exact exception, "
               f"{len(unsuppressed)} not covered, {len(unused)} unused exception(s)")
@@ -558,9 +676,16 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  suppressed: {line}")
         for line in unused:
             print(f"  unused exception (finding no longer reported): {line}")
+        for line in refused:
+            print(f"  not applied: {line}")
         for line in unsuppressed:
             print(f"  NOT COVERED: {line}", file=sys.stderr)
-        return EXIT_FINDINGS if unsuppressed else 0
+        if unsuppressed:
+            return EXIT_FINDINGS
+        if refused:
+            raise Violation(f"{args.image} has no uncovered finding, but its exceptions are for another platform: "
+                            "this platform was never assessed")
+        return 0
     except Violation as violation:
         print(f"error: {violation}", file=sys.stderr)
         return 1
