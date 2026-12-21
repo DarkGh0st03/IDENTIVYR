@@ -269,6 +269,13 @@ final class ProjectionLab {
             return this;
         }
 
+        /** An object with exactly these facts (no {@code name} added): a published state replayed as observed. */
+        Run observed(String partition, String objectType, String nativeId, Map<String, String> facts) {
+            objects.add(new ObjectObservation(ObservationId.random(), SourceObjectRef.of(source, objectType, nativeId),
+                    Facts.of(facts), new SourceLocator("it:" + nativeId), now, Set.of(), new Partition(partition)));
+            return this;
+        }
+
         Run relationship(String partition, String relType, String fromType, String fromId, String toType, String toId,
                 Uncertainty... uncertainties) {
             relationships.add(new RelationshipObservation(ObservationId.random(), new RelationshipType(relType),

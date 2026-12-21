@@ -4,19 +4,20 @@ This document is the public evidence for the temporary vulnerability exceptions 
 
 It summarises the technical evidence. It does not replace the scan reports, which CI produces on every run.
 
-**Summary:** 44 findings in 8 groups, all accepted temporarily and all expiring on **2027-01-06**. 40 findings are in the PostgreSQL image (6 groups) and 4 in the Keycloak image (2 groups). No exception is renewed automatically.
+**Summary:** 37 findings in 6 groups, all accepted temporarily and all expiring on **2027-01-06**. 33 findings are in the PostgreSQL image (4 groups) and 4 in the Keycloak image (2 groups). No exception is renewed automatically.
 
 ## 1. Scope and method
 
 | Image | Reference |
 | --- | --- |
-| PostgreSQL | `postgres:18.7-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71` (Alpine 3.24.4) |
+| PostgreSQL | `postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5` (Alpine 3.25.1) |
 | Keycloak | `quay.io/keycloak/keycloak:26.8.2@sha256:b12c63c23040beff917078db3d32acfefae21383dc96362cd4b47dd7a9e3ec43` (Red Hat UBI 9.9) |
 
 - **Scanner:** Trivy 0.76.2, the version and checksum pinned in the CI workflow.
 - **Gate:** CRITICAL and HIGH findings that have a fixed version fail the scan unless an accepted exception matches them exactly (§4).
 - **Analysis tools:** disposable containers (Go toolchain and govulncheck v1.10.0 for the Go evidence; `readelf`, `busybox --list` and file-system inspection for the OS evidence). Nothing was installed on the host.
-- **Dates:** the PostgreSQL and Guava groups were assessed on 2026-12-07; the Keycloak glibc group on 2026-12-13.
+- **Dates:** the PostgreSQL groups were assessed on 2026-12-21, on linux/amd64; the Guava group on 2026-12-07; the Keycloak glibc group on 2026-12-13.
+- **Change of the PostgreSQL image (2026-12-21).** The previous digest (Alpine 3.24.4) had 40 accepted findings, all bound to it. 14 of them, in BusyBox, OpenSSL and libxml2, are fixed in the current image. The other 26, in gosu, were reassessed. No exception was carried over.
 
 ### Reachability classifications
 
@@ -41,73 +42,37 @@ Keycloak runs in the admin plane only: it listens on `127.0.0.1` only, as uid 10
 
 ## 3. Findings by group
 
-### A. gosu Go standard library (26 findings)
+### A. gosu Go standard library (30 findings)
 
-`/usr/local/bin/gosu` in the PostgreSQL image is built with the Go standard library v1.24.6, which Trivy flags with 1 CRITICAL and 25 HIGH CVEs. The official entrypoint runs gosu once, as root, to switch to the `postgres` user before it executes PostgreSQL; the healthcheck uses it the same way. It never stays running.
+`/usr/local/bin/gosu` in the PostgreSQL image is built with the Go standard library v1.24.6, which Trivy flags with 1 CRITICAL and 29 HIGH CVEs that have a fix. The official entrypoint runs gosu once, as root, to switch to the `postgres` user before it executes PostgreSQL. In the discovery target the health check also runs it every few seconds, with constant arguments. It never stays running and takes no input from a user or from the network.
 
-Evidence, from the binary extracted from the pinned image (SHA-256 `b1892636c281590f34bc63c1118f058cd9de66c4ea463772e3909672d8b302ac`):
+The register holds two groups: 26 CVEs that were also in the previous image and were reassessed for this one, and 4 newer ones (CVE-2026-97044, CVE-2026-97048, CVE-2026-97049 and CVE-2026-97053, in `net/http`, `mime/multipart` and IDNA processing).
+
+Evidence, from the binary extracted from the pinned image. It is byte-identical to the one assessed on 2026-12-07 (SHA-256 `b1892636c281590f34bc63c1118f058cd9de66c4ea463772e3909672d8b302ac`):
 
 1. **Build information** (`go version -m`): go1.24.6, module `github.com/tianon/gosu` v1.20.0, dependencies `github.com/moby/sys/user` v0.4.1 and `golang.org/x/sys` v0.1.0, `CGO_ENABLED=0`.
-2. **Symbol table.** The binary is not stripped (2,621 symbols). It has no symbol from `crypto/` (including `crypto/tls` and `crypto/x509`), `net`, `net/http`, `net/url`, `net/mail`, `mime`, `encoding/asn1`, `encoding/xml`, `html/template` or `vendor/golang.org/x/net`, and no `os.Root` method.
-3. **govulncheck v1.10.0, binary mode:** no reachable vulnerability. The only package-level results concern the `os` and `internal/syscall/unix` `Root` functions, which are not in the binary.
-4. **Complete package graph.** The source of gosu tag `1.20`, built with go1.24.6 for linux/amd64 with CGO disabled, has 66 packages (`go list -deps`). None is `crypto/*`, `net*`, `mime*`, `html/*` or `vendor/*`; the only `encoding` package is `encoding/binary`. The source does not use `os.Root`.
+2. **Symbol table.** The binary is not stripped (2,621 symbols). It has no symbol from `crypto`, `net`, `mime`, `encoding/asn1`, `encoding/xml`, `html/template` or vendored packages, and no `os.Root` method.
+3. **govulncheck v1.10.0, binary mode** (database of 2026-12-16): no vulnerability at symbol level. The 30 CVEs match at module level only, except CVE-2026-39822, whose package `os` is linked but whose vulnerable `Root` functions are not in the binary.
+4. **Complete package graph** (2026-12-07, same binary). The source of gosu tag `1.20`, built with go1.24.6 for linux/amd64 with CGO disabled, has 66 packages (`go list -deps`). None is `crypto/*`, `net*`, `mime*`, `html/*` or `vendor/*`.
 
-CVE-2025-68121 (CRITICAL, `crypto/tls` session resumption) is therefore absent from the binary and unreachable transitively. CVE-2026-39822 (`os` Root symlink escape) is the only finding whose package is linked; its vulnerable functions are not in the binary.
+**Classification:** `demonstrated-non-reachable`. The conclusion relies on the symbol-level data of the Go vulnerability database and on Trivy's mapping of CVEs to `stdlib`. The binary was not rebuilt from source and compared byte for byte. Every official PostgreSQL 18.7 variant examined ships the same gosu binary, and gosu 1.20 was the latest upstream release, so another variant would not remove these findings.
 
-**Classification:** `demonstrated-non-reachable`. The conclusion relies on the symbol-level data of the Go vulnerability database and on Trivy's mapping of CVEs to `stdlib`. The binary was not rebuilt from source and compared byte for byte; its build information matches the source analysed. The same gosu binary is in every official PostgreSQL 18.7 variant, so changing the image variant would not remove these findings.
+### B. BusyBox wget (3 findings)
 
-### B. BusyBox httpd (3 findings)
+CVE-2026-124747 (HIGH) is a heap buffer overflow in the BusyBox `wget` applet when it resumes (`-c`) an FTP download and the server reports a size below the resume offset. Trivy reports it for three packages of the same source, 1.38.0-r9; the fix is in 1.38.0-r12.
 
-CVE-2026-140044 is an information disclosure in BusyBox `httpd` as started by Alpine's `busybox-extras-openrc` service. Trivy reports it for `busybox`, `busybox-binsh` and `ssl_client` because they share the source package.
-
-- The image installs neither `busybox-extras` nor OpenRC.
-- Its BusyBox binary has no `httpd` applet (`busybox --list`), the string `httpd` does not occur in the binary, and there is no `/usr/sbin/httpd`.
-
-**Classification:** `demonstrated-non-reachable`. The vulnerable code is not in the image.
-
-### C. OpenSSL QUIC (4 findings)
-
-CVE-2026-107494 (unbounded RETIRE_CONNECTION_ID queueing) and CVE-2026-124709 (QUIC server stream state retained after a reset), each in `libcrypto3` and `libssl3` 3.5.9-r0.
-
-- The QUIC implementation is part of `libssl`, so the code is present.
-- The dynamic symbol tables of all 250 ELF files in the image were inspected: none imports a QUIC entry point (no `OSSL_QUIC_*` method, `SSL_new_listener`, `SSL_new_stream` or `SSL_accept_stream`).
-- PostgreSQL uses OpenSSL for SCRAM and for TLS over TCP, never QUIC. QUIC needs UDP, and no service of any assessed configuration publishes or opens a UDP port. The discovery target uses TLS over TCP, which is the TLS stack, not QUIC.
-
-**Classification:** `likely-non-reachable`. Not excluded by this method: a call that reaches QUIC through dynamic symbol lookup, or through an extension library loaded at run time.
-
-### D. libxml2 xmlcatalog (1 finding)
-
-CVE-2026-11979 is a set of stack buffer overflows in the `xmlcatalog` command-line utility (`--shell` mode), not in the libxml2 library. `/usr/bin/xmlcatalog` is not in the image: the `libxml2-utils` package is not installed.
-
-**Classification:** `demonstrated-non-reachable`.
-
-### E. libxml2 XPointer and XInclude (2 findings)
-
-CVE-2026-86142 (XPointer evaluation) and CVE-2026-86144 (XInclude parse-flag propagation).
-
-- `postgres` imports 60 libxml2 symbols, none of them `xmlXPtr*` or `xmlXInclude*`. In the image only `libxslt` and `xsltproc` import them.
-- `xsltproc` is never run. `libxslt` is loaded only by the contrib `xml2` extension (`pgxml.so`), which is installed in no database and is untrusted, so only a superuser can create it.
-- No login role of any assessed configuration is a superuser or has `CREATEROLE` or `CREATEDB`; `identivyr_owner` (reachable by `SET ROLE` from the migrator) cannot create an untrusted extension; the superuser is socket-only (`pg_hba.conf` rejects it over TCP, checked by `admin-plane.sh verify`). The discovery identity of the PostgreSQL target cannot create extensions, and the lab fixtures install `xml2` nowhere.
-
-**Classification:** `likely-non-reachable`. Not demonstrated: internal libxml2 call paths to these functions were not traced.
-
-### F. libxml2 SQL/XML (4 findings)
-
-CVE-2026-86138 (dictionary), CVE-2026-86139 (URI escaping), CVE-2026-86140 (validation message formatting) and CVE-2026-86143 (output write callbacks) are in libxml2 code that the PostgreSQL SQL/XML functions can reach with XML supplied in SQL. The SQL/XML functions and the `xml` type are built in and cannot be revoked per role.
-
-Principals that can submit SQL, and the compensating controls:
-
-| Configuration | Who can run SQL | Controls |
+| Package | What it installs | Classification |
 | --- | --- | --- |
-| Admin plane | `keycloak`, and the superuser through the socket | No published port; internal network |
-| Platform database | `identivyr_migrator`, `identivyr_app` (and `identivyr_owner` by `SET ROLE` from the migrator); the superuser through the socket only | SCRAM-SHA-256 with locally generated 32-character passwords kept in the git-ignored `.secrets/` directory and mounted as files; `pg_hba.conf` admits only these two roles, to the `identivyr` database only; port bound to `127.0.0.1`; the runtime role has a connection limit and no administrative attributes |
-| PostgreSQL discovery target | `idv_discovery`, the read-plane container holding its key | No published port; one network per target; certificate-only login; synthetic data only; deleted after each run; no volume, network or credential shared with the platform database or the admin plane |
+| `busybox` | `/bin/busybox`, with the `wget` applet and its FTP code: **the vulnerable code is present** | `likely-non-reachable` |
+| `busybox-binsh` | only the `/bin/sh` symbolic link | `demonstrated-non-reachable` |
+| `ssl_client` | only `/usr/bin/ssl_client`, a 14 KB TLS helper without FTP strings | `demonstrated-non-reachable` |
 
-**Classification:** `reachable-with-compensating-controls`.
+- Nothing runs `wget` in these containers: not the entrypoint, the discovery target's start command, the health checks, the init scripts or any script of this repository.
+- Not demonstrated: a process that can already run commands in the container could start `wget -c` against a hostile server. PostgreSQL allows that to a superuser (`COPY ... PROGRAM`), who already has command execution as the `postgres` user. In the platform database and the discovery target the superuser can log in only through the Unix socket; in the admin PostgreSQL also over TCP with its password, from the internal network that only Keycloak shares.
 
-**Residual risk:** a local process holding one of these role credentials, or code running inside the core runtime, could send crafted XML to attempt memory corruption in a PostgreSQL backend process. On the platform database this would put the evidence ledger at risk; its hash-chain verification detects later tampering only within its documented limits (see [architecture](../architecture.md#evidence-ledger)). On the discovery target the impact is limited to the disposable target.
+**Residual risk:** the vulnerable code is in the image, and only the absence of a caller was established. The Project Owner accepted this risk explicitly.
 
-### G. Guava in Keycloak (1 finding)
+### C. Guava in Keycloak (1 finding)
 
 CVE-2026-102554 is a memory exhaustion when Java deserialization of a Guava `CompactHashMap`, `CompactHashSet` or `MapMakerInternalMap` reads an attacker-chosen size. Guava 33.6.0-jre is bundled at `opt/keycloak/lib/lib/main/com.google.guava.guava-33.6.0-jre.jar`.
 
@@ -117,7 +82,7 @@ CVE-2026-102554 is a memory exhaustion when Java deserialization of a Guava `Com
 
 **Classification:** `unknown-reachability`. **Residual risk:** a local denial of service of the admin identity provider.
 
-### H. Keycloak glibc AT_SECURE (3 findings)
+### D. Keycloak glibc AT_SECURE (3 findings)
 
 CVE-2026-136270 (HIGH) in `glibc`, `glibc-common` and `glibc-langpack-en` 2.34-290.el9_9, fixed in 2.34-290.el9_9.2: a privilege escalation through `OUTPUT_CHARSET` in a program that glibc runs in secure mode (AT_SECURE), that is a set-user-ID or set-group-ID program, or one with file capabilities, started by a less privileged user. The image has no package manager, so it cannot be patched at build time; it can be fixed only by an upstream rebuild.
 
@@ -130,10 +95,12 @@ CVE-2026-136270 (HIGH) in `glibc`, `glibc-common` and `glibc-langpack-en` 2.34-2
 ## 4. How the exceptions are enforced
 
 - **Exact binding.** Each finding is bound by vulnerability id, the exact package URL with its version (plus `arch` and `distro` qualifiers for OS packages) and the exact location (file path or the image's OS target). An exception bound to a vulnerability id alone is rejected.
-- **Per-digest.** The Trivy ignore file is generated per image digest, so an exception never carries over to another image or digest, even one that ships the identical gosu binary.
+- **Platform.** A group can name a platform; the four PostgreSQL groups name `linux/amd64`. An image digest can cover several platforms, and the gosu binary has the same package URL and path on all of them. So the group applies only if the full scan report confirms the image digest and shows exactly that platform, read from the image's own configuration and not from the host or from the scan options. On another platform none of these exceptions applies, and the image cannot pass the gate. A report without a clear image or platform is an operational failure.
+- **One image, two scans.** The full scan and the gate scan must be of the same image content and platform, or the job fails.
+- **Per-digest.** The Trivy ignore file is generated per image digest, so an exception never carries over to another image or digest, even one that ships the identical gosu binary. **The generated file is not a security decision by itself:** Trivy checks neither the digest nor the platform it was generated for. It is valid only inside `scan-images.sh`, for that scan; used elsewhere, it can hide findings that nobody accepted.
 - **Validation** (`infra/admin-plane/image_exceptions.py validate`) runs before every scan. It rejects missing or placeholder justifications, missing evidence or decision records, expired groups, validity over 90 days, unknown classifications, unpinned images, images not used by the lab and duplicates. On `main` only accepted groups are valid.
 - **Reconciliation** re-checks the full JSON report independently of Trivy's own matching: every fixable CRITICAL or HIGH finding must match an exception exactly, or the scan fails. A finding without a package URL is never covered.
-- **Operational failures are never covered.** A scanner, report, validation or reconciliation failure fails the job for every image.
+- **Operational failures are never covered.** A scanner, report, image or platform identification, validation or reconciliation failure fails the job for every image.
 - **Suppressed findings stay visible** in the gate output, the reconciliation listing and the full reports.
 
 The regression tests are in `infra/admin-plane/tests/`.
@@ -144,10 +111,10 @@ Findings without a fixed version are not gated and need no exception; they are r
 
 ## 6. Conditions
 
-- **Scope:** the isolated local lab only, the exact digests above, and the configurations of §2.
+- **Scope:** the isolated local lab only, the exact digests above, and the configurations of §2. The PostgreSQL acceptances are also limited to **linux/amd64**, which the gate enforces for all 33 findings (§4). The Keycloak acceptances name no platform.
 - **Expiry:** 2027-01-06 for every group. An expired group fails validation and the gate.
 - **No automatic renewal:** an expired group is removed, or reassessed and approved again.
-- **Mandatory reassessment, even before expiry,** when an image digest, the network exposure, a trust boundary or the relevant functionality changes (for example enabling the `xml2` extension, using XML in the platform schema, or exposing a service beyond loopback).
+- **Mandatory reassessment, even before expiry,** when an image digest, the network exposure, a trust boundary or the relevant functionality changes (for example exposing a service beyond loopback).
 
 ## 7. Reproduction
 
@@ -161,10 +128,10 @@ go version -m gosu
 go tool nm gosu | grep -cE ' (crypto/|net[./]|mime|encoding/(asn1|xml)|html/template)'   # 0
 govulncheck -mode=binary gosu
 
-# OS evidence (pinned image's file system exported into a disposable container)
-busybox --list | grep -x httpd                                                 # no output
-readelf --dyn-syms -W usr/local/bin/postgres | grep -E 'xml(XInclude|XPtr)'    # no output
-find / -xdev -perm /6000 -type f                                               # Keycloak image: no output
+# OS evidence (in a disposable container of the pinned image)
+busybox --list | grep -x wget                                  # PostgreSQL image: wget
+apk info -W /bin/sh /bin/busybox /usr/bin/ssl_client           # PostgreSQL image: the owning package of each file
+find / -xdev -perm /6000 -type f                               # Keycloak image: no output
 ```
 
 ## 8. Built images

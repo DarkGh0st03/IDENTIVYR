@@ -55,7 +55,7 @@ def main() -> int:
                 checks["primary_group_id"] = (f.get("primary_group_id"), BUILT_IN[primary])
         if e["type"] == "ad.user":
             checks["employee_id"] = (f.get("employee_id"), e["employee_id"])
-            checks["employee_number"] = (f.get("employee_number"), e["employee_id"])
+            checks["employee_number"] = (f.get("employee_number"), e.get("employee_number", e["employee_id"]))
             checks["upn"] = (f.get("user_principal_name"), e["upn"])
             checks["has_spn"] = (f.get("has_service_principal_name"), str(e["has_spn"]).lower())
         if e["type"] == "ad.computer":

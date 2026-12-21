@@ -14,9 +14,13 @@
 #      and a severity summary in the log.
 #   2. Gate: fails on any CRITICAL or HIGH vulnerability for which a fixed version exists,
 #      unless an exception for THIS image digest matches it by id, package URL (with version)
-#      and location. The Trivy ignore file is generated per image digest into the report
-#      directory, so another image or a new digest inherits nothing. Suppressed findings are
-#      still printed (--show-suppressed); nothing is dropped silently.
+#      and location, and, for an exception bound to a platform, unless the full report says that
+#      this platform was scanned. The Trivy ignore file is generated per image digest, from the
+#      full report, into the report directory, so another image, a new digest or another platform
+#      inherits nothing. The gate scan's own report must be of the same image content and platform
+#      as the full report (same-scan). Suppressed findings are still printed (--show-suppressed);
+#      nothing is dropped silently. The ignore file means nothing outside this script: Trivy checks
+#      neither the digest nor the platform it was generated for.
 #   3. Reconciliation: the same rule checked again on the full JSON report, independently of
 #      Trivy's ignore matching (exact id, package URL and location; a finding without a package
 #      URL is never covered).
@@ -38,8 +42,8 @@
 #
 # Findings and operational failures are kept apart (M1.2 review, R04). The gate scan uses Trivy's
 # exit code 3 for findings and reconcile exits 3 for uncovered findings; any other failure of the
-# full scan, the summary (report validation), the table conversion, the ignore-file generation, the
-# gate scan, the reconciliation or the lab gate check is OPERATIONAL: an ::error:: annotation and a
+# full scan, the summary (report validation), the table conversions, the ignore-file generation, the
+# gate scan, the check that both scans are of the same image and platform, the reconciliation or the lab gate check is OPERATIONAL: an ::error:: annotation and a
 # failing job, for every image, report-only or not. It is never downgraded to a warning.
 #
 # Usage: scan-images.sh <trivy-binary> <report-directory>
@@ -177,7 +181,7 @@ for image in "${images[@]}" "${lab_images[@]}"; do
   if [ "$rc" -ne 0 ]; then echo "::endgroup::"; operational "$image" "table report generation" "$rc"; continue; fi
   echo "::endgroup::"
 
-  rc=0; "${exceptions[@]}" generate "${allow[@]}" --image "$image" --output "$reports/$name.trivyignore.yaml" || rc=$?
+  rc=0; "${exceptions[@]}" generate "${allow[@]}" --image "$image" --report "$reports/$name.json" --output "$reports/$name.trivyignore.yaml" || rc=$?
   if [ "$rc" -ne 0 ]; then operational "$image" "ignore-file generation" "$rc"; continue; fi
   if "$report_only"; then
     echo "Gate (REPORT-ONLY, approved lab target image digest): CRITICAL and HIGH with a fix available, $image"
@@ -189,12 +193,16 @@ for image in "${images[@]}" "${lab_images[@]}"; do
   rc=0; "$trivy" image --quiet --skip-db-update --skip-java-db-update --scanners vuln \
       --severity CRITICAL,HIGH --ignore-unfixed \
       --ignorefile "$reports/$name.trivyignore.yaml" --show-suppressed \
-      --format table --table-mode detailed --exit-code 3 "$image" || rc=$?
+      --format json --output "$reports/$name.gate.json" --exit-code 3 "$image" || rc=$?
   case "$rc" in
     0) ;;
     3) findings=true ;;
     *) operational "$image" "Trivy gate scan" "$rc"; continue ;;
   esac
+  rc=0; "${exceptions[@]}" same-scan --image "$image" --report "$reports/$name.json" --gate-report "$reports/$name.gate.json" || rc=$?
+  if [ "$rc" -ne 0 ]; then operational "$image" "check that both scans are of the same image and platform" "$rc"; continue; fi
+  rc=0; "$trivy" convert --show-suppressed --format table --table-mode detailed "$reports/$name.gate.json" || rc=$?
+  if [ "$rc" -ne 0 ]; then operational "$image" "gate table generation" "$rc"; continue; fi
   # Exit 3 means findings not covered by an exception; any other non-zero exit is operational.
   rc=0; reconciliation="$("${exceptions[@]}" reconcile "${allow[@]}" --image "$image" --report "$reports/$name.json")" || rc=$?
   echo "$reconciliation"

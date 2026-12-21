@@ -10,7 +10,7 @@ The backend (`backend/`) is a Maven reactor on Java 25 and Spring Boot. It is a 
 
 | Runtime | Role today |
 | --- | --- |
-| `core-app` | The core: authenticated administrative API, platform database access, evidence ledger, observation ingestion and the run lifecycle |
+| `core-app` | The core: authenticated administrative API, platform database access, evidence ledger, observation ingestion, the run lifecycle, the current-state projection and the identity derivation |
 | `read-plane-app` | The read plane: runs read-only discovery connectors against a target and delivers observations to the core over mutual TLS |
 | `executor-app`, `approval-authority-app` | Skeleton runtimes that only start; no behaviour yet |
 
@@ -18,6 +18,7 @@ The backend (`backend/`) is a Maven reactor on Java 25 and Spring Boot. It is a 
 | --- | --- |
 | `observation`, `connector-spi` | Framework-free observation model and the read-only connector SPI |
 | `evidence` | Evidence-ledger contracts |
+| `identity` | Framework-free identity derivation over the current-state projection (read-only, nothing persisted); depends only on `model` and `observation` |
 | `model`, `access`, `approval`, `authz`, `governance`, `remediation` | Contracts only; no behaviour yet |
 | `platform/security-baseline`, `platform/test-support` | Shared runtime hardening and test support |
 
@@ -74,14 +75,35 @@ Accepted with M1.4b (design record ADR-042). The current-state projection is a r
 
 - Projection-only measurements do not establish end-to-end support at larger scales. Completing very large runs in the observation store currently exceeds the runtime database role's statement timeout; this ingestion limit is an open follow-up and is not solved by raising the timeout.
 - Some evidence queries read the source's whole closed run history; their cost on deep histories (thousands of runs) has not been measured. A read that exceeds the statement timeout fails and reports nothing.
-- The projection reports evidence and its limits; it does not correlate identities across sources and does not analyse effective permissions. Stale, fuzzy, unavailable or unresolved evidence is never definitive evidence of an authorization.
+- The projection reports evidence and its limits; it does not correlate identities across sources (the identity derivation does, above) and does not analyse effective permissions. Stale, fuzzy, unavailable or unresolved evidence is never definitive evidence of an authorization.
 - Freshness thresholds are lab defaults, not production guidance; there is no observation retention policy.
 
 M1.4b also includes a narrow correction of the run-abandonment lifecycle: when a database lock or statement timeout derived from the administrative decision's remaining lifetime fires before the JVM clock reaches the deadline, the request is classified as an expired authorization decision rather than a store failure. Other database failures are unchanged.
 
+## Identity derivation
+
+Implemented with M1.4c (design record ADR-043). It is offered for validation and is not yet an accepted design. The identity derivation is a read-only, query-time evaluation over one current-state projection session, by framework-free rules in the `identity` module (which depends only on `model` and `observation`; the module boundary checks enforce it). Nothing is persisted: no migration (`V1` to `V6` are unchanged), no materialized state, no cache.
+
+- **Entities kept apart:** *organizational identities*, anchored on the configured authoritative HR source (one per employee record); *principals*, the accounts and roles that systems report (Active Directory users, computers and groups; PostgreSQL roles; Kubernetes service accounts); and Kubernetes binding subjects, kept as *reference occurrences* and never merged into a principal.
+- **Association, not ownership:** an association says that a principal is the account of an organizational identity, on stated evidence. Ownership (who is responsible for an account, in particular a non-human one) is a different relationship and is not derived. An ownership declaration is not, by itself, independent evidence of account-to-person identity association.
+- **Two dimensions per association:** an outcome (`CONFIRMED`, `CANDIDATE`, `AMBIGUOUS`, `UNRESOLVED`, `UNSUPPORTED`, `NOT_APPLICABLE`) and the evidence currency taken from the projection (`CONTEMPORARY`, `UNCERTAIN`, `UNKNOWN`, `HISTORICAL`), with reason codes. There is no score and no tie-breaker. Only `CONFIRMED` × `CONTEMPORARY` is definitive (`definitiveCurrent`); a confirmed association on older or uncertain evidence is reported as such, never as current.
+- **Correlation rules are configuration.** A *trusted binding* names the directory source, the HR source and the supported identifier attributes, and carries a non-secret approval reference, recorded as a decision rather than as proof. It is a laboratory-only trust assumption and is disabled by default. A *candidate rule* on the same attributes yields `CANDIDATE` at most. With no rule enabled, directory users are `UNSUPPORTED`. `CONFIRMED` therefore means an association derived under an explicitly configured authority assumption, not an independently verified fact.
+- **Ambiguity is preserved.** Contradicting identifiers, contradicting rules, and an identifier claimed by several potentially current principals of one source give `AMBIGUOUS`, with every claimant listed. A set of principals sharing one identifier is represented once, as a shared claimant group, so it is never resolved by picking one.
+- **Unique-claimant residual risk.** An account that is the only claimant of an existing person's identifier carries the same evidence as that person's own account, and is `CONFIRMED` under a trusted binding. The evaluator cannot detect such a spoof from the evidence it reads. The laboratory measures this case separately, against an independent ground truth (see the [admin plane guide](lab/admin-plane.md#identity-derivation-over-hr-and-active-directory)).
+- **Identifiers:** identity identifiers are a canonical encoding of the HR anchor (versioned, SHA-256, Base32), not an anonymization. Results carry an evaluation context (the enabled rules and their approval references, from which the configuration digest can be recomputed; bounds are not part of it), a semantic digest and a content digest.
+- **Kubernetes references** keep every observed link of a binding subject to a ServiceAccount object (for example after the ServiceAccount was deleted and re-created with a new UID), each with its own state (current, uncertain, historical, unresolved). None is selected, and no link establishes a principal.
+- **Bounded query-time evaluation:** sources, objects, relationships, anchors, principals, claims, result size (nested entries included), nested evidence per entry, evaluation time and concurrent API evaluations are bounded. Nested sizes are checked before they are built. The time bound is checked through correlation and digest construction; a database query in progress is bounded by the runtime database role's statement timeout instead. An evaluation or a response that would exceed a bound is refused as a whole, never returned partially. The defaults are laboratory configuration (for example 2 concurrent API evaluations and an inventory listing of at most 5,000 entries), not capacity statements.
+- **Read-only administrative API:** four audited `GET` endpoints under `/api/v1/admin/identity/` (`summary`, `inventory`, `principal`, `identity`; `platform-admin` required), and the `identity-report` command used by the identity lab. There is no write endpoint and no manual decision. No display name, directory account name, distinguished name or e-mail address is returned; a Kubernetes binding subject's kind, name and namespace are, as they are its only identity.
+
+**Supported today:** Active Directory users correlated with HR employees by an AD-asserted employee identifier (`employee_id`, `employee_number`), under a trusted binding or a candidate rule; Active Directory computers and groups, PostgreSQL roles and Kubernetes service accounts classified as principals; Kubernetes binding subjects as references.
+
+**Not supported:** correlation of PostgreSQL and Kubernetes principals; detection of employee-number reuse in HR; non-human identity ownership, credentials and resources; outcome history and manual correlation decisions; any other identifier or matching technique (no names, no fuzzy matching).
+
+**Validation in this tree:** an independent expected-results matrix (`backend/apps/core-app/src/test/resources/identity/correlation-expected-results.csv`, checked by `CorrelationExpectedResultsIT` against a real PostgreSQL), unit tests of the rules, identifiers, configuration, bounds and mutations, and API tests of authorization, audit and refusals. The combined HR and Active Directory laboratory (below) is run locally, not in CI. Its results are controlled laboratory measurements on synthetic data: they show how the evaluator behaves on seeded cases and against a ground truth, and are not accuracy figures for real directories. Performance measurements are opt-in (`IdentityPerformanceIT`) and use larger stress fixtures than the synthetic organization (see the lab guide); they are indicative for the measuring host only and are not scalability guarantees.
+
 ## Not implemented
 
-No unified identity model, correlation or derived identity; no effective-permission analysis; no governance, approval, remediation or write operation against any target; no incremental discovery; no observation retention. Nothing in this repository should be used with real identities, real credentials or production systems.
+No ownership derivation, manual correlation decisions or identity history; no effective-permission analysis; no governance, approval, remediation or write operation against any target; no incremental discovery; no observation retention. Nothing in this repository should be used with real identities, real credentials or production systems.
 
 ## Known limitations
 
@@ -110,5 +132,6 @@ Source comments and guides cite internal design records by identifier. The recor
 | ADR-040 | Database and directory discovery |
 | ADR-041 | Observation run lifecycle and administrative abandonment |
 | ADR-042 | Current-state projection |
+| ADR-043 | Unified identity model and correlation (proposed) |
 
 Milestone labels such as M0.2 or M1.3 in comments refer to the increment that introduced the code.

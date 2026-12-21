@@ -22,6 +22,10 @@
     </dependency>
     <dependency>
       <groupId>io.identivyr</groupId>
+      <artifactId>identity</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>io.identivyr</groupId>
       <artifactId>governance</artifactId>
     </dependency>
     <dependency>
@@ -112,6 +116,7 @@
                   <includes>
                     <include>io.identivyr:model</include>
                     <include>io.identivyr:observation</include>
+                    <include>io.identivyr:identity</include>
                     <include>io.identivyr:access</include>
                     <include>io.identivyr:governance</include>
                     <include>io.identivyr:approval</include>

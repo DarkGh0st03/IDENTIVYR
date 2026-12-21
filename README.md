@@ -1,6 +1,6 @@
 # IDENTIVYR
 
-IDENTIVYR is an early-stage identity security project. Its direction is a hybrid identity security platform for the governance and protection of human and non-human identities. Today it is a **foundation that runs in a reproducible local laboratory with synthetic data only**: it observes identity data from lab systems through read-only connectors and records it with provenance, coverage and uncertainty. It does not yet correlate identities, analyse effective permissions, govern or change anything. It is **not production-ready**.
+IDENTIVYR is an early-stage identity security project. Its direction is a hybrid identity security platform for the governance and protection of human and non-human identities. Today it is a **foundation that runs in a reproducible local laboratory with synthetic data only**: it observes identity data from lab systems through read-only connectors and records it with provenance, coverage and uncertainty. It derives a read-only, laboratory-configured association of directory accounts with HR identities, and does not yet analyse effective permissions, govern or change anything. It is **not production-ready**.
 
 ## What is in this repository
 
@@ -22,6 +22,7 @@ IDENTIVYR is an early-stage identity security project. Its direction is a hybrid
 - **Observation foundation:** observation runs, coverage boundaries, consistency classes, versioned facts, conservative negative observations, and a run lifecycle that tells failed, rejected, interrupted and abandoned runs apart.
 - **Read-only discovery** of an HR export, Kubernetes RBAC, PostgreSQL privileges and Samba Active Directory, delivered to the core over mutual TLS and authorized per connector instance.
 - **Current-state projection:** a read-only evaluation of what the observation history supports now (discovery health, freshness, coverage, identity confidence and applicability, each with reasons), without correlation or effective-permission analysis. See [current-state projection](docs/architecture.md#current-state-projection).
+- **Identity derivation (M1.4c):** a read-only, query-time evaluation that keeps organizational identities, principals and references apart, associates Active Directory users with HR employees by an employee identifier under an explicitly configured laboratory trust assumption, preserves ambiguity and reports outcome and evidence currency separately. It derives no ownership. See [identity derivation](docs/architecture.md#identity-derivation).
 
 See the [architecture overview](docs/architecture.md) for details, what is not implemented, and the known limitations.
 
