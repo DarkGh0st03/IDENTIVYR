@@ -4,19 +4,20 @@ This document is the public evidence for the temporary vulnerability exceptions 
 
 It summarises the technical evidence. It does not replace the scan reports, which CI produces on every run.
 
-**Summary:** 37 findings in 6 groups, all accepted temporarily and all expiring on **2027-01-06**. 33 findings are in the PostgreSQL image (4 groups) and 4 in the Keycloak image (2 groups). No exception is renewed automatically.
+**Summary:** 35 findings in 5 groups, all accepted temporarily and all expiring on **2027-01-06**. 33 findings are in the PostgreSQL image (4 groups) and 2 in the Keycloak 26.8.4 image (1 group). No exception is renewed automatically.
 
 ## 1. Scope and method
 
 | Image | Reference |
 | --- | --- |
 | PostgreSQL | `postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5` (Alpine 3.25.1) |
-| Keycloak | `quay.io/keycloak/keycloak:26.8.2@sha256:b12c63c23040beff917078db3d32acfefae21383dc96362cd4b47dd7a9e3ec43` (Red Hat UBI 9.9) |
+| Keycloak | `quay.io/keycloak/keycloak:26.8.4@sha256:787cf57bff6f1b363a17e15bb87e08b9807159c67c22dc643cf794b740157504` (Red Hat UBI 9.9) |
 
 - **Scanner:** Trivy 0.76.2, the version and checksum pinned in the CI workflow.
 - **Gate:** CRITICAL and HIGH findings that have a fixed version fail the scan unless an accepted exception matches them exactly (§4).
 - **Analysis tools:** disposable containers (Go toolchain and govulncheck v1.10.0 for the Go evidence; `readelf`, `busybox --list` and file-system inspection for the OS evidence). Nothing was installed on the host.
-- **Dates:** the PostgreSQL groups were assessed on 2026-12-21, on linux/amd64; the Guava group on 2026-12-07; the Keycloak glibc group on 2026-12-13.
+- **Dates:** the PostgreSQL groups were assessed on 2026-12-21, on linux/amd64; the Keycloak sqlite group on 2026-12-22.
+- **Change of the Keycloak image (2026-12-22).** Keycloak 26.8.2 was replaced by 26.8.4. The Guava finding and the three glibc AT_SECURE findings of 26.8.2 are not in 26.8.4, so their groups were removed; no exception was carried over.
 - **Change of the PostgreSQL image (2026-12-21).** The previous digest (Alpine 3.24.4) had 40 accepted findings, all bound to it. 14 of them, in BusyBox, OpenSSL and libxml2, are fixed in the current image. The other 26, in gosu, were reassessed. No exception was carried over.
 
 ### Reachability classifications
@@ -72,25 +73,15 @@ CVE-2026-124747 (HIGH) is a heap buffer overflow in the BusyBox `wget` applet wh
 
 **Residual risk:** the vulnerable code is in the image, and only the absence of a caller was established. The Project Owner accepted this risk explicitly.
 
-### C. Guava in Keycloak (1 finding)
+### C. SQLite in Keycloak (2 findings)
 
-CVE-2026-102554 is a memory exhaustion when Java deserialization of a Guava `CompactHashMap`, `CompactHashSet` or `MapMakerInternalMap` reads an attacker-chosen size. Guava 33.6.0-jre is bundled at `opt/keycloak/lib/lib/main/com.google.guava.guava-33.6.0-jre.jar`.
+CVE-2026-154739 and CVE-2026-154740 (HIGH) in `sqlite-libs` 3.34.1-12.el9_9, fixed in 3.34.1-13.el9_9: heap overflows in the FTS5 extension, reachable only by a process that uses libsqlite3 to run attacker-chosen SQL or to open an attacker-supplied database. When assessed, no Keycloak 26.8.4 image contained the fixed package.
 
-- Whether any Keycloak code path deserializes attacker-controlled Java objects of these types has **not** been established.
-- Keycloak listens on `127.0.0.1` only, in the isolated local lab.
-- No newer Keycloak image existed when it was assessed.
+- In the image (3,012 files, 149 ELF objects) only the NSS soft token (`libsoftokn3.so`) and four NSS developer tools reference libsqlite3; there is no `rpm`, `dnf` or `sqlite3` program and no set-user-ID or set-group-ID file.
+- The only process is the Keycloak JVM (uid 1000, `no-new-privileges`, `cap_drop: ALL`). In every sample taken (45, over an upgrade, sign-ins and token refreshes) its memory maps contained neither libsqlite3 nor libsoftokn3. Keycloak stores its data in PostgreSQL.
+- **Limit:** the Java runtime in the image can load the NSS soft token, and with it libsqlite3, when the host kernel runs in FIPS mode. That configuration was not tested and is not accepted. `admin-plane.sh up` refuses a host in FIPS mode or whose state cannot be determined, and `admin-plane.sh verify` checks that the running JVM has loaded neither library. A direct `docker compose up` skips the first check; the start script then still refuses a reported FIPS mode, but not an undetermined state.
 
-**Classification:** `unknown-reachability`. **Residual risk:** a local denial of service of the admin identity provider.
-
-### D. Keycloak glibc AT_SECURE (3 findings)
-
-CVE-2026-136270 (HIGH) in `glibc`, `glibc-common` and `glibc-langpack-en` 2.34-290.el9_9, fixed in 2.34-290.el9_9.2: a privilege escalation through `OUTPUT_CHARSET` in a program that glibc runs in secure mode (AT_SECURE), that is a set-user-ID or set-group-ID program, or one with file capabilities, started by a less privileged user. The image has no package manager, so it cannot be patched at build time; it can be fixed only by an upstream rebuild.
-
-- A recursive scan of the image (5,905 files under `/usr`, `/opt`, `/etc`, `/var`, `/bin`, `/sbin`, `/lib`, `/lib64`, `/root` and `/home`) finds no set-user-ID or set-group-ID file.
-- `getcap -r /` finds no file capability.
-- The service runs as uid 1000 with `no-new-privileges:true` and `cap_drop: ALL` (`infra/admin-plane/compose.yaml`), so the kernel grants no privilege on `exec` and never sets AT_SECURE for a gain of privilege.
-
-**Classification:** `demonstrated-non-reachable`, restricted to this digest and this configuration. A change to the service's user, capabilities or `no-new-privileges` setting requires reassessment.
+**Classification:** `likely-non-reachable`, restricted to this digest, linux/amd64 and this configuration, on a host verified as not in FIPS mode. **Residual risk:** the vulnerable library is in the image. The exception ends as soon as a corrected upstream image exists: that image is then adopted.
 
 ## 4. How the exceptions are enforced
 
@@ -107,11 +98,11 @@ The regression tests are in `infra/admin-plane/tests/`.
 
 ## 5. Findings without a fix
 
-Findings without a fixed version are not gated and need no exception; they are reported on every scan and kept as residual risk. At assessment the PostgreSQL image had none. The Keycloak image had 1 HIGH (`java-21-openjdk-headless`, CVE-2026-91403, vendor status "will not fix"), 26 MEDIUM and 32 LOW, whose reachability was not assessed.
+Findings without a fixed version are not gated and need no exception; they are reported on every scan and kept as residual risk. At assessment the PostgreSQL image had none. The Keycloak 26.8.4 image has 1 HIGH (`java-21-openjdk-headless`, CVE-2026-91403, vendor status "will not fix"), 32 MEDIUM and 32 LOW, whose reachability was not assessed.
 
 ## 6. Conditions
 
-- **Scope:** the isolated local lab only, the exact digests above, and the configurations of §2. The PostgreSQL acceptances are also limited to **linux/amd64**, which the gate enforces for all 33 findings (§4). The Keycloak acceptances name no platform.
+- **Scope:** the isolated local lab only, the exact digests above, and the configurations of §2. Every acceptance is also limited to **linux/amd64**, which the gate enforces (§4). The Keycloak acceptance holds only on a host that is not in FIPS mode.
 - **Expiry:** 2027-01-06 for every group. An expired group fails validation and the gate.
 - **No automatic renewal:** an expired group is removed, or reassessed and approved again.
 - **Mandatory reassessment, even before expiry,** when an image digest, the network exposure, a trust boundary or the relevant functionality changes (for example exposing a service beyond loopback).

@@ -22,6 +22,7 @@ The decisions are recorded in four ADRs:
 - The M0.1 toolchain: Temurin 25 and Node.js 24 (see [development setup](../development-setup.md)).
 - Python 3.11 or later (standard library only) for the synthetic data generator.
 - About 2.5 GiB of free memory for the three containers (`platform-db` has a 512 MiB limit).
+- A container host that is **not in FIPS mode**: the Keycloak image is not assessed for it. `up` checks before it starts anything, and accepts only a kernel that reports `fips_enabled=0`, or one built without FIPS support. It refuses a FIPS host, and also a host whose state cannot be determined. There is no option to skip the check, and nothing is changed on the host or in the JVM. Always start the lab with `admin-plane.sh`: a direct `docker compose up` skips the check, and the start script alone refuses a reported FIPS mode but not an undetermined state.
 - Free loopback ports: 8180 (Keycloak), 15432 (`platform-db`), 8080 (core), 4200 (console). `smoke` and `discover` run the core on 18080; `discover` also uses 18443 (ingest listener).
 
 The Compose project is named `identivyr-admin` by default. It creates only resources with that prefix:

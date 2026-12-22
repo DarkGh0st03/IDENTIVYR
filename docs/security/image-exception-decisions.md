@@ -66,7 +66,15 @@ Vulnerability data published after the last assessment added 12 HIGH findings wi
 
 After this decision the register holds **37 accepted findings in 6 groups** (PostgreSQL 33, Keycloak 4) and none proposed.
 
-## 5. Conditions common to every group
+## 5. 2026-12-22: Keycloak 26.8.4 and its sqlite findings
+
+Keycloak 26.8.2 was replaced by 26.8.4. The Guava group and the Keycloak glibc AT_SECURE group no longer match any finding of the new image and were removed; nothing was carried over.
+
+The Project Owner accepted temporarily CVE-2026-154739 and CVE-2026-154740 in `sqlite-libs` ([evidence](container-image-findings.md#c-sqlite-in-keycloak-2-findings)), classified `likely-non-reachable`. The acceptance is restricted to the exact 26.8.4 digest, linux/amd64, the verified laboratory configuration and hosts verified as not in FIPS mode. It covers no other finding. A corrected upstream image, once available, replaces the exception.
+
+After this decision the register holds **35 accepted findings in 5 groups** (PostgreSQL 33, Keycloak 2) and none proposed.
+
+## 6. Conditions common to every group
 
 - **Scope:** the isolated local lab only, and only the exact image digests and configurations assessed.
 - **Expiry:** 2027-01-06. An expired group fails validation and the scan gate.
