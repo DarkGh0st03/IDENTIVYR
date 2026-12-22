@@ -24,7 +24,7 @@ The backend (`backend/`) is a Maven reactor on Java 25 and Spring Boot. It is a 
 
 Module boundaries are declared in each module's POM and enforced by `backend/architecture-tests` and a CI probe that fails the build on a forbidden dependency (for example the token or persistence stack outside the core).
 
-The frontend (`frontend/`) is an Angular shell with administrative sign-in.
+The frontend (`frontend/`) is an Angular console with administrative sign-in and a read-only [identity inventory](#identity-inventory-console).
 
 ### Administrative plane
 
@@ -100,6 +100,17 @@ Accepted with M1.4c (design record ADR-043). The identity derivation is a read-o
 **Not supported:** correlation of PostgreSQL and Kubernetes principals; detection of employee-number reuse in HR; non-human identity ownership, credentials and resources; outcome history and manual correlation decisions; any other identifier or matching technique (no names, no fuzzy matching).
 
 **Validation in this tree:** an independent expected-results matrix (`backend/apps/core-app/src/test/resources/identity/correlation-expected-results.csv`, checked by `CorrelationExpectedResultsIT` against a real PostgreSQL), unit tests of the rules, identifiers, configuration, bounds and mutations, and API tests of authorization, audit and refusals. The combined HR and Active Directory laboratory (below) is run locally, not in CI. Its results are controlled laboratory measurements on synthetic data: they show how the evaluator behaves on seeded cases and against a ground truth, and are not accuracy figures for real directories. Performance measurements are opt-in (`IdentityPerformanceIT`) and use larger stress fixtures than the synthetic organization (see the lab guide); they are indicative for the measuring host only and are not scalability guarantees.
+
+## Identity inventory console
+
+Accepted with M1.5. The console shows what the read-only administrative API of the identity derivation and of the current-state projection returns: an overview of the evaluation, the organizational identities, the principals and the Kubernetes references with their associations, and the observed sources with their coverage. It has no write operation.
+
+- **It adds no conclusion of its own.** Outcome and evidence currency are shown separately, as evaluated. Only a confirmed association on contemporary evidence is shown as definitive. An ambiguous association lists its candidates, and the console does not choose one. Ownership is shown as undetermined.
+- **Absence is not inferred.** An object type is reported as absent only where its coverage can support absence. A refused evaluation is not shown as an empty inventory.
+- **Sessions:** tokens are kept in memory only, so a reload signs the administrator out. Answers that arrive after a sign-out or a change of session are discarded.
+- **It is not an authorization boundary.** The core authorizes every request.
+
+**Limits:** no conformance with an accessibility standard is claimed, and no screen reader was used in the tests. There was no independent security review. Kubernetes principals and references appear only if a Kubernetes source was discovered.
 
 ## Not implemented
 

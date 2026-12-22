@@ -1,27 +1,21 @@
-import { HttpErrorResponse, httpResource } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, inject } from '@angular/core';
+import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { filter } from 'rxjs';
 import { AuthService } from './auth/auth.service';
 
-/** The caller's administrative session, as verified and returned by the core API. */
-export interface AdminSession {
-  subject: string;
-  username: string | null;
-  roles: string[];
-  authenticationLevel: string;
-  authenticatedAt: string | null;
-  expiresAt: string;
-}
-
-export const ADMIN_SESSION_URL = '/api/v1/admin/session';
+export { ADMIN_SESSION_URL } from './session.page';
+export type { AdminSession } from './session.page';
 
 /**
- * Application shell (M0.2): administrative sign-in and the session endpoint of the core API.
+ * Application shell: sign-in, navigation and the read-only views of the identity inventory.
  *
- * The console shows what the server returns. It makes no authorization decision: a user without
- * the admin role sees the server's refusal.
+ * The console shows what the core API returns. It makes no authorization decision: a user without
+ * the admin role sees the server's refusal. Views are rendered only while signed in, so no request
+ * leaves without a token, and signing out removes every view and the data they hold.
  */
 @Component({
   selector: 'idv-root',
+  imports: [RouterOutlet, RouterLink, RouterLinkActive],
   templateUrl: './app.html',
   styleUrl: './app.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -29,34 +23,49 @@ export const ADMIN_SESSION_URL = '/api/v1/admin/session';
 export class App {
   protected readonly productName = 'IDENTIVYR';
   protected readonly tagline = 'Unified Human & Non-Human Identity Security Platform';
-  protected readonly buildStage = 'M0.2 administrative plane';
+  protected readonly buildStage = 'M1.5 identity inventory console (read-only)';
 
   protected readonly auth = inject(AuthService);
+  private readonly router = inject(Router);
 
-  protected readonly session = httpResource<AdminSession>(() =>
-    this.auth.signedIn() ? ADMIN_SESSION_URL : undefined,
-  );
-
-  protected readonly sessionError = computed(() => {
-    const error = this.session.error();
-    if (!error) {
-      return null;
-    }
-    const status = error instanceof HttpErrorResponse ? error.status : 0;
-    if (status === 401) {
-      return 'The core API rejected the access token (401).';
-    }
-    if (status === 403) {
-      return 'Signed in, but this account is not an IDENTIVYR administrator (403).';
-    }
-    return 'The core API is not reachable.';
-  });
+  constructor() {
+    // Accessibility (review item D): after a navigation to another page, move the focus to the new page's
+    // heading, so that keyboard and screen reader users start from the content they asked for and hear its
+    // title. A change of query parameters only (filters, paging) keeps the focus where it is.
+    const host = inject(ElementRef<HTMLElement>).nativeElement as HTMLElement;
+    let path: string | undefined;
+    const subscription = this.router.events
+      .pipe(filter((event): event is NavigationEnd => event instanceof NavigationEnd))
+      .subscribe((event) => {
+        const next = event.urlAfterRedirects.split(/[?#]/, 1)[0];
+        const changed = path !== undefined && next !== path;
+        path = next;
+        if (changed) {
+          setTimeout(() => focusPageHeading(host));
+        }
+      });
+    inject(DestroyRef).onDestroy(() => subscription.unsubscribe());
+  }
 
   protected signIn(): Promise<void> {
-    return this.auth.signIn();
+    return this.auth.signIn(this.router.url);
   }
 
   protected signOut(): Promise<void> {
     return this.auth.signOut();
   }
+}
+
+/** Focus the page's first heading inside the main region (made focusable without entering the tab order), else main. */
+function focusPageHeading(host: HTMLElement): void {
+  const main = host.querySelector<HTMLElement>('#main');
+  const heading = main?.querySelector<HTMLElement>('h2');
+  const target = heading ?? main;
+  if (!target) {
+    return;
+  }
+  if (target === heading && !heading.hasAttribute('tabindex')) {
+    heading.setAttribute('tabindex', '-1');
+  }
+  target.focus({ preventScroll: false });
 }

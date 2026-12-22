@@ -11,7 +11,8 @@ import { InMemoryWebStorage, UserManagerSettings, WebStorageStateStore } from 'o
  *   reuse).
  * - Only the short-lived interaction state of an ongoing redirect (state, nonce, PKCE verifier)
  *   is kept in sessionStorage, because it must survive the redirect to Keycloak and back. The
- *   library removes it when the callback is processed.
+ *   library removes it when the callback is processed; the state of an abandoned redirect is removed
+ *   at start-up once it is stale (staleStateAgeInSeconds, 15 minutes by default).
  * - No session-monitor iframe and no userinfo call: the console needs neither.
  */
 export const ADMIN_REALM = 'http://localhost:8180/realms/identivyr-admin';

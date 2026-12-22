@@ -13,6 +13,7 @@ function fakeManager() {
     signinRedirectCallback: vi.fn(),
     signinRedirect: vi.fn().mockResolvedValue(undefined),
     signoutRedirect: vi.fn().mockResolvedValue(undefined),
+    clearStaleState: vi.fn().mockResolvedValue(undefined),
   };
 }
 
@@ -32,9 +33,11 @@ const user = (expired: boolean) =>
   ({ access_token: 'at', id_token: 'it', expired, profile: { preferred_username: 'idv-admin' } }) as unknown as User;
 
 describe('AuthService', () => {
-  it('does nothing at start-up without a pending callback', async () => {
+  it('does nothing at start-up without a pending callback, except dropping stale redirect state', async () => {
     const { service, manager, location } = setup('');
     await service.init();
+
+    expect(manager.clearStaleState).toHaveBeenCalledTimes(1);
 
     expect(manager.signinRedirectCallback).not.toHaveBeenCalled();
     expect(location.replace).not.toHaveBeenCalled();
@@ -80,5 +83,25 @@ describe('AuthService', () => {
 
     expect(service.signedIn()).toBe(false);
     expect(manager.signoutRedirect).toHaveBeenCalledWith({ id_token_hint: 'it' });
+  });
+
+  it('keeps a valid return path in the local sign-in state and returns there', async () => {
+    const { service, manager, location } = setup('?code=c&state=s');
+    await service.signIn('/identities?q=E-1');
+    expect(manager.signinRedirect).toHaveBeenCalledWith({ state: { returnPath: '/identities?q=E-1' } });
+
+    manager.signinRedirectCallback.mockResolvedValue({ ...user(false), state: { returnPath: '/identities?q=E-1' } });
+    await service.init();
+    expect(location.replace).toHaveBeenCalledWith('/identities?q=E-1');
+  });
+
+  it('ignores an unsafe return path', async () => {
+    const { service, manager, location } = setup('?code=c&state=s');
+    await service.signIn('https://evil.example/');
+    expect(manager.signinRedirect).toHaveBeenCalledWith(undefined);
+
+    manager.signinRedirectCallback.mockResolvedValue({ ...user(false), state: { returnPath: '//evil.example' } });
+    await service.init();
+    expect(location.replace).toHaveBeenCalledWith('/');
   });
 });

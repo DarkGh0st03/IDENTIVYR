@@ -7,7 +7,7 @@ IDENTIVYR is an early-stage identity security project. Its direction is a hybrid
 | Path | Content |
 | --- | --- |
 | [`backend/`](backend/) | Java 25 / Spring Boot Maven reactor: the core and read-plane runtimes, domain modules, architecture tests |
-| [`frontend/`](frontend/) | Angular administrative console shell with sign-in (Authorization Code with PKCE) |
+| [`frontend/`](frontend/) | Angular administrative console: sign-in (Authorization Code with PKCE) and a read-only identity inventory |
 | [`infra/admin-plane/`](infra/admin-plane/) | Admin Keycloak, admin PostgreSQL and the platform database in Docker Compose; lab lifecycle script; container image scan and its exception register |
 | [`infra/kubernetes-lab/`](infra/kubernetes-lab/), [`infra/postgresql-lab/`](infra/postgresql-lab/), [`infra/active-directory-lab/`](infra/active-directory-lab/) | Disposable discovery targets: Kind, PostgreSQL, Samba AD |
 | [`infra/read-plane/`](infra/read-plane/) | Read-plane runtime image |
@@ -23,6 +23,7 @@ IDENTIVYR is an early-stage identity security project. Its direction is a hybrid
 - **Read-only discovery** of an HR export, Kubernetes RBAC, PostgreSQL privileges and Samba Active Directory, delivered to the core over mutual TLS and authorized per connector instance.
 - **Current-state projection:** a read-only evaluation of what the observation history supports now (discovery health, freshness, coverage, identity confidence and applicability, each with reasons), without correlation or effective-permission analysis. See [current-state projection](docs/architecture.md#current-state-projection).
 - **Identity derivation (M1.4c):** a read-only, query-time evaluation that keeps organizational identities, principals and references apart, associates Active Directory users with HR employees by an employee identifier under an explicitly configured laboratory trust assumption, preserves ambiguity and reports outcome and evidence currency separately. It derives no ownership. See [identity derivation](docs/architecture.md#identity-derivation).
+- **Identity inventory console (M1.5):** read-only pages for the identities, principals, references and sources that the core reports, with outcome, evidence currency and reasons as evaluated. It shows no effective permission and no ownership, and changes nothing. See [identity inventory console](docs/architecture.md#identity-inventory-console).
 
 See the [architecture overview](docs/architecture.md) for details, what is not implemented, and the known limitations.
 
