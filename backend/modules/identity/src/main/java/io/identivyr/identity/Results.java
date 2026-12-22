@@ -57,7 +57,10 @@ public final class Results {
      *     values: one per value claimed by more than one principal of the principal's source; the claimants
      *     themselves are listed once, in the group, never per principal
      * @param qualifications conditions that travel with every conclusion drawn from the association
-     * @param anchorEvidence the anchor's projected evidence, for {@code CONFIRMED} and {@code CANDIDATE}
+     * @param anchorEvidence the anchor's projected evidence: for {@code CONFIRMED} and {@code CANDIDATE}, the
+     *     evidence of the associated identity's anchor; for an {@code AMBIGUOUS} claim with exactly one
+     *     candidate (a shared identifier conflict), the evidence of that candidate's anchor, which does not
+     *     associate the principal with it; otherwise {@code null}
      */
     public record Association(CorrelationOutcome outcome, EvidenceCurrency currency, String identityId, PrincipalRef anchor,
             List<String> basis, List<String> identifierValues, List<Candidate> candidates, List<String> unresolvedValues,
