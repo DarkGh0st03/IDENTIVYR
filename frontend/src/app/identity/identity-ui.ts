@@ -1,0 +1,123 @@
+import { ChangeDetectionStrategy, Component, computed, inject, input, output } from '@angular/core';
+import { Router, RouterLink } from '@angular/router';
+import { AuthService } from '../auth/auth.service';
+import { PROBLEM_TEXT, classifyError } from './identity-api';
+import { CorrelationOutcome, Evidence, EvidenceCurrency, PrincipalRef } from './identity.models';
+import { APPLICABILITY_TEXT, CURRENCY_TEXT, OUTCOME_TEXT, codeText, principalQuery } from './view-model';
+
+/** The specific state of a failed request, with a manual retry where retrying can help. */
+@Component({
+  selector: 'idv-api-error',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    <div class="alert" role="alert" data-testid="api-error" [attr.data-problem]="problem()">
+      <strong>{{ text().title }}</strong>
+      <p>{{ text().detail }}</p>
+      @if (text().retryable) {
+        <button type="button" data-testid="retry" (click)="retry.emit()">Retry</button>
+      } @else if (problem() === 'unauthenticated') {
+        <button type="button" data-testid="sign-in-again" (click)="signInAgain()">Sign in again</button>
+      }
+    </div>
+  `,
+})
+export class ApiError {
+  readonly error = input.required<unknown>();
+  readonly retry = output<void>();
+  protected readonly problem = computed(() => classifyError(this.error()));
+  protected readonly text = computed(() => PROBLEM_TEXT[this.problem()]);
+  private readonly auth = inject(AuthService);
+  private readonly router = inject(Router);
+
+  protected signInAgain(): Promise<void> {
+    return this.auth.signIn(this.router.url);
+  }
+}
+
+/** An association outcome with its currency, by name: never colour alone. */
+@Component({
+  selector: 'idv-outcome',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    <span class="tag" [class]="'tag tag-' + outcome().toLowerCase()" [title]="outcomeText().explanation" data-testid="outcome">{{
+      outcomeText().label
+    }}</span>
+    @if (currency(); as c) {
+      <span class="tag tag-currency" [title]="currencyText(c).explanation" data-testid="currency">{{ currencyText(c).label }}</span>
+    }
+  `,
+})
+export class Outcome {
+  readonly outcome = input.required<CorrelationOutcome>();
+  readonly currency = input<EvidenceCurrency | null>(null);
+  protected readonly outcomeText = computed(() => OUTCOME_TEXT[this.outcome()] ?? { label: this.outcome(), explanation: '' });
+  protected currencyText(c: EvidenceCurrency) {
+    return CURRENCY_TEXT[c] ?? { label: c, explanation: '' };
+  }
+}
+
+/** Evidence applicability, findings and latest run of an item, as the API reports them. */
+@Component({
+  selector: 'idv-evidence',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    <dl class="facts" data-testid="evidence">
+      <dt>Evidence</dt>
+      <dd>{{ applicability() }}</dd>
+      <dt>Latest run</dt>
+      <dd>{{ evidence().latestRun ?? 'Not reported' }}</dd>
+      <dt>Findings</dt>
+      <dd>
+        @for (f of evidence().findings; track $index) {
+          <span class="code">{{ code(f) }}</span>
+        } @empty {
+          None reported
+        }
+      </dd>
+    </dl>
+  `,
+})
+export class EvidenceView {
+  readonly evidence = input.required<Evidence>();
+  protected readonly applicability = computed(
+    () => APPLICABILITY_TEXT[this.evidence().applicability] ?? this.evidence().applicability,
+  );
+  protected code(value: string): string {
+    return codeText(value);
+  }
+}
+
+/** A link to a principal or reference detail, showing source, type and native id. */
+@Component({
+  selector: 'idv-principal-link',
+  imports: [RouterLink],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `<a [routerLink]="['/principals/detail']" [queryParams]="query()" class="ref"
+    ><span class="ref-source">{{ refValue().source }}</span><span class="ref-sep"> / </span><span class="ref-type">{{ refValue().type }}</span>
+    <span class="ref-id">{{ refValue().nativeId }}</span></a
+  >`,
+})
+export class PrincipalLink {
+  readonly refValue = input.required<PrincipalRef>({ alias: 'ref' });
+  protected readonly query = computed(() => principalQuery(this.refValue()));
+}
+
+/** Reason or finding codes, made readable, verbatim otherwise. */
+@Component({
+  selector: 'idv-codes',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    @for (c of codes(); track $index) {
+      <span class="code">{{ text(c) }}</span>
+    } @empty {
+      <span class="muted">{{ empty() }}</span>
+    }
+  `,
+})
+export class Codes {
+  readonly codes = input.required<readonly string[]>();
+  readonly empty = input('None reported');
+  protected text(value: string): string {
+    return codeText(value);
+  }
+}

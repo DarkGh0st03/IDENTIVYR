@@ -1,6 +1,7 @@
 import { Injectable, InjectionToken, computed, inject, signal } from '@angular/core';
 import { User, UserManager } from 'oidc-client-ts';
 import { adminOidcSettings } from './auth-settings';
+import { safeReturnPath } from './return-path';
 
 /** Factory for the OIDC user manager; replaced in tests. */
 export const USER_MANAGER = new InjectionToken<UserManager>('USER_MANAGER', {
@@ -59,23 +60,31 @@ export class AuthService {
 
   /** Completes a pending redirect sign-in, if the URL carries one. Called once at start-up. */
   async init(): Promise<void> {
+    // Interaction state (state, nonce, PKCE verifier) of a redirect that was abandoned, for example by going
+    // back from the identity provider, stays in sessionStorage until it is cleared; drop the stale entries.
+    this.manager.clearStaleState().catch(() => undefined);
     const params = new URLSearchParams(this.location.search);
     if (!params.has('state') || !(params.has('code') || params.has('error'))) {
       return;
     }
+    let target = this.location.pathname;
     try {
-      this.current.set(await this.manager.signinRedirectCallback());
+      const user = await this.manager.signinRedirectCallback();
+      this.current.set(user);
+      target = returnPathOf(user.state) ?? target;
     } catch {
       this.failure.set('Sign-in did not complete. Try again.');
     } finally {
-      // Remove the code and state from the address bar and history.
-      this.location.replace(this.location.pathname);
+      // Remove the code and state from the address bar and history; go back where sign-in started.
+      this.location.replace(target);
     }
   }
 
-  async signIn(): Promise<void> {
+  /** Redirects to the identity provider; returnPath is where the console reopens afterwards. */
+  async signIn(returnPath?: string): Promise<void> {
     this.failure.set(null);
-    await this.manager.signinRedirect();
+    const path = safeReturnPath(returnPath);
+    await this.manager.signinRedirect(path ? { state: { returnPath: path } } : undefined);
   }
 
   async signOut(): Promise<void> {
@@ -89,4 +98,11 @@ export class AuthService {
     const user = this.current();
     return user && !user.expired ? user.access_token : null;
   }
+}
+
+function returnPathOf(state: unknown): string | null {
+  if (typeof state !== 'object' || state === null || !('returnPath' in state)) {
+    return null;
+  }
+  return safeReturnPath((state as { returnPath: unknown }).returnPath);
 }

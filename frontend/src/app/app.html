@@ -1,39 +1,37 @@
+<a class="skip-link" href="#main">Skip to content</a>
 <header class="shell-header">
-  <h1>{{ productName }}</h1>
-  <p class="tagline">{{ tagline }}</p>
+  <div class="brand">
+    <h1>{{ productName }}</h1>
+    <p class="tagline">{{ tagline }}</p>
+    <p class="stage" data-testid="build-stage">{{ buildStage }}</p>
+  </div>
+  @if (auth.signedIn()) {
+    <div class="account">
+      <span data-testid="signed-in-as">Signed in as {{ auth.displayName() }}</span>
+      <button type="button" data-testid="sign-out" (click)="signOut()">Sign out</button>
+    </div>
+  }
 </header>
-<main class="shell-main">
-  <p class="stage" data-testid="build-stage">{{ buildStage }}</p>
-
+@if (auth.signedIn()) {
+  <nav class="shell-nav" aria-label="Console">
+    <a routerLink="/overview" routerLinkActive="active" ariaCurrentWhenActive="page">Overview</a>
+    <a routerLink="/identities" routerLinkActive="active" ariaCurrentWhenActive="page">Identities</a>
+    <a routerLink="/principals" routerLinkActive="active" ariaCurrentWhenActive="page">Principals</a>
+    <a routerLink="/sources" routerLinkActive="active" ariaCurrentWhenActive="page">Sources</a>
+    <a routerLink="/session" routerLinkActive="active" ariaCurrentWhenActive="page">Session</a>
+  </nav>
+}
+<main id="main" class="shell-main" tabindex="-1">
   @if (auth.error(); as error) {
     <p class="alert" role="alert" data-testid="auth-error">{{ error }}</p>
   }
-
   @if (auth.signedIn()) {
-    <section aria-labelledby="session-heading">
-      <h2 id="session-heading">Administrative session</h2>
-      @if (sessionError(); as error) {
-        <p class="alert" role="alert" data-testid="session-error">{{ error }}</p>
-      } @else if (session.hasValue()) {
-        <dl class="session" data-testid="admin-session">
-          <dt>User</dt>
-          <dd data-testid="session-username">{{ session.value().username }}</dd>
-          <dt>Subject</dt>
-          <dd>{{ session.value().subject }}</dd>
-          <dt>Roles</dt>
-          <dd data-testid="session-roles">{{ session.value().roles.join(', ') }}</dd>
-          <dt>Authentication level</dt>
-          <dd data-testid="session-acr">{{ session.value().authenticationLevel }}</dd>
-          <dt>Token expires</dt>
-          <dd>{{ session.value().expiresAt }}</dd>
-        </dl>
-      } @else {
-        <p>Loading the session from the core API…</p>
-      }
-      <button type="button" data-testid="sign-out" (click)="signOut()">Sign out</button>
-    </section>
+    <router-outlet />
   } @else {
-    <p>Administrators sign in with a password and a one-time code from an authenticator app.</p>
-    <button type="button" data-testid="sign-in" (click)="signIn()">Sign in</button>
+    <section class="panel sign-in" aria-labelledby="sign-in-heading">
+      <h2 id="sign-in-heading">Administrator sign-in</h2>
+      <p>Administrators sign in with a password and a one-time code from an authenticator app.</p>
+      <button type="button" data-testid="sign-in" (click)="signIn()">Sign in</button>
+    </section>
   }
 </main>

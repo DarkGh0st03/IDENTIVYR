@@ -6,7 +6,7 @@ The M0 lab has five parts:
 - the platform database `platform-db`, which holds the evidence ledger (M0.3);
 - the synthetic organization dataset (M0.3);
 - the core API, which validates admin access tokens and records audit events;
-- the Angular console, which signs administrators in.
+- the Angular console, which signs administrators in and shows the read-only identity inventory.
 
 The decisions are recorded in four ADRs:
 
@@ -121,7 +121,7 @@ Restart the core to drop its cached keys at once (for example, after removing a 
 3. Start the console: `cd frontend && npm ci && npm start`, then open `http://localhost:4200/`. The dev server proxies `/api` to the core on `127.0.0.1:8080`.
 4. Choose **Sign in**. Keycloak shows its login page; the request carries `code_challenge_method=S256` and `acr_values=mfa`. Sign in as `idv-admin` with the temporary password.
 5. Keycloak requires TOTP enrolment. Scan the QR code with an authenticator app (FreeOTP, Google Authenticator, Microsoft Authenticator), or choose "Unable to scan?" to show the key. Enter the code. Keycloak then requires a new password: at least 14 characters, and not the temporary one (the history policy refuses it). No authorization code is issued until both actions are complete.
-6. The console shows the session **as returned by the core API**: user `idv-admin`, role `platform-admin`, authentication level `mfa`, and the token expiry.
+6. The console opens on the overview, which has no identities until a source has been discovered. Its **Session** page shows the session **as returned by the core API**: user `idv-admin`, role `platform-admin`, authentication level `mfa`, and the token expiry.
 7. **Sign out**, then **Sign in** again: Keycloak asks for the password and then the one-time code.
 
 To check the API directly, without a token:
