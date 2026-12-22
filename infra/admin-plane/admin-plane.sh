@@ -211,8 +211,72 @@ require_secrets() {
   done
 }
 
+# FIPS mode of the container host, from three facts read in a container (it shares the host's kernel):
+#   $1  content of /proc/sys/crypto/fips_enabled, or "absent" / "unreadable"
+#   $2  the kernel build configuration: "yes" (CONFIG_CRYPTO_FIPS=y), "no" (whole configuration read, crypto
+#       present, option not enabled) or "unknown" (configuration not available or not complete)
+# Prints "non-fips <reason>", "fips <reason>" or "undetermined <reason>". A missing indicator alone never
+# counts as non-FIPS: it needs the kernel configuration to show that the kernel cannot be in FIPS mode.
+fips_state() {
+  case "$1/$2" in
+    1/*) echo "fips the kernel reports fips_enabled=1" ;;
+    0/*) echo "non-fips the kernel reports fips_enabled=0" ;;
+    absent/no) echo "non-fips the kernel is built without FIPS support and has no fips_enabled indicator" ;;
+    *) echo "undetermined fips_enabled is '$1', FIPS support in the kernel configuration is '$2'" ;;
+  esac
+}
+
+# "yes", "no" or "unknown" from a kernel build configuration on standard input. "no" needs the whole
+# configuration: crypto present, the last section reached, and the option nowhere set.
+FIPS_SUPPORT='c=$(cat); k=unknown
+  if printf "%s\n" "$c" | grep -q "^CONFIG_CRYPTO_FIPS="; then k=yes
+  elif printf "%s\n" "$c" | grep -q "^CONFIG_CRYPTO=y$" && printf "%s\n" "$c" | grep -q "^# end of Kernel hacking$"; then k=no; fi
+  echo "$k"'
+
+fips_probe() {
+  MSYS_NO_PATHCONV=1 docker run --rm --network none --read-only --cap-drop ALL \
+    --security-opt no-new-privileges:true --user 65534:65534 --entrypoint sh "$@"
+}
+
+# The kernel publishes its configuration in /proc/config.gz only if built to. Otherwise it is read from the
+# file its package installs, /boot/config-<release>. The release is that of the kernel that runs the
+# containers, and the file is mounted by the Docker daemon from its own host: with a remote or virtual
+# daemon, the files of this machine say nothing. No such file on that host leaves the answer "unknown".
+fips_facts() {
+  local image answer value support release
+  image="$(compose config --images postgres)" || return 1
+  answer="$(fips_probe "$image" -c '
+      f=/proc/sys/crypto/fips_enabled
+      if [ -r "$f" ]; then v=$(cat "$f") || v=unreadable; elif [ -e "$f" ]; then v=unreadable; else v=absent; fi
+      k=$(zcat /proc/config.gz 2>/dev/null | { '"$FIPS_SUPPORT"'; })
+      echo "${v:-empty} $k $(uname -r)"')" || return 1
+  read -r value support release <<< "$answer"
+  [[ -n "$value" && -n "$support" && -n "$release" ]] || return 1
+  if [[ "$value" == absent && "$support" == unknown && "$release" =~ ^[A-Za-z0-9][A-Za-z0-9._+~-]*$ ]]; then
+    support="$(fips_probe --mount "type=bind,source=/boot/config-$release,target=/kernel-config,readonly" "$image" \
+      -c "{ $FIPS_SUPPORT; } < /kernel-config" 2>/dev/null)" || support=unknown
+  fi
+  echo "$value $support"
+}
+
+# The accepted use of the Keycloak image assumes a host that is not in FIPS mode (on a FIPS host the
+# JVM loads the NSS soft token and with it libsqlite3). Any other state is refused; nothing is changed
+# on the host or in the JVM, and there is no option to skip the check.
+require_non_fips_host() {
+  local facts state
+  facts="$(fips_facts)" || fail "FIPS preflight: could not read the state of the container host"
+  [[ "$facts" == *" "* && "$facts" != *$'\n'* ]] || fail "FIPS preflight: unexpected answer '$facts'"
+  state="$(fips_state "${facts% *}" "${facts##* }")"
+  case "$state" in
+    "non-fips "*) pass "container host is not in FIPS mode: ${state#* }" ;;
+    "fips "*) fail "container host in FIPS mode (${state#* }): this lab's Keycloak image is not assessed for it" ;;
+    *) fail "FIPS mode of the container host not determined (${state#* }): refused, see the prerequisites in the lab guide" ;;
+  esac
+}
+
 cmd_up() {
   require_secrets
+  require_non_fips_host
   compose up --detach --wait --wait-timeout 300
   compose ps
 }
@@ -261,6 +325,16 @@ cmd_verify() {
     [[ "$health" == "healthy" ]] || fail "$svc health is '$health'"
     pass "$svc is healthy"
   done
+
+  # 1b. The assessed state of the Keycloak image: the running JVM has not loaded the NSS soft token or
+  # libsqlite3. Direct evidence for this moment, next to the FIPS preflight of `up`.
+  local mapped
+  mapped="$(MSYS_NO_PATHCONV=1 docker exec "$(container_id keycloak)" /bin/bash -c \
+    'for m in /proc/[0-9]*/maps; do while read -r _ _ _ _ _ f; do case "$f" in
+       *libjvm.so*) echo jvm ;; *libsqlite3*) echo sqlite ;; *libsoftokn3*) echo softokn ;; esac; done < "$m"; done 2>/dev/null' \
+    | sort -u | tr '\n' ' ')"
+  [[ "$mapped" == "jvm " ]] || fail "keycloak process libraries: expected the JVM without libsqlite3 and libsoftokn3, found '$mapped'"
+  pass "the Keycloak JVM has not loaded libsqlite3 or the NSS soft token"
 
   # 2. Exposure: Keycloak and platform-db on loopback only; the admin PostgreSQL publishes nothing.
   local kc_ports pg_ports platform_ports

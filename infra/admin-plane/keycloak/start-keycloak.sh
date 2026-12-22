@@ -21,6 +21,15 @@ read_secret() {
   printf '%s' "$value"
 }
 
+# Second line of defence behind the preflight of admin-plane.sh (which also refuses an undetermined
+# state): never start on a kernel in FIPS mode, or with NSS switched to FIPS by the environment.
+fips=""
+[[ -r /proc/sys/crypto/fips_enabled ]] && { IFS= read -r fips < /proc/sys/crypto/fips_enabled || true; }
+if [[ -n "$fips" && "$fips" != "0" ]] || [[ -n "${NSS_FIPS:-}" ]]; then
+  echo "start-keycloak: FIPS mode is not supported by this lab (the image is not assessed for it)" >&2
+  exit 1
+fi
+
 KC_DB_PASSWORD="$(read_secret keycloak_db_password)"
 export KC_DB_PASSWORD
 # Substituted into the realm import (placeholder in identivyr-admin-realm.json). Used once, at the
