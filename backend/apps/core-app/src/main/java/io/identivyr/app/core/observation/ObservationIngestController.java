@@ -1,6 +1,6 @@
 package io.identivyr.app.core.observation;
 
-import io.identivyr.app.core.observation.JdbcObservationStore.Closed;
+import io.identivyr.app.core.observation.JdbcObservationStore.Completed;
 import io.identivyr.app.core.observation.JdbcObservationStore.ObservationStoreUnavailableException;
 import io.identivyr.app.core.observation.JdbcObservationStore.Stored;
 import io.identivyr.observation.InvalidObservationException;
@@ -31,8 +31,10 @@ import tools.jackson.databind.json.JsonMapper;
  * <ul>
  *   <li>{@code PUT /service/v1/observation-runs/{run}}: open a run;
  *   <li>{@code PUT /service/v1/observation-runs/{run}/batches/{sequence}}: deliver a batch;
- *   <li>{@code PUT /service/v1/observation-runs/{run}/completion}: close the run, publishing it
- *       atomically unless it failed.
+ *   <li>{@code PUT /service/v1/observation-runs/{run}/completion}: hand over the completion. {@code 202}
+ *       means received and <b>not published yet</b>; the same request again asks for the outcome, which is
+ *       {@code 200} once the run is published and {@code 403} or {@code 409 publication-failed} if it was
+ *       rejected (ADR-047). A failed discovery has nothing to publish and is closed at once.
  * </ul>
  *
  * <p>Every call is idempotent ({@code 201} first time, {@code 200} for the same content again,
@@ -97,9 +99,9 @@ public class ObservationIngestController {
     @PutMapping(RUNS + "/{run}/completion")
     public ResponseEntity<String> complete(@PathVariable String run, HttpServletRequest request, Authentication peer) {
         guard(request);
-        Closed closed = service.complete(peer.getName(), run, ObservationWireFormat.decodeCompletion(body(request)));
-        return ResponseEntity.status(closed.duplicate() ? 200 : 201).contentType(MediaType.APPLICATION_JSON)
-                .body("{\"status\":\"" + closed.status() + "\"}");
+        Completed completed = service.complete(peer.getName(), run, ObservationWireFormat.decodeCompletion(body(request)));
+        return ResponseEntity.status(completed.pending() ? 202 : completed.duplicate() ? 200 : 201).contentType(MediaType.APPLICATION_JSON)
+                .body("{\"status\":\"" + completed.status() + "\"}");
     }
 
     /** Defence in depth: this API exists only on the ingest listener, whatever the security chain says. */

@@ -1,0 +1,672 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:identivyr:inverse-access-evaluation:1",
+  "title": "inverse-access-evaluation/1",
+  "description": "Who has an access (M2-11, ADR-056 §8). Show subjectSet with every list. A refusal is another document, access-refusal/1.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "question",
+    "layer",
+    "subjectSet",
+    "counts",
+    "deniedReasons",
+    "confirmed",
+    "potential",
+    "unknown",
+    "notEvaluated",
+    "provenance",
+    "digests",
+    "limits"
+  ],
+  "properties": {
+    "format": {
+      "const": "inverse-access-evaluation/1"
+    },
+    "question": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/kubernetesQuestion"
+        },
+        {
+          "$ref": "#/$defs/postgresqlQuestion"
+        },
+        {
+          "$ref": "#/$defs/directoryQuestion"
+        }
+      ]
+    },
+    "layer": {
+      "enum": [
+        "L1",
+        "L2",
+        "L3",
+        "L4"
+      ]
+    },
+    "subjectSet": {
+      "description": "Whether somebody who is in no list could have the access.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "enumerable",
+            "notice",
+            "reasons"
+          ],
+          "properties": {
+            "enumerable": {
+              "const": true
+            },
+            "notice": {
+              "type": "null"
+            },
+            "reasons": {
+              "type": "array",
+              "maxItems": 0
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "enumerable",
+            "notice",
+            "reasons"
+          ],
+          "properties": {
+            "enumerable": {
+              "const": false
+            },
+            "notice": {
+              "const": "subject-set-not-enumerable"
+            },
+            "reasons": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/reason"
+              },
+              "minItems": 1
+            }
+          }
+        }
+      ]
+    },
+    "counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "candidates",
+        "CONFIRMED",
+        "POTENTIAL",
+        "UNKNOWN",
+        "DENIED",
+        "NOT_EVALUATED"
+      ],
+      "properties": {
+        "candidates": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "CONFIRMED": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "POTENTIAL": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "UNKNOWN": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "DENIED": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "NOT_EVALUATED": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "description": "candidates is the sum of the others."
+    },
+    "deniedReasons": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "description": "How many of the denied have each reason."
+    },
+    "confirmed": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/confirmedLine"
+      },
+      "description": "Have the access."
+    },
+    "potential": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/potentialLine"
+      },
+      "description": "Could give themselves the access."
+    },
+    "unknown": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/unknownLine"
+      },
+      "description": "Nobody can tell. Never to be left out when the others are shown."
+    },
+    "notEvaluated": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/reference"
+      },
+      "description": "Not evaluated to the end, because the work of one question is bounded: nothing is known about them. Not empty only if subjectSet is not enumerable, with the reason work-limit-reached."
+    },
+    "provenance": {
+      "$ref": "#/$defs/provenance"
+    },
+    "digests": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "question"
+      ],
+      "properties": {
+        "question": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "limits": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "notEvaluated": {
+          "maxItems": 0
+        }
+      }
+    },
+    {
+      "properties": {
+        "notEvaluated": {
+          "minItems": 1
+        },
+        "subjectSet": {
+          "properties": {
+            "enumerable": {
+              "const": false
+            }
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "kubernetesQuestion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "format",
+        "domain",
+        "source",
+        "request"
+      ],
+      "properties": {
+        "format": {
+          "const": "inverse-access-question/1"
+        },
+        "domain": {
+          "const": "kubernetes-rbac"
+        },
+        "source": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,62}$"
+        },
+        "request": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "verb",
+            "apiGroup",
+            "resource",
+            "subresource",
+            "namespace",
+            "name",
+            "url"
+          ],
+          "properties": {
+            "verb": {
+              "type": "string",
+              "minLength": 1
+            },
+            "apiGroup": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "resource": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "subresource": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "namespace": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "url": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "postgresqlQuestion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "format",
+        "domain",
+        "source",
+        "request"
+      ],
+      "properties": {
+        "format": {
+          "const": "inverse-access-question/1"
+        },
+        "domain": {
+          "const": "postgresql-privileges"
+        },
+        "source": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,62}$"
+        },
+        "request": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "privilege",
+            "type",
+            "nativeId"
+          ],
+          "properties": {
+            "privilege": {
+              "type": "string",
+              "minLength": 1
+            },
+            "type": {
+              "enum": [
+                "pg.role",
+                "pg.database",
+                "pg.schema",
+                "pg.relation",
+                "pg.column"
+              ]
+            },
+            "nativeId": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      }
+    },
+    "directoryQuestion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "format",
+        "domain",
+        "source",
+        "request"
+      ],
+      "properties": {
+        "format": {
+          "const": "inverse-access-question/1"
+        },
+        "domain": {
+          "const": "active-directory-membership"
+        },
+        "source": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,62}$"
+        },
+        "request": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "action",
+            "type",
+            "nativeId"
+          ],
+          "properties": {
+            "action": {
+              "const": "member"
+            },
+            "type": {
+              "const": "ad.group"
+            },
+            "nativeId": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+            }
+          }
+        }
+      }
+    },
+    "confirmedLine": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "subject",
+        "askedAs",
+        "notes",
+        "currency",
+        "definitive",
+        "conditionalOn",
+        "reasons",
+        "residualConditions"
+      ],
+      "properties": {
+        "subject": {
+          "$ref": "#/$defs/reference"
+        },
+        "askedAs": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/reference"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Who the evaluator was asked about, if not the subject: a group is asked for as an invented member of it alone."
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/reason"
+          }
+        },
+        "currency": {
+          "enum": [
+            "CONTEMPORARY",
+            "UNCERTAIN"
+          ]
+        },
+        "definitive": {
+          "type": "boolean"
+        },
+        "conditionalOn": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/reason"
+          }
+        },
+        "residualConditions": {
+          "type": "array",
+          "maxItems": 0
+        }
+      }
+    },
+    "potentialLine": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "subject",
+        "askedAs",
+        "notes",
+        "currency",
+        "definitive",
+        "conditionalOn",
+        "reasons",
+        "residualConditions"
+      ],
+      "properties": {
+        "subject": {
+          "$ref": "#/$defs/reference"
+        },
+        "askedAs": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/reference"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Who the evaluator was asked about, if not the subject: a group is asked for as an invented member of it alone."
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/reason"
+          }
+        },
+        "currency": {
+          "enum": [
+            "CONTEMPORARY",
+            "UNCERTAIN"
+          ]
+        },
+        "definitive": {
+          "const": false
+        },
+        "conditionalOn": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/reason"
+          }
+        },
+        "residualConditions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/reason"
+          },
+          "minItems": 1
+        }
+      }
+    },
+    "unknownLine": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "subject",
+        "askedAs",
+        "notes",
+        "currency",
+        "definitive",
+        "conditionalOn",
+        "reasons",
+        "residualConditions"
+      ],
+      "properties": {
+        "subject": {
+          "$ref": "#/$defs/reference"
+        },
+        "askedAs": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/reference"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Who the evaluator was asked about, if not the subject: a group is asked for as an invented member of it alone."
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/reason"
+          }
+        },
+        "currency": {
+          "type": "null"
+        },
+        "definitive": {
+          "const": false
+        },
+        "conditionalOn": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/reason"
+          }
+        },
+        "residualConditions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/reason"
+          }
+        }
+      }
+    },
+    "reason": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "detail"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+        },
+        "detail": {
+          "type": "string"
+        }
+      }
+    },
+    "reference": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source",
+        "type",
+        "nativeId"
+      ],
+      "properties": {
+        "source": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "type": "string",
+          "minLength": 1
+        },
+        "nativeId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "description": "A native reference. The model has no display name."
+    },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "evaluatedAt",
+        "configurationDigest",
+        "epochs",
+        "evaluator",
+        "evaluatorVersion",
+        "domain",
+        "assumptions"
+      ],
+      "properties": {
+        "evaluatedAt": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z$"
+        },
+        "configurationDigest": {
+          "type": "string",
+          "minLength": 1
+        },
+        "epochs": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "evaluator": {
+          "type": "string",
+          "minLength": 1
+        },
+        "evaluatorVersion": {
+          "type": "string",
+          "minLength": 1
+        },
+        "domain": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "assumptions": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

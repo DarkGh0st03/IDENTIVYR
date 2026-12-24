@@ -1,8 +1,9 @@
 import { Routes } from '@angular/router';
 
 /**
- * Console routes (M1.5). Every view is read-only; detail views take their keys from query
- * parameters, which the router binds to component inputs and the API service encodes.
+ * Console routes. Every view is read-only, except that a finding can propose its correction (ADR-054). Detail views take their keys from query
+ * parameters, which the router binds to component inputs and the API service encodes. An access question is
+ * never in the address (ADR-056 §2): its page takes no parameter.
  */
 export const routes: Routes = [
   { path: '', pathMatch: 'full', redirectTo: 'overview' },
@@ -32,6 +33,36 @@ export const routes: Routes = [
     loadComponent: () => import('./identity/principal-detail.page').then((m) => m.PrincipalDetailPage),
   },
   {
+    path: 'access',
+    title: 'Access · IDENTIVYR',
+    loadComponent: () => import('./access/access.page').then((m) => m.AccessPage),
+  },
+  {
+    path: 'findings',
+    title: 'Findings · IDENTIVYR',
+    loadComponent: () => import('./governance/findings.page').then((m) => m.FindingsPage),
+  },
+  {
+    path: 'findings/detail',
+    title: 'Finding · IDENTIVYR',
+    loadComponent: () => import('./governance/finding-detail.page').then((m) => m.FindingDetailPage),
+  },
+  {
+    path: 'findings/evaluation',
+    title: 'Latest evaluation · IDENTIVYR',
+    loadComponent: () => import('./governance/evaluation.page').then((m) => m.EvaluationPage),
+  },
+  {
+    path: 'corrections',
+    title: 'Corrections · IDENTIVYR',
+    loadComponent: () => import('./remediation/corrections.page').then((m) => m.CorrectionsPage),
+  },
+  {
+    path: 'corrections/detail',
+    title: 'Correction · IDENTIVYR',
+    loadComponent: () => import('./remediation/correction-detail.page').then((m) => m.CorrectionDetailPage),
+  },
+  {
     path: 'sources',
     title: 'Sources · IDENTIVYR',
     loadComponent: () => import('./identity/sources.page').then((m) => m.SourcesPage),
@@ -40,6 +71,11 @@ export const routes: Routes = [
     path: 'sources/:source',
     title: 'Source · IDENTIVYR',
     loadComponent: () => import('./identity/sources.page').then((m) => m.SourceDetailPage),
+  },
+  {
+    path: 'audit',
+    title: 'Audit · IDENTIVYR',
+    loadComponent: () => import('./audit/audit.page').then((m) => m.AuditPage),
   },
   {
     path: 'session',

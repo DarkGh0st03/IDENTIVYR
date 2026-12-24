@@ -39,9 +39,11 @@ All commands use the lab project of the admin plane (`IDV_LAB_PROJECT`, default 
 | `… identity` | Create the discovery identity (below) |
 | `… token` | Mint a 10-minute token for the discovery identity into the read plane's credential directory (`kubernetes_token`, mode 0600) and write the connector's non-secret settings (API server, cluster CA, namespaces, cluster UID) |
 | `… denials` | With a discovery token, check 20 operations the API server must refuse (403) and 5 SelfSubjectAccessReview answers that must be "no" (below) |
+| `… executor-identity` / `executor-token` / `executor-denials` | M4-B: create the executor's identity (below); mint its 10-minute token and target settings into `.secrets/executor`; check that the API server refuses it everything else |
 | `… recreate <ns> <name>` | Delete and recreate a service account under the same name (a new UID); `kubernetes-discover` then checks that every link of the old UID is `ENDPOINT_NOT_OBSERVED` and the new UID's namespace link is newly resolved in `source_relationship_applicability` |
 | `… facts` / `status` / `exposure` | API server URL and cluster UID; node and resource use; published ports and networks |
 | `… teardown` | Delete the cluster, the network if unused, `infra/kubernetes-lab/.secrets`, `.lab-data/<project>/kubernetes` and the read plane's `kubernetes_token`. Nothing else |
+| `python3 -I infra/kubernetes-lab/volume.py --profile small\|medium` | Complete discoveries at volume, with a Compose project of its own, each compared with what the cluster returns. It adds namespaces `vol-*` to the cluster: use a new cluster, and tear it down afterwards. Run locally, not in CI |
 
 End to end, through the admin plane (which runs the core and the read plane jars):
 
@@ -86,11 +88,26 @@ A control read (list service accounts in a covered namespace) must succeed first
 
 And the API server's own answer (SelfSubjectAccessReview) must be "no" for `escalate roles`, `bind clusterroles`, `impersonate users`, `create serviceaccounts/token` and `* *`.
 
+## Executor identity (M4-B)
+
+Service account `identivyr-system/identivyr-executor` (automount off), apart from the discovery's (ADR-053):
+
+| Grant | Scope |
+| --- | --- |
+| `get`, `delete` `rolebindings` | Each covered namespace, through a RoleBinding `identivyr-executor` to the ClusterRole `identivyr-executor-namespace` |
+| `get` `namespaces` | resourceName `kube-system` only |
+
+The admission policy `identivyr-executor-limits` narrows this identity further: it cannot delete a binding that is protected, that has another kind of subject or more than one, or that is outside the covered namespaces.
+
+`executor-denials` first checks that a granted read works, then expects 403 for 18 operations and "no" for 10 questions: create, modify, list or delete-all RoleBindings; delete a Role, a ClusterRoleBinding or a ServiceAccount; Secrets and Pods; other namespaces; impersonation and new tokens; the policy itself. Then 7 deletions that RBAC allows must be refused by the policy, the discovery's own binding first, and an ordinary one must succeed.
+
+`admin-plane.sh kubernetes-executor` then runs `ExecutorLabCheck`: the executor with this identity against the real API server, with a stand-in for the approval authority. It creates and removes only bindings of its own.
+
 ## Fixtures and the independent comparison
 
 `generate.py export-kubernetes` derives, from `organization.json` only: four namespaces `idv-<namespace>` of the dataset; service accounts from the dataset's Kubernetes non-human identities; roles with core-group, sub-resource, resourceName and wildcard rules; RoleBindings from the dataset's grants, a dangling roleRef and a binding to a ClusterRole; ClusterRoles with an aggregation label and an aggregated ClusterRole; ClusterRoleBindings with User, Group and ServiceAccount subjects, one outside the boundary; a namespace `idv-outside` that is never granted; a canary Secret whose value must never be observed. It writes the fixtures and the evaluation manifest to **different directories** and refuses the same one.
 
-`infra/kubernetes-lab/compare.py EVALUATION STORE` compares the manifest with what the platform database holds for the source (extracted by `admin-plane.sh`): exact namespaces, service accounts (plus each namespace's `default`), roles and rules as sets, lab ClusterRoles with their aggregation, bindings (plus the discovery identity's RoleBindings) with roleRef, subjects and resolved links, no object from `idv-outside`, no canary value in any fact, no User or Group object.
+`infra/kubernetes-lab/compare.py EVALUATION STORE` compares the manifest with what the platform database holds for the source (extracted by `admin-plane.sh`): exact namespaces, service accounts (plus each namespace's `default`), roles and rules as sets, lab ClusterRoles with their aggregation, bindings (plus the discovery identity's RoleBindings and, once `executor-identity` has run, the executor's) with roleRef, subjects and resolved links, no object from `idv-outside`, no canary value in any fact, no User or Group object.
 
 ## Troubleshooting
 

@@ -1,0 +1,164 @@
+{
+  "format" : "access-evaluation/1",
+  "question" : {
+    "format" : "access-question/1",
+    "domain" : "kubernetes-rbac",
+    "source" : "cluster-1-92vbw",
+    "subject" : {
+      "kind" : "user",
+      "name" : "alice"
+    },
+    "request" : {
+      "verb" : "get",
+      "apiGroup" : "",
+      "resource" : "pods",
+      "subresource" : null,
+      "namespace" : "a",
+      "name" : null,
+      "url" : null
+    },
+    "hypotheses" : {
+      "declaredGroups" : null
+    }
+  },
+  "layer" : "L1",
+  "outcome" : "CONFIRMED",
+  "currency" : "UNCERTAIN",
+  "definitive" : false,
+  "conditionalOn" : [ ],
+  "reasons" : [ {
+    "code" : "cross-consistency-scope",
+    "detail" : "cluster-1-92vbw/k8s.binding-subject/B1:1>cluster-1-92vbw/k8s.role-binding/B1"
+  }, {
+    "code" : "cross-consistency-scope",
+    "detail" : "cluster-1-92vbw/k8s.role-reference/namespace:a/k8s.role/pod-reader>cluster-1-92vbw/k8s.role/R1"
+  }, {
+    "code" : "cross-consistency-scope",
+    "detail" : "cluster-1-92vbw/k8s.role/R1>cluster-1-92vbw/k8s.policy-rule/R1:1"
+  } ],
+  "path" : [ {
+    "kind" : "DECLARATION",
+    "name" : "k8s.binding-subject",
+    "from" : {
+      "source" : "cluster-1-92vbw",
+      "type" : "k8s.user",
+      "nativeId" : "alice"
+    },
+    "to" : {
+      "source" : "cluster-1-92vbw",
+      "type" : "k8s.binding-subject",
+      "nativeId" : "B1:1"
+    },
+    "applicability" : "CONTEMPORARY",
+    "findings" : [ ],
+    "run" : "e025784c-0ad5-46e1-90aa-b355777f4b7f",
+    "observation" : "d4e68326-ad98-4c86-aa6c-aa431bd361f7"
+  }, {
+    "kind" : "DECLARATION",
+    "name" : "k8s.has-subject",
+    "from" : {
+      "source" : "cluster-1-92vbw",
+      "type" : "k8s.binding-subject",
+      "nativeId" : "B1:1"
+    },
+    "to" : {
+      "source" : "cluster-1-92vbw",
+      "type" : "k8s.role-binding",
+      "nativeId" : "B1"
+    },
+    "applicability" : "UNCERTAIN",
+    "findings" : [ "cross-consistency-scope" ],
+    "run" : "e025784c-0ad5-46e1-90aa-b355777f4b7f",
+    "observation" : "565ea7ab-0af8-494d-b604-5ca8be2b4a5d"
+  }, {
+    "kind" : "DECLARATION",
+    "name" : "k8s.role-ref",
+    "from" : {
+      "source" : "cluster-1-92vbw",
+      "type" : "k8s.role-binding",
+      "nativeId" : "B1"
+    },
+    "to" : {
+      "source" : "cluster-1-92vbw",
+      "type" : "k8s.role-reference",
+      "nativeId" : "namespace:a/k8s.role/pod-reader"
+    },
+    "applicability" : "CONTEMPORARY",
+    "findings" : [ ],
+    "run" : "e025784c-0ad5-46e1-90aa-b355777f4b7f",
+    "observation" : "f09b6148-8830-4861-8688-f79be4c7a049"
+  }, {
+    "kind" : "DECLARATION",
+    "name" : "k8s.role-name",
+    "from" : {
+      "source" : "cluster-1-92vbw",
+      "type" : "k8s.role-reference",
+      "nativeId" : "namespace:a/k8s.role/pod-reader"
+    },
+    "to" : {
+      "source" : "cluster-1-92vbw",
+      "type" : "k8s.role",
+      "nativeId" : "R1"
+    },
+    "applicability" : "UNCERTAIN",
+    "findings" : [ "cross-consistency-scope" ],
+    "run" : "e025784c-0ad5-46e1-90aa-b355777f4b7f",
+    "observation" : "e45bd6e3-af80-4e29-a541-3c373cf40062"
+  }, {
+    "kind" : "DECLARATION",
+    "name" : "k8s.has-rule",
+    "from" : {
+      "source" : "cluster-1-92vbw",
+      "type" : "k8s.role",
+      "nativeId" : "R1"
+    },
+    "to" : {
+      "source" : "cluster-1-92vbw",
+      "type" : "k8s.policy-rule",
+      "nativeId" : "R1:1"
+    },
+    "applicability" : "UNCERTAIN",
+    "findings" : [ "cross-consistency-scope" ],
+    "run" : "e025784c-0ad5-46e1-90aa-b355777f4b7f",
+    "observation" : "056f47db-0470-4a9e-853b-c7c09e7a0d60"
+  }, {
+    "kind" : "DECLARATION",
+    "name" : "k8s.policy-rule",
+    "from" : {
+      "source" : "cluster-1-92vbw",
+      "type" : "k8s.policy-rule",
+      "nativeId" : "R1:1"
+    },
+    "to" : {
+      "source" : "cluster-1-92vbw",
+      "type" : "k8s.resource-request",
+      "nativeId" : "[\"\",\"pods\",\"\",\"a\",\"\"]"
+    },
+    "applicability" : "CONTEMPORARY",
+    "findings" : [ ],
+    "run" : "e025784c-0ad5-46e1-90aa-b355777f4b7f",
+    "observation" : "31df713c-0e7f-4380-8d4b-f91eff12a501"
+  } ],
+  "provenance" : {
+    "evaluatedAt" : "2026-12-23T21:50:11.887995471Z",
+    "configurationDigest" : "83d3f5f5607c88b576755a97058170ab",
+    "epochs" : {
+      "cluster-1-92vbw" : "889b794095e7255630a77f00b42b9745"
+    },
+    "evaluator" : "kubernetes-rbac-potential",
+    "evaluatorVersion" : "1",
+    "domain" : {
+      "authorizers" : "Node,RBAC",
+      "rbac-api" : "rbac.authorization.k8s.io/v1",
+      "service-accounts" : "authenticated-by-their-own-tokens"
+    },
+    "assumptions" : { }
+  },
+  "digests" : {
+    "question" : "5dff3ad5700c31e4db51f3a9df488d3c1107bc0f1128bff94b43a7c7103e439e",
+    "semantic" : "2309b9262ea1219ccf4a2ce738a7e30cf38b43390082420f341fda98da1448ba",
+    "content" : "fbc9365b3e4a3ce480631328f92deb1ad3d70784c4c71135aa1e81f3f425f94a",
+    "context" : "c6b5d5d7909ee4c0fbcf35d5353e162bbe242f7ee9b94519aed5ae3dd6e5aa11"
+  },
+  "limits" : [ "layer L1 only: what the RBAC objects grant, not whether the subject can log in or reach the API server", "clusters whose authorizers are Node,RBAC: webhooks, ABAC and other authorizers are not evaluated", "admission control and object validation are not evaluated: a granted request can still be refused", "whether a resource that is not part of Kubernetes itself is namespaced is not known: an answer that depends on it says so", "a ServiceAccount is assumed to authenticate with its own tokens: a client certificate with its name can carry other groups", "the groups of a user are not observed; a declared group is a hypothesis of the query and not a fact", "roles, bindings, rules and subjects are read in separate lists: no decided answer is contemporary", "another identity is looked for in one step only, which gives POTENTIAL: running a pod as a ServiceAccount that has the access, or impersonating it; other ways and longer chains are not evaluated, and a DENIED names them", "POTENTIAL says that the permissions allow the step, not that it was made or would succeed; whether the access exists already is in directAccess" ]
+}

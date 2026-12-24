@@ -45,9 +45,13 @@ export function context(): EvaluationContext {
   };
 }
 
-const evidence = { applicability: 'CONTEMPORARY' as const, findings: [], latestRun: 'run-1' };
+/*
+ * Shared by every document below, and by every test file: `ng test` runs them in one place, in no fixed order. Frozen, so a test
+ * that changes one fails itself, always, instead of another test now and then.
+ */
+const evidence = Object.freeze({ applicability: 'CONTEMPORARY' as const, findings: Object.freeze([]) as unknown as [], latestRun: 'run-1' });
 
-export const ref = (source: string, type: string, nativeId: string): PrincipalRef => ({ source, type, nativeId });
+export const ref = (source: string, type: string, nativeId: string): PrincipalRef => Object.freeze({ source, type, nativeId });
 
 export function principal(
   r: PrincipalRef,

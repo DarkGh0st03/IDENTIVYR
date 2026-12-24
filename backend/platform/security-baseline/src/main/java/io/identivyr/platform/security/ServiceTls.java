@@ -1,6 +1,5 @@
-package io.identivyr.app.readplane.delivery;
+package io.identivyr.platform.security;
 
-import io.identivyr.platform.security.ServiceIdentity;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.Socket;
@@ -8,8 +7,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.GeneralSecurityException;
 import java.security.KeyStore;
+import java.security.cert.Certificate;
 import java.security.cert.CertificateException;
+import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
+import java.util.Collection;
 import java.util.Optional;
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
@@ -19,15 +21,19 @@ import javax.net.ssl.TrustManagerFactory;
 import javax.net.ssl.X509ExtendedTrustManager;
 
 /**
- * The read plane's TLS client context for delivery to the core (M1.1): JDK JSSE only, TLS 1.3.
+ * TLS client contexts of the runtimes that call another service (M1.1; shared since M4-B): JDK JSSE only.
+ *
+ * <p>{@link #clientContext}, between IDENTIVYR services, TLS 1.3:
  *
  * <ul>
- *   <li>Client authentication with the read plane's own key and certificate (PKCS#12).
+ *   <li>Client authentication with the runtime's own key and certificate (PKCS#12).
  *   <li>Server trust: only the service CA in the trust store (never the JDK default trust store),
- *       PKIX validation by the JDK, host-name verification by the HTTP client, and then the core's
+ *       PKIX validation by the JDK, host-name verification by the HTTP client, and then the server's
  *       exact service identity is pinned: a certificate from the same CA with another identity is
  *       refused during the handshake, before any request is sent.
  * </ul>
+ *
+ * <p>{@link #trusting}, towards a target that has its own CA: that CA only, no client certificate.
  */
 public final class ServiceTls {
 
@@ -53,6 +59,28 @@ public final class ServiceTls {
         SSLContext context = SSLContext.getInstance("TLSv1.3");
         context.init(keys.getKeyManagers(), new TrustManager[] {new PinnedServerIdentity(pkix, expectedServerIdentity)}, null);
         return context;
+    }
+
+    /** Trusts only the one to four CA certificates of a PEM file. The caller must ask for host name verification. */
+    public static SSLContext trusting(Path caFile) throws GeneralSecurityException, IOException {
+        Collection<? extends Certificate> cas;
+        try (InputStream in = Files.newInputStream(caFile)) {
+            cas = CertificateFactory.getInstance("X.509").generateCertificates(in);
+        }
+        if (cas.isEmpty() || cas.size() > 4) {
+            throw new IllegalArgumentException("the CA file must hold one to four certificates");
+        }
+        KeyStore trust = KeyStore.getInstance("PKCS12");
+        trust.load(null, null);
+        int n = 0;
+        for (Certificate ca : cas) {
+            trust.setCertificateEntry("ca-" + n++, ca);
+        }
+        TrustManagerFactory tmf = TrustManagerFactory.getInstance("PKIX");
+        tmf.init(trust);
+        SSLContext tls = SSLContext.getInstance("TLS");
+        tls.init(null, tmf.getTrustManagers(), null);
+        return tls;
     }
 
     private static KeyStore load(Path path, char[] password) throws GeneralSecurityException, IOException {
@@ -101,17 +129,17 @@ public final class ServiceTls {
 
         @Override
         public void checkClientTrusted(X509Certificate[] chain, String authType, Socket socket) throws CertificateException {
-            throw new CertificateException("the read plane accepts no TLS clients");
+            throw new CertificateException("this context accepts no TLS clients");
         }
 
         @Override
         public void checkClientTrusted(X509Certificate[] chain, String authType, SSLEngine engine) throws CertificateException {
-            throw new CertificateException("the read plane accepts no TLS clients");
+            throw new CertificateException("this context accepts no TLS clients");
         }
 
         @Override
         public void checkClientTrusted(X509Certificate[] chain, String authType) throws CertificateException {
-            throw new CertificateException("the read plane accepts no TLS clients");
+            throw new CertificateException("this context accepts no TLS clients");
         }
 
         @Override

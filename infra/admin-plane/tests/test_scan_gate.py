@@ -189,7 +189,7 @@ class ReconcileExitTest(unittest.TestCase):
 # --- scan-images.sh end to end with a fake Trivy ----------------------------------------------
 
 FAKE_TRIVY = r'''
-import json, os, sys
+import datetime, json, os, sys
 
 def name_of(image):
     return image.split("@")[0].rsplit(":", 1)[0].rsplit("/", 1)[-1]
@@ -217,6 +217,31 @@ def metadata(image, scan):
 
 args = sys.argv[1:]
 command, target = args[0], args[-1]
+
+# The database is a file beside this program: `clean` removes it and `--download-db-only` writes a new one.
+database = os.path.join(os.path.dirname(os.path.abspath(__file__)), "database.json")
+if command == "clean":
+    if "clean" in fail:
+        sys.exit("FATAL fake clean failure")
+    if os.path.exists(database):
+        os.remove(database)
+    sys.exit(0)
+if "--download-db-only" in args:
+    if "download" in fail:
+        sys.exit("FATAL fake download failure")
+    now = datetime.datetime.now(datetime.timezone.utc)
+    updated = now - datetime.timedelta(hours=30 if "olddatabase" in fail else 6)
+    # Nanoseconds and Z, as Trivy writes them.
+    stamp = lambda moment: moment.strftime("%Y-%m-%dT%H:%M:%S.%f") + "123Z"
+    json.dump({"Version": 2, "UpdatedAt": stamp(updated), "NextUpdate": stamp(updated + datetime.timedelta(hours=24))},
+              open(database, "w"))
+    sys.exit(0)
+if command == "--version":
+    known = {"VulnerabilityDB": json.load(open(database))} if os.path.exists(database) and "nodate" not in fail else {}
+    print(json.dumps({"Version": "0.0.0", **known}))
+    sys.exit(0)
+if command == "image" and ("--skip-db-update" not in args or not os.path.exists(database)):
+    sys.exit("FATAL the scan would use another database than the one just downloaded")
 
 if command == "convert":
     name = os.path.basename(target)[:-len(".json")]
@@ -337,6 +362,23 @@ class ScanScriptTest(unittest.TestCase):
         self.assertEqual(0, code, output)
         self.assertIn("Scan result: 0 operational failure(s); 0 image(s) failing the gate on findings", output)
 
+    def test_the_date_of_the_database_is_reported(self):
+        code, output = self.scan()
+        self.assertEqual(0, code, output)
+        self.assertRegex(output, r"(?m)^Vulnerability database: \d{4}-\d\d-\d\d \d\d:\d\d UTC$")
+
+    def test_without_a_current_database_nothing_is_scanned(self):
+        for failure in ("clean", "download", "nodate", "olddatabase"):
+            with self.subTest(failure):
+                # The copy of an earlier run: it must not take the place of the one that is missing.
+                shutil.rmtree(self.root / "reports", True)
+                self.assertEqual(0, self.scan()[0])
+                shutil.rmtree(self.root / "reports")
+                code, output = self.scan(fail=[failure])
+                self.assertOperational(code, output)
+                self.assertIn("No image was scanned", output)
+                self.assertEqual([], list((self.root / "reports").glob("*.gate.json")), output)
+
     def test_findings_of_the_approved_lab_digest_are_reported_not_failed(self):
         code, output = self.scan(findings=["kind-node"])
         self.assertEqual(0, code, output)
@@ -401,6 +443,33 @@ class ScanScriptTest(unittest.TestCase):
         code, output = self.scan(findings=["identivyr-test-dc"])
         self.assertEqual(1, code, output)
         self.assertIn("::error title=Image findings::identivyr-test-dc:m1: 1 CRITICAL or HIGH", output)
+
+    def compose_service(self, image):
+        with (self.root / "infra" / "admin-plane" / "compose.yaml").open("a", encoding="utf-8") as compose:
+            compose.write(f"  built:\n    image: {image}\n")
+
+    def test_a_compose_image_built_here_is_gated_without_exceptions(self):
+        self.built_image()
+        self.compose_service("identivyr-test-dc:m1")
+        code, output = self.scan()
+        self.assertEqual(0, code, output)
+        self.assertIn("for 1 of 2 service(s); 1 service(s) use an image built here", output)
+        self.assertEqual(1, output.count("::group::Full report: identivyr-test-dc:m1"), output)
+        code, output = self.scan(findings=["identivyr-test-dc"])
+        self.assertEqual(1, code, output)
+        self.assertIn("::error title=Image findings::identivyr-test-dc:m1: 1 CRITICAL or HIGH", output)
+
+    def test_a_compose_image_neither_pinned_nor_listed_is_refused(self):
+        self.built_image()
+        compose = self.root / "infra" / "admin-plane" / "compose.yaml"
+        original = compose.read_text(encoding="utf-8")
+        for image in ("identivyr-test-dc:m2", "identivyr-test-dc:m1x", "identivyr-other:m1", "postgres:18.7-alpine", "identivyr-test-dcxm1"):
+            with self.subTest(image=image):
+                compose.write_text(original, encoding="utf-8")
+                self.compose_service(image)
+                code, output = self.scan()
+                self.assertEqual(1, code, output)
+                self.assertIn("must be pinned by digest or listed in built-images.env (found 1 pinned and 0 built of 2)", output)
 
     def test_a_failed_build_is_operational(self):
         self.built_image(docker_exit=1)

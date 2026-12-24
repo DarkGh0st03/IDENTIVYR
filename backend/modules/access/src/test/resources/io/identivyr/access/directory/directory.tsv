@@ -1,0 +1,55 @@
+# The synthetic directory of the 35 cases (M2-8 preparation): the same content as ad_golden_cases.py, which was written first.
+# group: name, subtree, scope, security | account: name, kind, subtree, primary group | member: member, group
+# token: account, the groups tokenGroups returned on Samba 4.22.11 (its server's own answer, saved 2026-12-22)
+group	users	cn=users	global	true
+group	computers	cn=users	global	true
+group	everyone	ou=corp	universal	true
+group	a	ou=corp	global	true
+group	b	ou=corp	universal	true
+group	c	ou=corp	domainlocal	true
+group	cy1	ou=corp	universal	true
+group	cy2	ou=corp	universal	true
+group	dist	ou=corp	universal	false
+group	afterdist	ou=corp	universal	true
+group	prim	ou=corp	global	true
+group	primup	ou=it	universal	true
+group	legacy	ou=legacy	universal	true
+group	overlegacy	ou=corp	domainlocal	true
+group	fspgroup	ou=corp	domainlocal	true
+group	lonely	ou=corp	global	true
+group	itonly	ou=it	global	true
+account	nested	user	ou=corp	users
+account	loop	user	ou=corp	users
+account	maildist	user	ou=corp	users
+account	special	user	ou=corp	prim
+account	plain	user	ou=corp	users
+account	old	user	ou=legacy	users
+account	oldspecial	user	ou=legacy	prim
+account	off	user	ou=corp	users
+account	pc	computer	ou=corp	computers
+account	foreign	fsp	cn=foreignsecurityprincipals	-
+member	nested	a
+member	a	b
+member	b	c
+member	loop	cy1
+member	cy1	cy2
+member	cy2	cy1
+member	maildist	dist
+member	dist	afterdist
+member	prim	primup
+member	old	a
+member	plain	legacy
+member	legacy	overlegacy
+member	foreign	fspgroup
+member	users	everyone
+member	off	a
+member	pc	itonly
+token	loop	cy1 cy2 everyone users
+token	maildist	everyone users
+token	nested	a b c everyone users
+token	off	a b c everyone users
+token	old	a b c everyone users
+token	oldspecial	prim primup
+token	pc	computers itonly
+token	plain	everyone legacy overlegacy users
+token	special	prim primup

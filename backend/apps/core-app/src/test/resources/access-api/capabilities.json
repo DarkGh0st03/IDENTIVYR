@@ -1,0 +1,99 @@
+{
+  "format" : "access-capabilities/1",
+  "questionFormat" : "access-question/1",
+  "evaluationFormat" : "access-evaluation/1",
+  "inverseQuestionFormat" : "inverse-access-question/1",
+  "inverseEvaluationFormat" : "inverse-access-evaluation/1",
+  "maxInverseCandidates" : 1000,
+  "maxInverseWork" : 20000000,
+  "maxWork" : 20000000,
+  "concurrentEvaluations" : 1,
+  "maxQuestionBytes" : 65536,
+  "domains" : [ {
+    "domain" : "kubernetes-rbac",
+    "evaluator" : "kubernetes-rbac-potential",
+    "evaluatorVersion" : "1",
+    "inverseEvaluator" : "kubernetes-rbac",
+    "inverseEvaluatorVersion" : "1",
+    "layer" : "L1",
+    "questions" : [ "forward", "inverse" ],
+    "outcomes" : [ "CONFIRMED", "DENIED", "POTENTIAL", "UNKNOWN" ],
+    "inverseOutcomes" : [ "CONFIRMED", "DENIED", "UNKNOWN" ],
+    "steps" : [ "create-pod-as", "impersonate-service-account" ],
+    "subjects" : {
+      "kinds" : [ "user" ],
+      "person" : "not-supported"
+    },
+    "actions" : {
+      "resource" : [ "get", "list", "watch", "create", "update", "patch", "delete", "deletecollection" ],
+      "url" : [ "get", "head", "post", "put", "patch", "delete", "options" ],
+      "others" : "accepted: the checks the API server makes beside a request, such as bind, and other HTTP methods"
+    },
+    "hypotheses" : [ "declaredGroups" ],
+    "assumptions" : {
+      "authorizers" : "Node,RBAC",
+      "rbac-api" : "rbac.authorization.k8s.io/v1",
+      "service-accounts" : "authenticated-by-their-own-tokens"
+    },
+    "unmodelledPaths" : [ "other-authorizers", "admission-control", "impersonation-of-a-user-or-group", "indirect-grants", "client-certificate-groups", "aggregated-api-servers" ],
+    "limits" : [ "layer L1 only: what the RBAC objects grant, not whether the subject can log in or reach the API server", "clusters whose authorizers are Node,RBAC: webhooks, ABAC and other authorizers are not evaluated", "admission control and object validation are not evaluated: a granted request can still be refused", "whether a resource that is not part of Kubernetes itself is namespaced is not known: an answer that depends on it says so", "a ServiceAccount is assumed to authenticate with its own tokens: a client certificate with its name can carry other groups", "the groups of a user are not observed; a declared group is a hypothesis of the query and not a fact", "roles, bindings, rules and subjects are read in separate lists: no decided answer is contemporary", "another identity is looked for in one step only, which gives POTENTIAL: running a pod as a ServiceAccount that has the access, or impersonating it; other ways and longer chains are not evaluated, and a DENIED names them", "POTENTIAL says that the permissions allow the step, not that it was made or would succeed; whether the access exists already is in directAccess" ],
+    "sources" : [ "cluster-1-92vbw", "cluster-big-2-hwz5", "cluster-steps-6-227kz" ]
+  }, {
+    "domain" : "postgresql-privileges",
+    "evaluator" : "postgresql-privileges-potential",
+    "evaluatorVersion" : "1",
+    "inverseEvaluator" : "postgresql-privileges",
+    "inverseEvaluatorVersion" : "1",
+    "layer" : "L1",
+    "questions" : [ "forward", "inverse" ],
+    "outcomes" : [ "CONFIRMED", "DENIED", "POTENTIAL", "UNKNOWN" ],
+    "inverseOutcomes" : [ "CONFIRMED", "DENIED", "UNKNOWN" ],
+    "steps" : [ "set-role", "admin-self-grant" ],
+    "subjects" : {
+      "kinds" : [ "role" ],
+      "person" : "not-supported"
+    },
+    "actions" : {
+      "pg.role" : [ "MEMBER", "USAGE", "SET" ],
+      "pg.database" : [ "CREATE", "CONNECT", "TEMPORARY" ],
+      "pg.schema" : [ "CREATE", "USAGE" ],
+      "pg.relation" : [ "SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER", "MAINTAIN", "USAGE" ],
+      "pg.column" : [ "SELECT", "INSERT", "UPDATE", "REFERENCES" ]
+    },
+    "hypotheses" : [ ],
+    "assumptions" : {
+      "access-hooks" : "none",
+      "server" : "PostgreSQL 16 to 19, unmodified"
+    },
+    "unmodelledPaths" : [ "views", "security-definer-functions", "triggers", "row-security", "server-programs-and-files", "createrole" ],
+    "limits" : [ "layer L1 only: one privilege on one object, not whether the role can log in, connect or read any row", "USAGE on the schema and CONNECT on the database are separate questions: a privilege on a table alone does not make it readable", "row security is not evaluated", "views, functions of another role and triggers are not evaluated, nor what a role may do on the machine of the server", "PostgreSQL 16 to 19, unmodified: extensions that change the checks are not known", "system catalogs are not evaluated", "roles are read apart from the objects of a database: no decided answer about a schema, relation or column is contemporary", "another role is looked at in one step only, which gives POTENTIAL: SET ROLE to a role that has the privilege, or the grant to itself of one that it administers; other ways and longer chains are not evaluated, and a DENIED names them", "POTENTIAL says that the permissions allow the step, not that it was made or would succeed; whether the access exists already is in directAccess" ],
+    "sources" : [ "database-4-c16x", "database-steps-7-4ppvy" ]
+  }, {
+    "domain" : "active-directory-membership",
+    "evaluator" : "active-directory-membership",
+    "evaluatorVersion" : "2",
+    "inverseEvaluator" : "active-directory-membership",
+    "inverseEvaluatorVersion" : "2",
+    "layer" : "L1",
+    "questions" : [ "forward", "inverse" ],
+    "outcomes" : [ "CONFIRMED", "DENIED", "UNKNOWN" ],
+    "inverseOutcomes" : [ "CONFIRMED", "DENIED", "UNKNOWN" ],
+    "steps" : [ ],
+    "subjects" : {
+      "kinds" : [ "account", "person" ],
+      "person" : "definitive-current-association-only",
+      "accountTypes" : [ "ad.user", "ad.computer", "ad.group", "ad.foreign-security-principal", "ad.contact" ]
+    },
+    "actions" : {
+      "ad.group" : [ "member" ]
+    },
+    "hypotheses" : [ ],
+    "assumptions" : {
+      "member-lists" : "proven readable by the connector, version 0.2.0 or later",
+      "membership" : "stored values of member and primaryGroupID"
+    },
+    "unmodelledPaths" : [ "other-domains", "sid-history", "computed-groups", "permissions-on-directory-objects" ],
+    "limits" : [ "layer L1 only: the membership the directory stores, not the token of a logon and not access to anything", "one domain: members and groups of other domains, trusts and SID history are not evaluated", "what a connector before 0.2.0 read decides nothing: evidence-from-superseded-connector until a later one has completed a discovery", "a disabled account is still a member", "groups that nobody maintains, such as Authenticated Users, are not evaluated", "a person has an answer only through a trusted binding, and today only the synthetic laboratory has one: no real person can be asked about", "a question about a person is answered for the one associated account: another account of the same person that nothing links to them is not known" ],
+    "sources" : [ "directory-5-25cqd", "directory-gone-9-2ccd4", "directory-old-8-8mmy4" ]
+  } ]
+}

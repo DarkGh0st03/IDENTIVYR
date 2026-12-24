@@ -12,7 +12,22 @@
 #                                 credential directory, and write the connector's non-secret settings
 #   kubernetes-lab.sh denials     check, with the discovery token, that the target refuses everything the
 #                                 identity must not do (403 from the API server, told apart from network errors)
+#   kubernetes-lab.sh executor-identity  create the M4-B executor's identity: service account identivyr-executor with
+#                                 get/delete on RoleBindings of the covered namespaces, get on kube-system, and
+#                                 an admission policy that keeps protected bindings out of its reach
+#   kubernetes-lab.sh executor-token     mint its 10-minute token and write its target settings (.secrets/executor)
+#   kubernetes-lab.sh executor-denials   check, with its token, that the target refuses everything else
+#   kubernetes-lab.sh verifier-identity  create the M4-C access verifier's identity: service account identivyr-verifier,
+#                                 which may create SubjectAccessReviews and nothing else
+#   kubernetes-lab.sh verifier-token     mint its 10-minute token and write its cluster settings (.secrets/verifier)
+#   kubernetes-lab.sh verifier-denials   check, with its token, that the target refuses everything else
 #   kubernetes-lab.sh recreate    delete and recreate one service account under the same name (new UID)
+#   kubernetes-lab.sh apply-bindings FILE   apply the RoleBindings of the governance scenario (M3-B) as the
+#                                 provisioning identity: a change made to the cluster after it was approved
+#   kubernetes-lab.sh apply-remediation FILE   apply the objects of the remediation scenario (M4-C, idv-rem-*)
+#   kubernetes-lab.sh recreate-binding FILE NAME   create one of its RoleBindings again, after its deletion
+#   kubernetes-lab.sh binding-exists NAMESPACE NAME   exit status 0 if there is such a RoleBinding
+#   kubernetes-lab.sh delete-binding NAMESPACE NAME   delete one fixture RoleBinding
 #   kubernetes-lab.sh facts       print the API server URL and the cluster identity (kube-system UID)
 #   kubernetes-lab.sh status      show the cluster's node and resource use
 #   kubernetes-lab.sh teardown    delete the cluster, its network and this lab's files
@@ -46,6 +61,10 @@ NETWORK=identivyr-kind
 NODE="$CLUSTER-control-plane"
 NODE_MEMORY="${IDV_K8S_NODE_MEMORY:-2g}"
 NODE_CPUS="${IDV_K8S_NODE_CPUS:-2}"
+# kind-config.yaml, or on a host with cgroup v1 and without CAP_SYS_RESOURCE (a Claude Code cloud
+# container) kind-config-restricted-host.yaml: the same cluster, see that file.
+KIND_CONFIG="${IDV_K8S_KIND_CONFIG:-kind-config.yaml}"
+[[ "$KIND_CONFIG" =~ ^kind-config(-restricted-host)?\.yaml$ ]] || { echo "FAIL: unknown Kind configuration '$KIND_CONFIG'" >&2; exit 2; }
 NAMESPACE_COUNT="${IDV_K8S_NAMESPACES:-4}"
 SECRETS="$HERE/.secrets"
 ADMIN_KUBECONFIG="$SECRETS/admin/kubeconfig"
@@ -57,6 +76,12 @@ DATASET_DIR="$REPOSITORY/.lab-data/$PROJECT/synthetic-org"
 READ_PLANE_SECRETS_DIR="${IDV_READ_PLANE_SECRETS_DIR:-$REPOSITORY/infra/admin-plane/.secrets/read-plane}"
 DISCOVERY_NAMESPACE=identivyr-system
 DISCOVERY_ACCOUNT=identivyr-discovery
+EXECUTOR_ACCOUNT=identivyr-executor
+EXECUTOR_DIR="$SECRETS/executor"
+VERIFIER_ACCOUNT=identivyr-verifier
+VERIFIER_DIR="$SECRETS/verifier"
+# The identity that the denial checks use.
+PROBE_ACCOUNT="$DISCOVERY_ACCOUNT"
 TOKEN_DURATION=10m
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -112,13 +137,17 @@ kadmin() {
   "$KUBECTL_BIN" --kubeconfig "$(native_path "$ADMIN_KUBECONFIG")" --context "$CONTEXT" "$@"
 }
 
-# kubectl as the discovery identity (token in a probe kubeconfig, used only for the denial checks).
-kdiscovery() {
-  "$KUBECTL_BIN" --kubeconfig "$(native_path "$PROBE_DIR/kubeconfig")" --context identivyr-discovery "$@"
+# kubectl as the identity under test (token in a probe kubeconfig, used only for the denial checks).
+kprobe() {
+  "$KUBECTL_BIN" --kubeconfig "$(native_path "$PROBE_DIR/kubeconfig")" --context probe "$@"
 }
 
 cluster_exists() {
-  "$KIND_BIN" get clusters 2>/dev/null | grep -qx "$CLUSTER"
+  # The whole answer first: grep -q leaves at the first match, and kind, still writing the other names, then
+  # fails the pipe. A kind that cannot answer is not a cluster that is missing.
+  local clusters
+  clusters="$("$KIND_BIN" get clusters 2>/dev/null)" || fail "kind cannot list the clusters: is Docker running, and is IDV_KIND the pinned binary?"
+  grep -qxF -- "$CLUSTER" <<<"$clusters"
 }
 
 cmd_bootstrap() {
@@ -132,7 +161,7 @@ cmd_bootstrap() {
   chmod 700 "$SECRETS" "$SECRETS/admin"
   echo "Creating Kind cluster $CLUSTER ($KIND_NODE_IMAGE) on network $NETWORK ..."
   KIND_EXPERIMENTAL_DOCKER_NETWORK="$NETWORK" "$KIND_BIN" create cluster --name "$CLUSTER" \
-    --image "$KIND_NODE_IMAGE" --config "$(native_path "$HERE/kind-config.yaml")" \
+    --image "$KIND_NODE_IMAGE" --config "$(native_path "$HERE/$KIND_CONFIG")" \
     --kubeconfig "$(native_path "$ADMIN_KUBECONFIG")" --wait 180s
   chmod 600 "$ADMIN_KUBECONFIG"
   docker update --memory "$NODE_MEMORY" --memory-swap "$NODE_MEMORY" --cpus "$NODE_CPUS" "$NODE" >/dev/null
@@ -251,7 +280,7 @@ probe_kubeconfig() {
   mkdir -p "$PROBE_DIR"
   chmod 700 "$PROBE_DIR"
   local token
-  token="$(kadmin create token "$DISCOVERY_ACCOUNT" -n "$DISCOVERY_NAMESPACE" --duration "$TOKEN_DURATION")"
+  token="$(kadmin create token "$PROBE_ACCOUNT" -n "$DISCOVERY_NAMESPACE" --duration "$TOKEN_DURATION")"
   (
     umask 077
     cat > "$PROBE_DIR/kubeconfig" <<EOF
@@ -263,13 +292,13 @@ clusters:
       server: $(api_server)
       certificate-authority-data: $(kadmin config view --minify --raw -o 'jsonpath={.clusters[0].cluster.certificate-authority-data}')
 users:
-  - name: identivyr-discovery
+  - name: probe
     user:
       token: $token
 contexts:
-  - name: identivyr-discovery
-    context: {cluster: identivyr, user: identivyr-discovery}
-current-context: identivyr-discovery
+  - name: probe
+    context: {cluster: identivyr, user: probe}
+current-context: probe
 EOF
   )
 }
@@ -279,8 +308,8 @@ EOF
 expect_denied() { # description kubectl-arguments...
   local description="$1" out
   shift
-  if out="$(kdiscovery "$@" --request-timeout=10s 2>&1)"; then
-    fail "DENIAL MISSING: $description succeeded as the discovery identity"
+  if out="$(kprobe "$@" --request-timeout=10s 2>&1)"; then
+    fail "DENIAL MISSING: $description succeeded as $PROBE_ACCOUNT"
   fi
   if grep -qiE 'Unable to connect|connection refused|i/o timeout|no such host|x509|certificate|TLS handshake|Unauthorized' <<<"$out"; then
     fail "INCONCLUSIVE: $description failed for a network, TLS or authentication reason, not a denial: $(head -c 200 <<<"$out")"
@@ -293,8 +322,8 @@ expect_denied() { # description kubectl-arguments...
 expect_no() { # verb resource [namespace]: the API server's own answer for the identity (SelfSubjectAccessReview)
   local out
   # Standard output only: kubectl may warn on standard error (for example about a cluster-scoped resource).
-  out="$(kdiscovery auth can-i "$1" "$2" ${3:+-n "$3"} 2>/dev/null || true)"
-  [[ "$out" == "no" ]] || fail "the discovery identity may '$1 $2'${3:+ in $3} (answer: $out)"
+  out="$(kprobe auth can-i "$1" "$2" ${3:+-n "$3"} 2>/dev/null || true)"
+  [[ "$out" == "no" ]] || fail "$PROBE_ACCOUNT may '$1 $2'${3:+ in $3} (answer: $out)"
   pass "not permitted: $1 $2${3:+ in $3}"
 }
 
@@ -308,7 +337,7 @@ cmd_denials() {
   empty="$PROBE_DIR/empty.json"
   echo '{}' > "$empty"
   # Control: the same identity and path do work for what is granted, so a denial below is not a network failure.
-  kdiscovery get serviceaccounts -n "$first" --request-timeout=10s >/dev/null || fail "control read failed: the denial checks would be inconclusive"
+  kprobe get serviceaccounts -n "$first" --request-timeout=10s >/dev/null || fail "control read failed: the denial checks would be inconclusive"
   pass "control: the discovery identity lists service accounts in $first"
   expect_denied "read a Secret (get)" get secret idv-canary -n "$first"
   expect_denied "list Secrets" get secrets -n "$first"
@@ -339,6 +368,257 @@ cmd_denials() {
   pass "probe kubeconfig removed"
 }
 
+executor_rbac() { # namespaces (comma separated)
+  local ns
+  cat <<EOF
+{"apiVersion": "v1", "kind": "List", "items": [
+  {"apiVersion": "v1", "kind": "ServiceAccount", "automountServiceAccountToken": false,
+   "metadata": {"name": "$EXECUTOR_ACCOUNT", "namespace": "$DISCOVERY_NAMESPACE"}},
+  {"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "ClusterRole", "metadata": {"name": "identivyr-executor-cluster"},
+   "rules": [{"apiGroups": [""], "resources": ["namespaces"], "verbs": ["get"], "resourceNames": ["kube-system"]}]},
+  {"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "ClusterRoleBinding", "metadata": {"name": "identivyr-executor-cluster"},
+   "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "identivyr-executor-cluster"},
+   "subjects": [{"kind": "ServiceAccount", "name": "$EXECUTOR_ACCOUNT", "namespace": "$DISCOVERY_NAMESPACE"}]},
+  {"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "ClusterRole", "metadata": {"name": "identivyr-executor-namespace"},
+   "rules": [{"apiGroups": ["rbac.authorization.k8s.io"], "resources": ["rolebindings"], "verbs": ["get", "delete"]}]}
+$(for ns in ${1//,/ }; do cat <<INNER
+  ,{"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "RoleBinding", "metadata": {"name": "identivyr-executor", "namespace": "$ns"},
+   "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "identivyr-executor-namespace"},
+   "subjects": [{"kind": "ServiceAccount", "name": "$EXECUTOR_ACCOUNT", "namespace": "$DISCOVERY_NAMESPACE"}]}
+INNER
+done)
+]}
+EOF
+}
+
+# RBAC can name the namespaces but not exclude an object inside them, and the discovery's own RoleBinding is in each
+# of them. This admission policy refuses it on the cluster, so that the limit also holds for a stolen token. It
+# applies to the executor's identity only and repeats the rules of TargetRules and of the operation document.
+executor_admission() { # namespaces (comma separated)
+  "$(python_cmd)" - "$1" "$DISCOVERY_NAMESPACE" "$EXECUTOR_ACCOUNT" <<'PY'
+import json, sys
+namespaces, home, account = sys.argv[1].split(","), sys.argv[2], sys.argv[3]
+name = "identivyr-executor-limits"
+free = lambda value: f"!{value}.lowerAscii().matches('^(kube-|identivyr)')"
+subjects = "oldObject.subjects"
+rules = [
+    (f"request.namespace in {json.dumps(namespaces)}", "namespace not covered"),
+    (f"{free('oldObject.metadata.name')} && {free('oldObject.roleRef.name')}", "protected binding or role"),
+    (f"has({subjects}) && {subjects}.size() == 1 && {subjects}[0].kind == 'ServiceAccount'", "not exactly one service account"),
+    (f"!has({subjects}) || {subjects}.all(s, {free('s.name')} && (!has(s.namespace) || {free('s.namespace')}))", "protected service account"),
+]
+api = "admissionregistration.k8s.io/v1"
+print(json.dumps({"apiVersion": "v1", "kind": "List", "items": [
+    {"apiVersion": api, "kind": "ValidatingAdmissionPolicy", "metadata": {"name": name}, "spec": {
+        "failurePolicy": "Fail",
+        "matchConstraints": {"resourceRules": [{"apiGroups": ["rbac.authorization.k8s.io"], "apiVersions": ["v1"],
+                                                "operations": ["DELETE"], "resources": ["rolebindings"]}]},
+        "matchConditions": [{"name": "executor", "expression": f"request.userInfo.username == 'system:serviceaccount:{home}:{account}'"}],
+        "validations": [{"expression": e, "message": f"identivyr-executor: {m}", "reason": "Forbidden"} for e, m in rules]}},
+    {"apiVersion": api, "kind": "ValidatingAdmissionPolicyBinding", "metadata": {"name": name},
+     "spec": {"policyName": name, "validationActions": ["Deny"]}}]}))
+PY
+}
+
+cmd_executor_identity() {
+  require_cluster
+  kadmin get namespace "$DISCOVERY_NAMESPACE" >/dev/null 2>&1 || fail "no $DISCOVERY_NAMESPACE namespace: run '$0 identity' first"
+  local namespaces
+  namespaces="$(covered_namespaces)"
+  # The limits first: the identity never exists without them.
+  executor_admission "$namespaces" > "$WORK/executor-admission.json"
+  kadmin apply -f "$(native_path "$WORK/executor-admission.json")" >/dev/null
+  executor_rbac "$namespaces" > "$WORK/executor-rbac.json"
+  kadmin apply -f "$(native_path "$WORK/executor-rbac.json")" >/dev/null
+  # The API server takes a few seconds to enforce a new policy.
+  local try out
+  for try in $(seq 30); do
+    out="$(kadmin delete rolebinding identivyr-executor -n "${namespaces%%,*}" --dry-run=server \
+      --as "system:serviceaccount:$DISCOVERY_NAMESPACE:$EXECUTOR_ACCOUNT" 2>&1 || true)"
+    [[ "$out" == *"identivyr-executor: protected binding or role"* ]] && break
+    [[ "$try" -lt 30 ]] || fail "the admission policy of the executor is not enforced: $(head -c 200 <<<"$out")"
+    sleep 1
+  done
+  pass "admission policy enforced: the executor's identity cannot delete protected RoleBindings"
+  pass "executor identity $DISCOVERY_NAMESPACE/$EXECUTOR_ACCOUNT: get and delete RoleBindings in $namespaces; get kube-system"
+}
+
+cmd_executor_token() {
+  require_cluster
+  mkdir -p "$EXECUTOR_DIR"
+  chmod 700 "$EXECUTOR_DIR"
+  (
+    umask 077
+    kadmin create token "$EXECUTOR_ACCOUNT" -n "$DISCOVERY_NAMESPACE" --duration "$TOKEN_DURATION" > "$EXECUTOR_DIR/kubernetes_token"
+  )
+  kadmin config view --minify --raw -o 'jsonpath={.clusters[0].cluster.certificate-authority-data}' \
+    | base64 -d > "$EXECUTOR_DIR/cluster-ca.pem"
+  {
+    echo "kubernetes.api-server=$(api_server)"
+    echo "kubernetes.ca-file=$(mixed_path "$EXECUTOR_DIR/cluster-ca.pem")"
+    echo "kubernetes.namespaces=$(covered_namespaces)"
+    echo "cluster-uid=$(cluster_uid)"
+  } > "$EXECUTOR_DIR/target.properties"
+  pass "token for $DISCOVERY_NAMESPACE/$EXECUTOR_ACCOUNT minted ($TOKEN_DURATION) into $EXECUTOR_DIR"
+}
+
+cmd_executor_denials() {
+  require_cluster
+  local namespaces first verb
+  namespaces="$(covered_namespaces)"
+  first="${namespaces%%,*}"
+  PROBE_ACCOUNT="$EXECUTOR_ACCOUNT"
+  probe_kubeconfig
+  # Control: what is granted works, so a denial below is not a network failure.
+  kprobe get rolebinding identivyr-executor -n "$first" --request-timeout=10s >/dev/null || fail "control read failed: the denial checks would be inconclusive"
+  [[ "$(kprobe auth can-i delete rolebindings.rbac.authorization.k8s.io -n "$first")" == yes ]] || fail "the executor cannot delete RoleBindings in $first"
+  pass "control: the executor identity reads a RoleBinding in $first and may delete there"
+  expect_denied "create a RoleBinding" create rolebinding idv-probe -n "$first" --clusterrole=view --serviceaccount=default:default
+  expect_denied "modify a RoleBinding" patch rolebinding identivyr-executor -n "$first" --type=merge -p '{"metadata":{"labels":{"a":"b"}}}'
+  expect_denied "list RoleBindings" get rolebindings -n "$first"
+  expect_denied "delete every RoleBinding of a namespace" delete --raw "/apis/rbac.authorization.k8s.io/v1/namespaces/$first/rolebindings"
+  expect_denied "delete a Role" delete role idv-probe -n "$first"
+  expect_denied "delete a ClusterRoleBinding" delete clusterrolebinding identivyr-executor-cluster
+  expect_denied "delete a ServiceAccount" delete serviceaccount default -n "$first"
+  expect_denied "read a Secret" get secret idv-canary -n "$first"
+  expect_denied "list Secrets" get secrets -A
+  expect_denied "list Pods" get pods -n "$first"
+  expect_denied "outside the covered namespaces: read a RoleBinding" get rolebinding idv-probe -n idv-outside
+  expect_denied "outside the covered namespaces: delete a RoleBinding" delete rolebinding idv-probe -n idv-outside
+  expect_denied "kube-system: delete a RoleBinding" delete rolebinding kube-proxy -n kube-system
+  expect_denied "identivyr-system: read a RoleBinding" get rolebinding idv-probe -n "$DISCOVERY_NAMESPACE"
+  # Inside a covered namespace RBAC allows the deletion: these are refused by the admission policy.
+  expect_policy() { # description binding
+    local out
+    if out="$(kprobe delete rolebinding "$2" -n "$first" --request-timeout=10s 2>&1)"; then
+      fail "DENIAL MISSING: $1 succeeded as $PROBE_ACCOUNT"
+    fi
+    [[ "$out" == *Forbidden* && "$out" == *"identivyr-executor-limits"* ]] || fail "INCONCLUSIVE: $1: $(head -c 200 <<<"$out")"
+    kadmin get rolebinding "$2" -n "$first" >/dev/null || fail "$1: the binding is gone"
+    pass "refused by the admission policy (403): $1"
+  }
+  local probe=idv-policy-probe
+  probe_binding() { # role subject options
+    kadmin delete rolebinding "$probe" -n "$first" --ignore-not-found >/dev/null
+    kadmin create rolebinding "$probe" -n "$first" "$@" >/dev/null
+  }
+  expect_policy "delete the discovery's own RoleBinding" identivyr-discovery
+  expect_policy "delete the executor's own RoleBinding" identivyr-executor
+  probe_binding --clusterrole=identivyr-discovery-namespace --serviceaccount=default:default
+  expect_policy "delete a binding to an IDENTIVYR role" "$probe"
+  probe_binding --clusterrole=view --serviceaccount="$DISCOVERY_NAMESPACE:any"
+  expect_policy "delete a binding of an IDENTIVYR service account" "$probe"
+  probe_binding --clusterrole=view --serviceaccount=kube-system:any
+  expect_policy "delete a binding of a system service account" "$probe"
+  probe_binding --clusterrole=view --user=someone
+  expect_policy "delete a user's binding" "$probe"
+  probe_binding --clusterrole=view --serviceaccount=default:default --serviceaccount=default:other
+  expect_policy "delete a binding with two subjects" "$probe"
+  probe_binding --clusterrole=view --serviceaccount=default:default
+  kprobe delete rolebinding "$probe" -n "$first" --request-timeout=10s >/dev/null || fail "control: an ordinary binding could not be deleted"
+  pass "control: the policy lets the identity delete an ordinary binding"
+  expect_denied "change the admission policy" delete validatingadmissionpolicy identivyr-executor-limits
+  expect_denied "read another namespace" get namespace "$first"
+  expect_denied "impersonation" get namespace kube-system --as=system:admin
+  expect_denied "mint a token" create token "$EXECUTOR_ACCOUNT" -n "$DISCOVERY_NAMESPACE"
+  for verb in create update patch deletecollection list watch; do
+    expect_no "$verb" rolebindings.rbac.authorization.k8s.io "$first"
+  done
+  expect_no escalate roles.rbac.authorization.k8s.io "$first"
+  expect_no bind clusterroles.rbac.authorization.k8s.io
+  expect_no impersonate users
+  expect_no '*' '*'
+  rm -rf "$PROBE_DIR"
+  pass "probe kubeconfig removed"
+}
+
+# The one permission of ADR-054: to ask what the cluster would answer to someone. It is cluster-wide because the review
+# is; it reads no object, so this identity cannot even find out which cluster it is in.
+verifier_rbac() {
+  cat <<EOF
+{"apiVersion": "v1", "kind": "List", "items": [
+  {"apiVersion": "v1", "kind": "ServiceAccount", "automountServiceAccountToken": false,
+   "metadata": {"name": "$VERIFIER_ACCOUNT", "namespace": "$DISCOVERY_NAMESPACE"}},
+  {"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "ClusterRole", "metadata": {"name": "$VERIFIER_ACCOUNT"},
+   "rules": [{"apiGroups": ["authorization.k8s.io"], "resources": ["subjectaccessreviews"], "verbs": ["create"]}]},
+  {"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "ClusterRoleBinding", "metadata": {"name": "$VERIFIER_ACCOUNT"},
+   "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "$VERIFIER_ACCOUNT"},
+   "subjects": [{"kind": "ServiceAccount", "name": "$VERIFIER_ACCOUNT", "namespace": "$DISCOVERY_NAMESPACE"}]}
+]}
+EOF
+}
+
+cmd_verifier_identity() {
+  require_cluster
+  kadmin get namespace "$DISCOVERY_NAMESPACE" >/dev/null 2>&1 || fail "no $DISCOVERY_NAMESPACE namespace: run '$0 identity' first"
+  verifier_rbac > "$WORK/verifier-rbac.json"
+  kadmin apply -f "$(native_path "$WORK/verifier-rbac.json")" >/dev/null
+  pass "verifier identity $DISCOVERY_NAMESPACE/$VERIFIER_ACCOUNT: create SubjectAccessReviews, nothing else"
+}
+
+cmd_verifier_token() {
+  require_cluster
+  mkdir -p "$VERIFIER_DIR"
+  chmod 700 "$VERIFIER_DIR"
+  (
+    umask 077
+    kadmin create token "$VERIFIER_ACCOUNT" -n "$DISCOVERY_NAMESPACE" --duration "$TOKEN_DURATION" > "$VERIFIER_DIR/kubernetes_token"
+  )
+  kadmin config view --minify --raw -o 'jsonpath={.clusters[0].cluster.certificate-authority-data}' \
+    | base64 -d > "$VERIFIER_DIR/cluster-ca.pem"
+  {
+    echo "api-server=$(api_server)"
+    echo "ca-file=$(mixed_path "$VERIFIER_DIR/cluster-ca.pem")"
+    echo "uid=$(cluster_uid)"
+  } > "$VERIFIER_DIR/cluster.properties"
+  pass "token for $DISCOVERY_NAMESPACE/$VERIFIER_ACCOUNT minted ($TOKEN_DURATION) into $VERIFIER_DIR"
+}
+
+cmd_verifier_denials() {
+  require_cluster
+  local namespaces first verb review out
+  namespaces="$(covered_namespaces)"
+  first="${namespaces%%,*}"
+  PROBE_ACCOUNT="$VERIFIER_ACCOUNT"
+  probe_kubeconfig
+  # Control: what is granted works, so a denial below is not a network failure.
+  review="$PROBE_DIR/review.json"
+  echo '{"apiVersion":"authorization.k8s.io/v1","kind":"SubjectAccessReview","spec":{"user":"system:serviceaccount:default:default","resourceAttributes":{"verb":"get","resource":"pods","namespace":"default"}}}' > "$review"
+  out="$(kprobe create --validate=false -f "$(native_path "$review")" -o 'jsonpath={.status.allowed}' --request-timeout=10s)" || fail "control review failed: the denial checks would be inconclusive"
+  [[ "$out" == false ]] || fail "control review: unexpected answer '$out'"
+  pass "control: the verifier identity asks the cluster what another account may do"
+  expect_denied "read the cluster's identity" get namespace kube-system
+  expect_denied "list namespaces" get namespaces
+  expect_denied "list service accounts" get serviceaccounts -n "$first"
+  expect_denied "read a RoleBinding" get rolebinding identivyr-discovery -n "$first"
+  expect_denied "list RoleBindings" get rolebindings -A
+  expect_denied "list ClusterRoleBindings" get clusterrolebindings
+  expect_denied "delete a RoleBinding" delete rolebinding identivyr-discovery -n "$first"
+  expect_denied "create a RoleBinding" create rolebinding idv-probe -n "$first" --clusterrole=view --serviceaccount=default:default
+  expect_denied "read a Secret" get secret idv-canary -n "$first"
+  expect_denied "list Secrets" get secrets -A
+  expect_denied "list Pods" get pods -n "$first"
+  expect_denied "impersonation" get namespace kube-system --as=system:admin
+  expect_denied "mint a token" create token "$VERIFIER_ACCOUNT" -n "$DISCOVERY_NAMESPACE"
+  for verb in get list watch create update patch delete deletecollection; do
+    expect_no "$verb" rolebindings.rbac.authorization.k8s.io "$first"
+  done
+  expect_no create localsubjectaccessreviews.authorization.k8s.io "$first"
+  expect_no escalate roles.rbac.authorization.k8s.io "$first"
+  expect_no bind clusterroles.rbac.authorization.k8s.io
+  expect_no impersonate users
+  expect_no '*' '*'
+  # The other identities did not gain it: only the verifier may ask about others.
+  local other
+  for other in "$DISCOVERY_ACCOUNT" "$EXECUTOR_ACCOUNT"; do
+    [[ "$(kadmin auth can-i create subjectaccessreviews.authorization.k8s.io --as "system:serviceaccount:$DISCOVERY_NAMESPACE:$other" 2>/dev/null || true)" == no ]] \
+      || fail "$other may ask about other accounts"
+    pass "$other may not ask about other accounts"
+  done
+  rm -rf "$PROBE_DIR"
+  pass "probe kubeconfig removed"
+}
+
 cmd_recreate() { # namespace name
   require_cluster
   local ns="$1" name="$2" before after
@@ -358,6 +638,46 @@ PY
   after="$(kadmin get serviceaccount "$name" -n "$ns" -o 'jsonpath={.metadata.uid}')"
   [[ -n "$after" && "$after" != "$before" ]] || fail "service account $ns/$name was not recreated with a new UID"
   echo "$before $after"
+}
+
+cmd_apply_bindings() { # file: a List of RoleBindings, all in the fixture namespaces
+  require_cluster
+  "$(python_cmd)" -c 'import json,sys
+items = json.load(open(sys.argv[1], encoding="utf-8"))["items"]
+sys.exit(not items or any(i["kind"] != "RoleBinding" or not i["metadata"]["namespace"].startswith("idv-") for i in items))' \
+    "$(native_path "$1")" || fail "$1 holds other objects than fixture RoleBindings"
+  kadmin apply -f "$(native_path "$1")" >/dev/null
+}
+
+cmd_apply_remediation() { # file: the objects of the remediation scenario (M4-C), all named idv-rem-*
+  require_cluster
+  "$(python_cmd)" -c 'import json,sys
+items = json.load(open(sys.argv[1], encoding="utf-8"))["items"]
+kinds = {"ServiceAccount", "Role", "RoleBinding", "ClusterRole", "ClusterRoleBinding"}
+sys.exit(not items or any(i["kind"] not in kinds or not i["metadata"]["name"].startswith("idv-rem-")
+                          or not i["metadata"].get("namespace", "idv-").startswith("idv-") for i in items))' \
+    "$(native_path "$1")" || fail "$1 holds other objects than those of the remediation scenario"
+  kadmin apply -f "$(native_path "$1")" >/dev/null
+}
+
+cmd_binding_exists() { # namespace name
+  require_cluster
+  [[ -n "$(kadmin get rolebinding "$2" -n "$1" --ignore-not-found -o name)" ]]
+}
+
+cmd_recreate_binding() { # file name: creates again one RoleBinding of the remediation scenario, with a new UID
+  require_cluster
+  "$(python_cmd)" -c 'import json,sys
+print(json.dumps(next(i for i in json.load(open(sys.argv[1], encoding="utf-8"))["items"]
+                      if i["kind"] == "RoleBinding" and i["metadata"]["name"] == sys.argv[2] and sys.argv[2].startswith("idv-rem-"))))' \
+    "$(native_path "$1")" "$2" > "$WORK/binding.json" || fail "no RoleBinding $2 in $1"
+  kadmin create -f "$(native_path "$WORK/binding.json")" >/dev/null
+}
+
+cmd_delete_binding() { # namespace name
+  require_cluster
+  [[ "${1:-}" == idv-* && "${2:-}" == idv-* ]] || fail "usage: $0 delete-binding NAMESPACE NAME (fixture objects only)"
+  kadmin delete rolebinding "$2" -n "$1" >/dev/null
 }
 
 cmd_facts() {
@@ -394,13 +714,24 @@ case "${1:-}" in
   identity) cmd_identity ;;
   token) cmd_token ;;
   denials) cmd_denials ;;
+  executor-identity) cmd_executor_identity ;;
+  executor-token) cmd_executor_token ;;
+  executor-denials) cmd_executor_denials ;;
+  verifier-identity) cmd_verifier_identity ;;
+  verifier-token) cmd_verifier_token ;;
+  verifier-denials) cmd_verifier_denials ;;
   recreate) shift; cmd_recreate "$@" ;;
+  apply-bindings) shift; cmd_apply_bindings "$@" ;;
+  apply-remediation) shift; cmd_apply_remediation "$@" ;;
+  recreate-binding) shift; cmd_recreate_binding "$@" ;;
+  binding-exists) shift; cmd_binding_exists "$@" ;;
+  delete-binding) shift; cmd_delete_binding "$@" ;;
   facts) cmd_facts ;;
   exposure) require_cluster; cmd_check_exposure ;;
   status) cmd_status ;;
   teardown) cmd_teardown ;;
   *)
-    sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,46p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
     ;;
 esac

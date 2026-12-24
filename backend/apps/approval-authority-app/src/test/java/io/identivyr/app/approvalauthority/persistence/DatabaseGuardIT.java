@@ -1,0 +1,228 @@
+package io.identivyr.app.approvalauthority.persistence;
+
+import static io.identivyr.app.approvalauthority.support.Authority.APPROVER;
+import static io.identivyr.app.approvalauthority.support.Authority.REQUESTER;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowableOfType;
+
+import io.identivyr.app.approvalauthority.support.Authority;
+import io.identivyr.app.approvalauthority.support.AuthorityTestDatabase;
+import io.identivyr.approval.RoleBindingDeletion;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.SQLException;
+import java.time.Clock;
+import java.util.HexFormat;
+import java.util.Map;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+
+/** What the database refuses to the authority's own runtime role, whatever the application does. */
+class DatabaseGuardIT {
+
+    private static final AuthorityTestDatabase DATABASE = AuthorityTestDatabase.shared();
+    private static final String HASH = "decode(repeat('ab', 32), 'hex')";
+
+    private final RoleBindingDeletion operation = Authority.operation(Clock.systemUTC());
+    private final String id = "'" + operation.operationId() + "'";
+    private Connection connection;
+
+    @BeforeEach
+    void submitted() throws SQLException {
+        DATABASE.reset();
+        connection = DATABASE.app();
+        run("INSERT INTO core_checkpoint VALUES (5, " + HASH + ", now())");
+        run(insert("AWAITING_REQUESTER", operation.digest()));
+    }
+
+    @AfterEach
+    void close() throws SQLException {
+        connection.close();
+    }
+
+    @Test
+    void anApprovalNeedsBothPeople() throws SQLException {
+        refused("23000", "UPDATE operation SET state = 'PENDING_APPROVAL'");
+        refused("23000", decision("CONFIRMED", APPROVER));
+        run(decision("CONFIRMED", REQUESTER));
+        run("UPDATE operation SET state = 'PENDING_APPROVAL'");
+        refused("23000", decision("APPROVED", REQUESTER));
+        refused("23000", "UPDATE operation SET state = 'APPROVED', approval_expires_at = now() + interval '1 hour'");
+        run(decision("APPROVED", APPROVER));
+        refused("23514", "UPDATE operation SET state = 'APPROVED', approval_expires_at = expires_at + interval '1 second'");
+        refused("23514", "UPDATE operation SET state = 'APPROVED'");
+        run("UPDATE operation SET state = 'APPROVED', approval_expires_at = now() + interval '1 hour'");
+        refused("23000", "UPDATE operation SET state = 'REVOKED', approval_expires_at = now() + interval '2 hours'");
+    }
+
+    @Test
+    void anOperationStartsUndecidedWithTheDigestOfItsBytes() {
+        refused("23000", insert("APPROVED", operation.digest()));
+        refused("23514", insert("AWAITING_REQUESTER", "0".repeat(64)));
+        refused("23000", "UPDATE operation SET state = 'APPROVED', approval_expires_at = now()");
+        refused("23000", "UPDATE operation SET state = 'CONCLUDED', approval_expires_at = now()");
+    }
+
+    @Test
+    void aDecisionNamesTheOperationAndARecordedCheckpoint() {
+        refused("23000", decision("CONFIRMED", REQUESTER).replace(operation.digest(), "0".repeat(64)));
+        refused("23000", decision("CONFIRMED", REQUESTER).replace("'ab'", "'ac'"));
+        refused("23000", decision("CONFIRMED", REQUESTER).replace(", 5, ", ", 6, "));
+    }
+
+    @Test
+    void anAttemptNeedsAValidApprovalAndNoOther() throws SQLException {
+        refused("23000", attempt(1, 60));
+        approve();
+        refused("23514", attempt(1, 61));
+        refused("23000", attempt(2, 60));
+        run("UPDATE control SET halted = true");
+        refused("23000", attempt(1, 60));
+        run("UPDATE control SET halted = false");
+        refused("23000", attempt(1, 60).replace("now()", "(now() + interval '59 minutes 30 seconds')"));
+        run(attempt(1, 60));
+        refused("23505", attempt(2, 60));
+        refused("23000", "UPDATE attempt SET outcome = NULL, reported_at = NULL");
+        run("UPDATE attempt SET outcome = 'UNKNOWN', reported_at = now()");
+        refused("23505", attempt(2, 60));
+        run("UPDATE attempt SET outcome = 'NOT_APPLIED', reported_at = now()");
+        refused("23000", "UPDATE attempt SET outcome = 'APPLIED', reported_at = now()");
+        refused("23000", "UPDATE attempt SET outcome = 'UNKNOWN', reported_at = now()");
+        run(attempt(2, 60));
+        run("UPDATE attempt SET outcome = 'NOT_APPLIED', reported_at = now() WHERE number = 2");
+        refused("23000", attempt(3, 60));
+    }
+
+    @Test
+    void aRevokedOrConcludedOperationHasNoOtherAttempt() throws SQLException {
+        approve();
+        refused("23000", "UPDATE operation SET state = 'REVOKED'");
+        run(decision("REVOKED", APPROVER));
+        run("UPDATE operation SET state = 'REVOKED'");
+        refused("23000", attempt(1, 60));
+        refused("23000", "UPDATE operation SET state = 'APPROVED'");
+        run("UPDATE operation SET state = 'CONCLUDED'");
+        refused("23000", attempt(1, 60));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"document", "digest", "requester", "executor", "expires_at", "max_attempts", "impact", "submitted_at", "operation_id"})
+    void aSubmittedOperationNeverChanges(String column) {
+        refused("42501", "UPDATE operation SET " + column + " = " + column);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"decision,actor_id", "core_checkpoint,hash", "attempt,grant_id", "attempt,expires_at", "ledger_event,payload"})
+    void historyIsNotUpdated(String table, String column) {
+        refused("42501", "UPDATE " + table + " SET " + column + " = " + column);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"operation", "decision", "attempt", "core_checkpoint", "control", "ledger_event", "ledger_head"})
+    void nothingIsDeleted(String table) {
+        refused("42501", "DELETE FROM " + table);
+        refused("42501", "TRUNCATE " + table + " CASCADE");
+        refused("42501", "ALTER TABLE " + table + " DISABLE TRIGGER ALL");
+    }
+
+    /** The guards also hold for the owner of the tables, which the runtime role is not. */
+    @Test
+    void theOwnerIsStoppedByTheTriggers() {
+        for (String sql : new String[] {"UPDATE approval.operation SET impact = 'x'", "DELETE FROM approval.operation",
+            "UPDATE approval.core_checkpoint SET sequence = 6", "DELETE FROM approval.core_checkpoint"}) {
+            assertThat(catchThrowableOfType(IllegalStateException.class, () -> DATABASE.superuser("SET ROLE approval_owner; " + sql)))
+                    .as(sql).isNotNull();
+        }
+    }
+
+    @Test
+    void checkpointsOnlyGoForwardAndTheHaltIsOneRow() {
+        refused("23000", "INSERT INTO core_checkpoint VALUES (4, " + HASH + ", now())");
+        refused("23514", "INSERT INTO core_checkpoint VALUES (9007199254740992, " + HASH + ", now())");
+        refused("42501", "INSERT INTO control VALUES (2, false, 'x', now())");
+    }
+
+    @Test
+    void aConnectionWithoutTlsIsRefused() {
+        SQLException e = catchThrowableOfType(SQLException.class, () -> java.sql.DriverManager.getConnection(
+                DATABASE.url() + "?sslmode=disable", "approval_app", DATABASE.appPassword()).close());
+        assertThat(e.getSQLState()).isEqualTo("28000");
+    }
+
+    @Test
+    void theLedgerCommandFindsAChange(@TempDir Path secrets) throws Exception {
+        Files.writeString(secrets.resolve(LedgerVerification.PASSWORD_FILE), DATABASE.appPassword());
+        Files.copy(AuthorityTestDatabase.CERTIFICATE.file(), secrets.resolve("database_certificate.pem"));
+        Map<String, String> environment = Map.of("IDENTIVYR_APPROVAL_DB_URL", DATABASE.url(), "IDENTIVYR_APPROVAL_SECRETS_DIR", secrets.toString());
+        try (var source = new com.zaxxer.hikari.HikariDataSource()) {
+            source.setJdbcUrl(DATABASE.url());
+            source.setUsername("approval_app");
+            source.setPassword(DATABASE.appPassword());
+            var o = Authority.operation(Clock.systemUTC());
+            Authority.service(source, Authority.properties(), Clock.systemUTC())
+                    .submit(Authority.CORE, o.operationId(), o.canonicalBytes(), "", new io.identivyr.app.approvalauthority.operation.OperationService.Checkpoint(6, new byte[32]));
+        }
+        assertThat(LedgerVerification.run(environment)).isZero();
+        DATABASE.superuser("SET session_replication_role = replica; UPDATE approval.ledger_event SET actor_id = 'someone'");
+        assertThat(LedgerVerification.run(environment)).isEqualTo(1);
+        assertThat(LedgerVerification.run(Map.of("IDENTIVYR_APPROVAL_SECRETS_DIR", secrets.resolve("none").toString()))).isEqualTo(2);
+        assertThat(LedgerVerification.run(Map.of("IDENTIVYR_APPROVAL_DB_URL", "jdbc:postgresql://127.0.0.1:1/approval",
+                "IDENTIVYR_APPROVAL_SECRETS_DIR", secrets.toString()))).isEqualTo(2);
+    }
+
+    @Test
+    void theMigrateCommandNeedsItsOwnCredential(@TempDir Path secrets) throws Exception {
+        Path file = secrets.resolve(AuthorityDatabaseMigration.PASSWORD_FILE);
+        Map<String, String> environment = Map.of("IDENTIVYR_APPROVAL_DB_URL", DATABASE.url(), "IDENTIVYR_APPROVAL_MIGRATION_SECRETS_DIR",
+                secrets.toString());
+        assertThat(AuthorityDatabaseMigration.run(environment)).isEqualTo(2);
+        Files.writeString(file, DATABASE.migratorPassword());
+        assertThat(AuthorityDatabaseMigration.run(environment)).as("no certificate").isEqualTo(1);
+        Files.copy(AuthorityTestDatabase.CERTIFICATE.file(), secrets.resolve("database_certificate.pem"));
+        assertThat(AuthorityDatabaseMigration.run(environment)).isZero();
+        Files.writeString(file, DATABASE.appPassword());
+        assertThat(AuthorityDatabaseMigration.run(environment)).isEqualTo(1);
+    }
+
+    private void approve() throws SQLException {
+        run(decision("CONFIRMED", REQUESTER));
+        run("UPDATE operation SET state = 'PENDING_APPROVAL'");
+        run(decision("APPROVED", APPROVER));
+        run("UPDATE operation SET state = 'APPROVED', approval_expires_at = now() + interval '1 hour'");
+    }
+
+    private String insert(String state, String digest) {
+        return "INSERT INTO operation (operation_id, document, digest, requester, executor, expires_at, max_attempts, impact, submitted_at, state) "
+                + "VALUES (" + (state.equals("AWAITING_REQUESTER") && digest.equals(operation.digest()) ? id : "gen_random_uuid()") + ", decode('"
+                + HexFormat.of().formatHex(operation.canonicalBytes()) + "', 'hex'), '" + digest + "', '" + REQUESTER + "', 'e', now() + interval '2 hours', 2, '', now(), '"
+                + state + "')";
+    }
+
+    private String decision(String kind, String actor) {
+        return "INSERT INTO decision (operation_id, kind, actor_id, actor_name, auth_time, digest, core_sequence, core_hash, decided_at) VALUES ("
+                + id + ", '" + kind + "', '" + actor + "', 'name', now(), '" + operation.digest() + "', 5, " + HASH + ", now())";
+    }
+
+    private String attempt(int number, int seconds) {
+        return "INSERT INTO attempt (operation_id, number, grant_id, issued_at, expires_at) VALUES (" + id + ", " + number
+                + ", gen_random_uuid(), now(), now() + interval '" + seconds + " seconds')";
+    }
+
+    private void run(String sql) throws SQLException {
+        try (var statement = connection.createStatement()) {
+            statement.execute(sql);
+        }
+    }
+
+    private void refused(String state, String sql) {
+        SQLException e = catchThrowableOfType(SQLException.class, () -> run(sql));
+        assertThat((Throwable) e).as(sql).isNotNull();
+        assertThat(e.getSQLState()).as(sql + ": " + e.getMessage()).isEqualTo(state);
+    }
+}

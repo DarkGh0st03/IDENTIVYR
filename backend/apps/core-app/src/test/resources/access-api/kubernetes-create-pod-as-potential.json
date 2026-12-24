@@ -1,0 +1,315 @@
+{
+  "format" : "access-evaluation/1",
+  "question" : {
+    "format" : "access-question/1",
+    "domain" : "kubernetes-rbac",
+    "source" : "cluster-steps-6-227kz",
+    "subject" : {
+      "kind" : "user",
+      "name" : "system:serviceaccount:a:runner"
+    },
+    "request" : {
+      "verb" : "get",
+      "apiGroup" : "",
+      "resource" : "secrets",
+      "subresource" : null,
+      "namespace" : "a",
+      "name" : null,
+      "url" : null
+    },
+    "hypotheses" : {
+      "declaredGroups" : null
+    }
+  },
+  "layer" : "L1",
+  "outcome" : "POTENTIAL",
+  "currency" : "UNCERTAIN",
+  "definitive" : false,
+  "conditionalOn" : [ ],
+  "reasons" : [ {
+    "code" : "cross-consistency-scope",
+    "detail" : "cluster-steps-6-227kz/k8s.binding-subject/b1:1>cluster-steps-6-227kz/k8s.role-binding/b1"
+  }, {
+    "code" : "cross-consistency-scope",
+    "detail" : "cluster-steps-6-227kz/k8s.binding-subject/b4:1>cluster-steps-6-227kz/k8s.role-binding/b4"
+  }, {
+    "code" : "cross-consistency-scope",
+    "detail" : "cluster-steps-6-227kz/k8s.role-reference/namespace:a/k8s.role/pod-creator>cluster-steps-6-227kz/k8s.role/R-pod-creator"
+  }, {
+    "code" : "cross-consistency-scope",
+    "detail" : "cluster-steps-6-227kz/k8s.role-reference/namespace:a/k8s.role/secret-reader>cluster-steps-6-227kz/k8s.role/R-secret-reader"
+  }, {
+    "code" : "cross-consistency-scope",
+    "detail" : "cluster-steps-6-227kz/k8s.role/R-pod-creator>cluster-steps-6-227kz/k8s.policy-rule/R-pod-creator:1"
+  }, {
+    "code" : "cross-consistency-scope",
+    "detail" : "cluster-steps-6-227kz/k8s.role/R-secret-reader>cluster-steps-6-227kz/k8s.policy-rule/R-secret-reader:1"
+  } ],
+  "path" : [ {
+    "kind" : "DECLARATION",
+    "name" : "k8s.binding-subject",
+    "from" : {
+      "source" : "cluster-steps-6-227kz",
+      "type" : "k8s.user",
+      "nativeId" : "system:serviceaccount:a:runner"
+    },
+    "to" : {
+      "source" : "cluster-steps-6-227kz",
+      "type" : "k8s.binding-subject",
+      "nativeId" : "b4:1"
+    },
+    "applicability" : "CONTEMPORARY",
+    "findings" : [ ],
+    "run" : "33e19433-c1ae-46f9-b657-4340d4e75626",
+    "observation" : "845e8b91-c368-4860-9813-0efb715433c2"
+  }, {
+    "kind" : "DECLARATION",
+    "name" : "k8s.has-subject",
+    "from" : {
+      "source" : "cluster-steps-6-227kz",
+      "type" : "k8s.binding-subject",
+      "nativeId" : "b4:1"
+    },
+    "to" : {
+      "source" : "cluster-steps-6-227kz",
+      "type" : "k8s.role-binding",
+      "nativeId" : "b4"
+    },
+    "applicability" : "UNCERTAIN",
+    "findings" : [ "cross-consistency-scope" ],
+    "run" : "33e19433-c1ae-46f9-b657-4340d4e75626",
+    "observation" : "efc34397-f4ad-48f5-b0fb-710008d650e4"
+  }, {
+    "kind" : "DECLARATION",
+    "name" : "k8s.role-ref",
+    "from" : {
+      "source" : "cluster-steps-6-227kz",
+      "type" : "k8s.role-binding",
+      "nativeId" : "b4"
+    },
+    "to" : {
+      "source" : "cluster-steps-6-227kz",
+      "type" : "k8s.role-reference",
+      "nativeId" : "namespace:a/k8s.role/pod-creator"
+    },
+    "applicability" : "CONTEMPORARY",
+    "findings" : [ ],
+    "run" : "33e19433-c1ae-46f9-b657-4340d4e75626",
+    "observation" : "2034eb7e-ae52-46e7-a952-be1c587f1c80"
+  }, {
+    "kind" : "DECLARATION",
+    "name" : "k8s.role-name",
+    "from" : {
+      "source" : "cluster-steps-6-227kz",
+      "type" : "k8s.role-reference",
+      "nativeId" : "namespace:a/k8s.role/pod-creator"
+    },
+    "to" : {
+      "source" : "cluster-steps-6-227kz",
+      "type" : "k8s.role",
+      "nativeId" : "R-pod-creator"
+    },
+    "applicability" : "UNCERTAIN",
+    "findings" : [ "cross-consistency-scope" ],
+    "run" : "33e19433-c1ae-46f9-b657-4340d4e75626",
+    "observation" : "93f94e93-043f-4be1-8b79-7cd783e57072"
+  }, {
+    "kind" : "DECLARATION",
+    "name" : "k8s.has-rule",
+    "from" : {
+      "source" : "cluster-steps-6-227kz",
+      "type" : "k8s.role",
+      "nativeId" : "R-pod-creator"
+    },
+    "to" : {
+      "source" : "cluster-steps-6-227kz",
+      "type" : "k8s.policy-rule",
+      "nativeId" : "R-pod-creator:1"
+    },
+    "applicability" : "UNCERTAIN",
+    "findings" : [ "cross-consistency-scope" ],
+    "run" : "33e19433-c1ae-46f9-b657-4340d4e75626",
+    "observation" : "6a501910-77cf-45f7-8573-21cc686d4b1d"
+  }, {
+    "kind" : "DECLARATION",
+    "name" : "k8s.policy-rule",
+    "from" : {
+      "source" : "cluster-steps-6-227kz",
+      "type" : "k8s.policy-rule",
+      "nativeId" : "R-pod-creator:1"
+    },
+    "to" : {
+      "source" : "cluster-steps-6-227kz",
+      "type" : "k8s.resource-request",
+      "nativeId" : "[\"\",\"pods\",\"\",\"a\",\"\"]"
+    },
+    "applicability" : "CONTEMPORARY",
+    "findings" : [ ],
+    "run" : "33e19433-c1ae-46f9-b657-4340d4e75626",
+    "observation" : "ecf20a9d-2c8f-4672-bd20-a93a59e358b1"
+  }, {
+    "kind" : "IDENTITY_SWITCH",
+    "name" : "create-pod-as",
+    "from" : {
+      "source" : "cluster-steps-6-227kz",
+      "type" : "k8s.resource-request",
+      "nativeId" : "[\"\",\"pods\",\"\",\"a\",\"\"]"
+    },
+    "to" : {
+      "source" : "cluster-steps-6-227kz",
+      "type" : "k8s.user",
+      "nativeId" : "system:serviceaccount:a:reader"
+    },
+    "applicability" : "UNCERTAIN",
+    "findings" : [ ],
+    "run" : "33e19433-c1ae-46f9-b657-4340d4e75626",
+    "observation" : "ecf20a9d-2c8f-4672-bd20-a93a59e358b1"
+  }, {
+    "kind" : "DECLARATION",
+    "name" : "k8s.binding-subject",
+    "from" : {
+      "source" : "cluster-steps-6-227kz",
+      "type" : "k8s.user",
+      "nativeId" : "system:serviceaccount:a:reader"
+    },
+    "to" : {
+      "source" : "cluster-steps-6-227kz",
+      "type" : "k8s.binding-subject",
+      "nativeId" : "b1:1"
+    },
+    "applicability" : "CONTEMPORARY",
+    "findings" : [ ],
+    "run" : "33e19433-c1ae-46f9-b657-4340d4e75626",
+    "observation" : "d8a7757e-fae5-454d-ba5e-a60b2db78ecf"
+  }, {
+    "kind" : "DECLARATION",
+    "name" : "k8s.has-subject",
+    "from" : {
+      "source" : "cluster-steps-6-227kz",
+      "type" : "k8s.binding-subject",
+      "nativeId" : "b1:1"
+    },
+    "to" : {
+      "source" : "cluster-steps-6-227kz",
+      "type" : "k8s.role-binding",
+      "nativeId" : "b1"
+    },
+    "applicability" : "UNCERTAIN",
+    "findings" : [ "cross-consistency-scope" ],
+    "run" : "33e19433-c1ae-46f9-b657-4340d4e75626",
+    "observation" : "24dee965-f18a-4cf4-9cc8-8fbd28f8cc1c"
+  }, {
+    "kind" : "DECLARATION",
+    "name" : "k8s.role-ref",
+    "from" : {
+      "source" : "cluster-steps-6-227kz",
+      "type" : "k8s.role-binding",
+      "nativeId" : "b1"
+    },
+    "to" : {
+      "source" : "cluster-steps-6-227kz",
+      "type" : "k8s.role-reference",
+      "nativeId" : "namespace:a/k8s.role/secret-reader"
+    },
+    "applicability" : "CONTEMPORARY",
+    "findings" : [ ],
+    "run" : "33e19433-c1ae-46f9-b657-4340d4e75626",
+    "observation" : "193f04c7-fb59-4c1a-8f11-339c4a38007d"
+  }, {
+    "kind" : "DECLARATION",
+    "name" : "k8s.role-name",
+    "from" : {
+      "source" : "cluster-steps-6-227kz",
+      "type" : "k8s.role-reference",
+      "nativeId" : "namespace:a/k8s.role/secret-reader"
+    },
+    "to" : {
+      "source" : "cluster-steps-6-227kz",
+      "type" : "k8s.role",
+      "nativeId" : "R-secret-reader"
+    },
+    "applicability" : "UNCERTAIN",
+    "findings" : [ "cross-consistency-scope" ],
+    "run" : "33e19433-c1ae-46f9-b657-4340d4e75626",
+    "observation" : "b89f2953-0eb0-437b-8ca3-5a844682d866"
+  }, {
+    "kind" : "DECLARATION",
+    "name" : "k8s.has-rule",
+    "from" : {
+      "source" : "cluster-steps-6-227kz",
+      "type" : "k8s.role",
+      "nativeId" : "R-secret-reader"
+    },
+    "to" : {
+      "source" : "cluster-steps-6-227kz",
+      "type" : "k8s.policy-rule",
+      "nativeId" : "R-secret-reader:1"
+    },
+    "applicability" : "UNCERTAIN",
+    "findings" : [ "cross-consistency-scope" ],
+    "run" : "33e19433-c1ae-46f9-b657-4340d4e75626",
+    "observation" : "5b49ed33-5c3d-4584-a06a-29e8e1c863cb"
+  }, {
+    "kind" : "DECLARATION",
+    "name" : "k8s.policy-rule",
+    "from" : {
+      "source" : "cluster-steps-6-227kz",
+      "type" : "k8s.policy-rule",
+      "nativeId" : "R-secret-reader:1"
+    },
+    "to" : {
+      "source" : "cluster-steps-6-227kz",
+      "type" : "k8s.resource-request",
+      "nativeId" : "[\"\",\"secrets\",\"\",\"a\",\"\"]"
+    },
+    "applicability" : "CONTEMPORARY",
+    "findings" : [ ],
+    "run" : "33e19433-c1ae-46f9-b657-4340d4e75626",
+    "observation" : "9ae23643-18fa-44ca-93e9-5a7609e1f098"
+  } ],
+  "residualConditions" : [ {
+    "code" : "pod-admitted",
+    "detail" : "system:serviceaccount:a:reader"
+  }, {
+    "code" : "pod-runs",
+    "detail" : "system:serviceaccount:a:reader"
+  }, {
+    "code" : "service-account-exists",
+    "detail" : "system:serviceaccount:a:reader"
+  } ],
+  "directAccess" : {
+    "outcome" : "DENIED",
+    "currency" : "UNCERTAIN",
+    "definitive" : false,
+    "conditionalOn" : [ ],
+    "reasons" : [ {
+      "code" : "cross-consistency-scope",
+      "detail" : ""
+    } ],
+    "evaluator" : "kubernetes-rbac",
+    "evaluatorVersion" : "1",
+    "contentDigest" : "27dd5bc0864fc77a4319fa6f9f43fff447f4d31c593e82aef017eacde7598851"
+  },
+  "provenance" : {
+    "evaluatedAt" : "2026-12-23T21:50:11.578390243Z",
+    "configurationDigest" : "83d3f5f5607c88b576755a97058170ab",
+    "epochs" : {
+      "cluster-steps-6-227kz" : "fdc7c07001248215d73ed3c420a23f53"
+    },
+    "evaluator" : "kubernetes-rbac-potential",
+    "evaluatorVersion" : "1",
+    "domain" : {
+      "authorizers" : "Node,RBAC",
+      "rbac-api" : "rbac.authorization.k8s.io/v1",
+      "service-accounts" : "authenticated-by-their-own-tokens"
+    },
+    "assumptions" : { }
+  },
+  "digests" : {
+    "question" : "fbc11c517166d0fcad115e721943752fa834646f6dc1df0e3ef29a356fda04a3",
+    "semantic" : "8e1f408c55be8a9751e355041254c26afcbc34423f99bcc76d2d548b3c7d2eab",
+    "content" : "38e8c0e516a9944a22bf18f468e310a3c509a70fe13947599d48856bf76024c6",
+    "context" : "b55eb88e42e667a9e6594905a40095536bb18289ddff5d4072e98579edfcb0fe"
+  },
+  "limits" : [ "layer L1 only: what the RBAC objects grant, not whether the subject can log in or reach the API server", "clusters whose authorizers are Node,RBAC: webhooks, ABAC and other authorizers are not evaluated", "admission control and object validation are not evaluated: a granted request can still be refused", "whether a resource that is not part of Kubernetes itself is namespaced is not known: an answer that depends on it says so", "a ServiceAccount is assumed to authenticate with its own tokens: a client certificate with its name can carry other groups", "the groups of a user are not observed; a declared group is a hypothesis of the query and not a fact", "roles, bindings, rules and subjects are read in separate lists: no decided answer is contemporary", "another identity is looked for in one step only, which gives POTENTIAL: running a pod as a ServiceAccount that has the access, or impersonating it; other ways and longer chains are not evaluated, and a DENIED names them", "POTENTIAL says that the permissions allow the step, not that it was made or would succeed; whether the access exists already is in directAccess" ]
+}

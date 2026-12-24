@@ -1,0 +1,49 @@
+{
+  "format" : "access-evaluation/1",
+  "question" : {
+    "format" : "access-question/1",
+    "domain" : "postgresql-privileges",
+    "source" : "database-4-c16x",
+    "subject" : {
+      "kind" : "role",
+      "nativeId" : "16399"
+    },
+    "request" : {
+      "privilege" : "SELECT",
+      "type" : "pg.relation",
+      "nativeId" : "schema:app.s/5.17000"
+    },
+    "hypotheses" : { }
+  },
+  "layer" : "L1",
+  "outcome" : "UNKNOWN",
+  "currency" : null,
+  "definitive" : false,
+  "conditionalOn" : [ ],
+  "reasons" : [ {
+    "code" : "subject-not-observed",
+    "detail" : "pg.role/16399"
+  } ],
+  "residualConditions" : [ ],
+  "provenance" : {
+    "evaluatedAt" : "2026-12-23T21:50:11.948597767Z",
+    "configurationDigest" : "83d3f5f5607c88b576755a97058170ab",
+    "epochs" : {
+      "database-4-c16x" : "5341e9a90cf99a8661ff760770f04e4f"
+    },
+    "evaluator" : "postgresql-privileges-potential",
+    "evaluatorVersion" : "1",
+    "domain" : {
+      "access-hooks" : "none",
+      "server" : "PostgreSQL 16 to 19, unmodified"
+    },
+    "assumptions" : { }
+  },
+  "digests" : {
+    "question" : "c0599a4dbdd1de95ccdb40c68ffe2f518ee337f406a94002b9da450a5cc458ff",
+    "semantic" : "21a318af0ac04747f4490b40b8ca98ed0bc7d2ebfa3908f3d6d2cd4136e64558",
+    "content" : "42cd6be8abe850929ea03a62ea975e3a0981195513926d5bda25d6d045ca1f17",
+    "context" : "9771219d878479c810cdf5dbb658cc52b1bb5a29ab8af340a473b4ae1925843d"
+  },
+  "limits" : [ "layer L1 only: one privilege on one object, not whether the role can log in, connect or read any row", "USAGE on the schema and CONNECT on the database are separate questions: a privilege on a table alone does not make it readable", "row security is not evaluated", "views, functions of another role and triggers are not evaluated, nor what a role may do on the machine of the server", "PostgreSQL 16 to 19, unmodified: extensions that change the checks are not known", "system catalogs are not evaluated", "roles are read apart from the objects of a database: no decided answer about a schema, relation or column is contemporary", "another role is looked at in one step only, which gives POTENTIAL: SET ROLE to a role that has the privilege, or the grant to itself of one that it administers; other ways and longer chains are not evaluated, and a DENIED names them", "POTENTIAL says that the permissions allow the step, not that it was made or would succeed; whether the access exists already is in directAccess" ]
+}

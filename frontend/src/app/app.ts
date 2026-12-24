@@ -7,7 +7,7 @@ export { ADMIN_SESSION_URL } from './session.page';
 export type { AdminSession } from './session.page';
 
 /**
- * Application shell: sign-in, navigation and the read-only views of the identity inventory.
+ * Application shell: sign-in, navigation and the views of identities, access, findings and corrections.
  *
  * The console shows what the core API returns. It makes no authorization decision: a user without
  * the admin role sees the server's refusal. Views are rendered only while signed in, so no request
@@ -23,7 +23,7 @@ export type { AdminSession } from './session.page';
 export class App {
   protected readonly productName = 'IDENTIVYR';
   protected readonly tagline = 'Unified Human & Non-Human Identity Security Platform';
-  protected readonly buildStage = 'M1.5 identity inventory console (read-only)';
+  protected readonly buildStage = 'M4 identity, access and governance console (proposes corrections, approves none)';
 
   protected readonly auth = inject(AuthService);
   private readonly router = inject(Router);

@@ -1,5 +1,6 @@
 package io.identivyr.app.readplane.connector.kubernetes;
 
+import io.identivyr.platform.security.ServiceTls;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
@@ -10,14 +11,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.GeneralSecurityException;
-import java.security.KeyStore;
-import java.security.cert.Certificate;
-import java.security.cert.CertificateFactory;
 import java.time.Duration;
-import java.util.Collection;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLParameters;
-import javax.net.ssl.TrustManagerFactory;
 
 /**
  * How the Kubernetes connector reaches the API server: {@code GET} only. The connector never sends
@@ -53,23 +49,7 @@ interface KubernetesTransport {
         if (token.isEmpty() || token.length() > 8192 || !token.chars().allMatch(c -> c > 0x20 && c < 0x7f)) {
             throw new IllegalArgumentException("the service-account token file is empty or malformed");
         }
-        KeyStore trust = KeyStore.getInstance("PKCS12");
-        trust.load(null, null);
-        Collection<? extends Certificate> cas;
-        try (InputStream in = Files.newInputStream(caFile)) {
-            cas = CertificateFactory.getInstance("X.509").generateCertificates(in);
-        }
-        if (cas.isEmpty() || cas.size() > 4) {
-            throw new IllegalArgumentException("the CA file must hold one to four certificates");
-        }
-        int n = 0;
-        for (Certificate ca : cas) {
-            trust.setCertificateEntry("cluster-ca-" + n++, ca);
-        }
-        TrustManagerFactory tmf = TrustManagerFactory.getInstance("PKIX");
-        tmf.init(trust);
-        SSLContext tls = SSLContext.getInstance("TLS");
-        tls.init(null, tmf.getTrustManagers(), null);
+        SSLContext tls = ServiceTls.trusting(caFile);
         SSLParameters parameters = new SSLParameters();
         parameters.setProtocols(new String[] {"TLSv1.3", "TLSv1.2"});
         parameters.setEndpointIdentificationAlgorithm("HTTPS");

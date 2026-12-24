@@ -1,0 +1,104 @@
+{
+  "format" : "inverse-access-evaluation/1",
+  "question" : {
+    "format" : "inverse-access-question/1",
+    "domain" : "postgresql-privileges",
+    "source" : "database-4-c16x",
+    "request" : {
+      "privilege" : "SELECT",
+      "type" : "pg.relation",
+      "nativeId" : "schema:app.s/5.17000"
+    }
+  },
+  "layer" : "L1",
+  "subjectSet" : {
+    "enumerable" : true,
+    "notice" : null,
+    "reasons" : [ ]
+  },
+  "counts" : {
+    "candidates" : 18,
+    "CONFIRMED" : 3,
+    "POTENTIAL" : 0,
+    "UNKNOWN" : 0,
+    "DENIED" : 15,
+    "NOT_EVALUATED" : 0
+  },
+  "deniedReasons" : {
+    "cross-consistency-scope" : 15,
+    "indirect-paths-not-modelled" : 15
+  },
+  "confirmed" : [ {
+    "subject" : {
+      "source" : "database-4-c16x",
+      "type" : "pg.role",
+      "nativeId" : "10"
+    },
+    "askedAs" : null,
+    "notes" : [ ],
+    "currency" : "UNCERTAIN",
+    "definitive" : false,
+    "conditionalOn" : [ ],
+    "reasons" : [ {
+      "code" : "cross-consistency-scope",
+      "detail" : "database-4-c16x/pg.relation/5.17000>database-4-c16x/pg.relation/schema:app.s/5.17000"
+    } ],
+    "residualConditions" : [ ]
+  }, {
+    "subject" : {
+      "source" : "database-4-c16x",
+      "type" : "pg.role",
+      "nativeId" : "16390"
+    },
+    "askedAs" : null,
+    "notes" : [ ],
+    "currency" : "UNCERTAIN",
+    "definitive" : false,
+    "conditionalOn" : [ ],
+    "reasons" : [ {
+      "code" : "cross-consistency-scope",
+      "detail" : "database-4-c16x/pg.relation/5.17000>database-4-c16x/pg.relation/schema:app.s/5.17000"
+    }, {
+      "code" : "cross-consistency-scope",
+      "detail" : "database-4-c16x/pg.role/16390>database-4-c16x/pg.acl-entry/relation:5.17000/16390/10"
+    } ],
+    "residualConditions" : [ ]
+  }, {
+    "subject" : {
+      "source" : "database-4-c16x",
+      "type" : "pg.role",
+      "nativeId" : "6181"
+    },
+    "askedAs" : null,
+    "notes" : [ ],
+    "currency" : "UNCERTAIN",
+    "definitive" : false,
+    "conditionalOn" : [ ],
+    "reasons" : [ {
+      "code" : "cross-consistency-scope",
+      "detail" : "database-4-c16x/pg.relation/5.17000>database-4-c16x/pg.relation/schema:app.s/5.17000"
+    } ],
+    "residualConditions" : [ ]
+  } ],
+  "potential" : [ ],
+  "unknown" : [ ],
+  "notEvaluated" : [ ],
+  "provenance" : {
+    "evaluatedAt" : "2026-12-23T21:50:19.598308759Z",
+    "configurationDigest" : "83d3f5f5607c88b576755a97058170ab",
+    "epochs" : {
+      "database-4-c16x" : "5341e9a90cf99a8661ff760770f04e4f"
+    },
+    "evaluator" : "postgresql-privileges",
+    "evaluatorVersion" : "1",
+    "domain" : {
+      "access-hooks" : "none",
+      "server" : "PostgreSQL 16 to 19, unmodified"
+    },
+    "assumptions" : { }
+  },
+  "digests" : {
+    "question" : "bb4c2d011b74c7b189dd9397e504b03c6c252bad271746bec1955082a4c7e249"
+  },
+  "limits" : [ "a list says nothing about a subject that is not in it: subjectSet says whether there can be one", "subjects are those the source names: a group is one subject, and no subject is matched to a person", "denied subjects are counted, not listed", "nothing is known about the subjects in notEvaluated: the work of one question is bounded", "POTENTIAL is not evaluated: that list is empty whatever a subject could give itself", "a subject that is counted as denied, or listed as unknown, can have a POTENTIAL answer to the forward question", "layer L1 only: one privilege on one object, not whether the role can log in, connect or read any row", "USAGE on the schema and CONNECT on the database are separate questions: a privilege on a table alone does not make it readable", "row security is not evaluated", "the role is taken as it is, without SET ROLE; a DENIED says when a switch would lead to the privilege", "views, functions of another role and triggers are not evaluated, nor what a role may do on the machine of the server", "PostgreSQL 16 to 19, unmodified: extensions that change the checks are not known", "system catalogs are not evaluated", "roles are read apart from the objects of a database: no decided answer about a schema, relation or column is contemporary" ]
+}

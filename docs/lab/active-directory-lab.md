@@ -17,11 +17,13 @@ A disposable Samba AD domain controller is the target of Active Directory discov
 ## Commands
 
 ```
-infra/active-directory-lab/ad-lab.sh bootstrap | fixtures | identity | credential | denials
-                                     delete-user SAM | reader-changes USN | churn SECONDS | usn
+infra/active-directory-lab/ad-lab.sh bootstrap | fixtures | identity | credential | rotate | denials
+                                     accepts DIR
+                                     delete-user SAM | reader-changes USN | churn SECONDS | usn | membership STEP
                                      reprovision | facts | status | teardown
 infra/admin-plane/admin-plane.sh active-directory-discover    # the scenario below, on a running lab
 infra/admin-plane/admin-plane.sh active-directory-lifecycle   # admin plane + DC + scenario + teardown (CI)
+infra/admin-plane/admin-plane.sh active-directory-membership  # nested groups against tokenGroups (not in CI)
 ```
 
 ## Credentials
@@ -29,11 +31,18 @@ infra/admin-plane/admin-plane.sh active-directory-lifecycle   # admin plane + DC
 - **Provisioning identity.** Local root on the DC's database (`docker exec` and the ldb tools on `sam.ldb`). No administrator password is chosen or kept: `provision` runs without `--adminpass`, and its log is deleted.
 - **Fixture accounts** have no password and cannot log in.
 - **Discovery identity `svc-idv-discovery`.** Its password is random and goes to files only, never to an argument. The read plane is the only component that receives it, as `active_directory_password` in its Active Directory credential directory, together with the lab CA.
+- **Rotation.** `rotate` sets a new password and gives it to the read plane; the DC refuses the old one at once. `accepts DIR` says what the DC answers to a copy of a password (file `password`), first for a simple bind over LDAPS and then for NTLM. Order, interruptions and limits: [Credentials of the connectors](../hardening.md#credentials-of-the-connectors).
 - No secret value is printed. The scenario checks that the password, the store passwords and any private key are absent from the logs.
 
 ## Discovery identity
 
 `svc-idv-discovery` is an ordinary domain user in `OU=Platform`, outside the covered subtree. Domain Users is its only group (its primary group), it has no `adminCount` and no delegation, and `userAccountControl` is 66048 (normal account, password never expires). The connector also checks its `tokenGroups` and refuses to run if it holds a privileged group.
+
+### What it must be able to read
+
+Since connector 0.2.0 a run is `COMPLETE` only if the identity may read every requested attribute and list every container of the subtree: it needs Read Property on those attributes, Read Permissions and List Contents. In this lab the default permissions of the domain are enough. A `PARTIAL` run with a problem `active-directory.unreadable.…` names what is missing.
+
+`ReadAccessTest` compares the check with the controller, for 400 groups with generated permissions. No list that Samba withheld is taken as readable. For 11 of the 169 lists that it returned the check finds no proof, and counts them as unread.
 
 ### Target-side denial checks (`denials`)
 
@@ -83,26 +92,34 @@ A probe container runs on the lab network with the DC image: read-only, `cap-dro
 
 1. Fixtures, identity, credential and denials. The core starts with a policy for `corp-ad-dc1`: partition `subtree:ou=idv-sample-bank,dc=lab,dc=identivyr,dc=test`, consistency `BRACKETED`, capabilities FULL_DISCOVERY, PAGINATION and CHANGE_BRACKETING, and the source identity pinned to the domain SID.
 2. **Run 1.** PUBLISHED, COMPLETE, BRACKETED. Six coverage entries, all COMPLETE BRACKETED. The source version is `invocation=<guid>;usn=N-N`. The comparison with the manifest is equal.
-3. **Run 2.** Unchanged directory: no new version, and every object is observed again.
+3. **Run 2.** Unchanged directory: no new version, and every object is observed again. Then `rotate` and one more run: the same facts with the new password, and `denials` again.
 4. **Incremental evidence.** After a user is deleted, a `uSNChanged` query by the read identity sees no tombstone, not the user, and **not the groups it belonged to**, whose `uSNChanged` does not move. See ADR-040 §4.
 5. **Run 3.** The deleted user is `NOT_OBSERVED_IN_COMPLETE_RUN`, and none of its memberships is still observed. The comparison holds with `--absent`.
-6. **Run 4, under concurrent change.** A second user is deleted, then one group's description changes every 200 ms during the scan:
+6. **Run 4, under concurrent change.** A second user is deleted, then one group's description changes about 30 times a second during the scan ([why](#concurrent-change)):
    - the run is COMPLETE and FUZZY, and the bracket moved;
    - every observation carries `CONCURRENT_CHANGE_POSSIBLE`;
    - no new absence is concluded: the second user is still OBSERVED.
 7. **Run 5, quiet again.** BRACKETED; the second user is concluded absent.
 8. **Unauthorized subtree.** `ou=outside,…` is refused (`boundary-not-authorized`) and nothing is recorded.
 9. **Re-provisioned domain.** `reprovision` creates a new domain with the same name (another SID).
-   - The old pin refuses the run at completion (`source-identity-mismatch`). That run **stays OPEN**, unpublished, until abandoned, and the scenario asserts this (a recorded residual).
+   - The old pin refuses the run at completion (`source-identity-mismatch`). That run is closed `REJECTED`, unpublished, with the reported and the expected identity as evidence, and does not block the source. The scenario asserts this.
    - The re-pinned policy is refused at run start by the source binding (`source-identity-changed`) and opens nothing.
 
    Each cause is checked for that step (not `run-in-progress`). Exactly one published source identity remains.
 10. **Wrong TLS name.** The connector reaches the DC as `idv-ad-wrongname`. The read plane refuses the certificate: health is DOWN with problem AUTHENTICATION. The run has no source identity and is refused by the core. Nothing is published.
 11. **Hygiene.** No password and no private key appears in the logs. No stored fact holds `unicodePwd`, `supplementalCredentials`, `ntPwdHistory` or `description`.
 
+## Membership comparison
+
+`active-directory-membership` is run locally, not in CI. It adds nested groups to the domain, discovers it with the real connector, and compares the answers of the [membership evaluator](../architecture.md#active-directory-membership) with the stored memberships and with `tokenGroups` of the domain controller. It does so in seven states of the directory: complete, a member group outside the subtree, a foreign member, a change during the scan, a group whose members the discovery identity may not read, the same group readable again, and an organizational unit that it may not list. Where something could not be read, the run is partial and no `DENIED` may be given. The controller is Samba; nothing here is evidence about a Windows domain controller.
+
 ## Troubleshooting
 
-- **`run-in-progress` (409) after a failed attempt.** The failed run is still OPEN in the platform database and blocks the source for `abandon-open-runs-after` (15 minutes). In the lab, `admin-plane.sh teardown` followed by `up` resets the platform database.
-- **The core refuses a failed run with `source-identity-mismatch`.** A failed run has no source identity. A policy pinned to the bound identity refuses its completion, and the run stays OPEN until abandoned: the next run of the source gets `409 run-in-progress` for `abandon-open-runs-after`. The read plane's output (`health DOWN (…)`) and its exit code give the cause.
+- **`run-in-progress` (409).** An interrupted run is still OPEN in the platform database and blocks the source for `abandon-open-runs-after` (15 minutes), or a received run is not published yet. In the lab, `admin-plane.sh teardown` followed by `up` resets the platform database.
+- **The core refuses a failed run with `source-identity-mismatch`.** A failed run has no source identity. A policy pinned to the bound identity refuses its completion, and the run is closed `REJECTED`. The next run of the source can start. The read plane's output (`health DOWN (…)`) and its exit code give the cause.
 - **`entrypoint: no such file or directory` when the DC starts.** A file was checked out with CRLF line endings. `.gitattributes` forces LF; rebuild after a fresh checkout.
 - **Package version no longer available when building.** Debian security updates replace versions in place. Update the pin in the Dockerfile (see the [image assessment](../security/container-image-findings.md)).
+
+## Concurrent change
+
+Run 4 needs a change to fall inside the scan. Until 2026-12-23 the laboratory started one process for each change, about three a second with gaps of up to 1.2 s, and a scan could fall between two changes. One process now makes one transaction for each change: in 14 measured scans, each saw 6 to 15 changes. The check itself is unchanged.

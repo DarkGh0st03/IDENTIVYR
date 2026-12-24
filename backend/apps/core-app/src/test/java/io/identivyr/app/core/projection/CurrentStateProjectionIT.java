@@ -9,12 +9,15 @@ import io.identivyr.app.core.projection.ProjectionLab.Run;
 import io.identivyr.observation.ConsistencyClass;
 import io.identivyr.observation.CoverageStatus;
 import io.identivyr.observation.Uncertainty;
+import io.identivyr.observation.projection.Projection.RelationshipState;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -46,6 +49,15 @@ class CurrentStateProjectionIT {
     private static void verify(String scenario, ProjectionLab lab, String source, Runs runs) {
         rows += ExpectedResults.verify(scenario, lab, source, runs);
         VERIFIED.add(scenario);
+        List<RelationshipState> alone = lab.relationships(source);
+        assertThat(lab.<List<RelationshipState>>read(s -> {
+            s.objects(source, Optional.empty(), 1000);
+            return s.relationships(source, Optional.empty(), 1000);
+        })).as("%s: the objects read before change nothing", scenario).isEqualTo(alone);
+        assertThat(lab.<List<RelationshipState>>read(s -> {
+            s.objects(source, Optional.empty(), 1);
+            return s.relationships(source, Optional.empty(), 1000);
+        })).as("%s: nor does a part of them", scenario).isEqualTo(alone);
     }
 
     // --- Lab sources -------------------------------------------------------------------------------
@@ -296,6 +308,29 @@ class CurrentStateProjectionIT {
         verify("S21", labI, i, runsI);
         labI.unconfigure(i);
         verify("S21U", labI, i, runsI);
+    }
+
+    @Test
+    @DisplayName("Two sources with the same ids, read in one session: each relationship has the ends of its own source")
+    void sameIdsInTwoSources() {
+        String ns = "namespace:alpha";
+        String one = ProjectionLab.key("k8s");
+        String two = ProjectionLab.key("k8s");
+        ProjectionLab lab = kubernetes(one, "alpha").configure(two, "k8s-1", "kubernetes", "uid-a", namespaceGrants("alpha"));
+        k8sRun(lab, one).object(ns, ROLE, "uid-r").object(ns, BINDING, "uid-b").relationship(ns, BINDS, BINDING, "uid-b", ROLE, "uid-r").publish();
+        k8sRun(lab, two).object(ns, BINDING, "uid-b").relationship(ns, BINDS, BINDING, "uid-b", ROLE, "uid-r", Uncertainty.UNRESOLVED_REFERENCE).publish();
+        List<RelationshipState> ofOne = lab.relationships(one);
+        List<RelationshipState> ofTwo = lab.relationships(two);
+        assertThat(ofOne).singleElement().satisfies(r -> assertThat(r.to().resolved()).isTrue());
+        assertThat(ofTwo).singleElement().satisfies(r -> assertThat(r.to().resolved()).isFalse());
+        lab.read(s -> {
+            s.objects(one, Optional.empty(), 1000);
+            s.objects(two, Optional.empty(), 1000);
+            assertThat(s.relationships(one, Optional.empty(), 1000)).isEqualTo(ofOne);
+            assertThat(s.relationships(two, Optional.empty(), 1000)).isEqualTo(ofTwo);
+            assertThat(s.relationships(one, Optional.empty(), 1000)).isEqualTo(ofOne);
+            return null;
+        });
     }
 
     // --- Target-specific rules -----------------------------------------------------------------------

@@ -1,0 +1,83 @@
+{
+  "format" : "inverse-access-evaluation/1",
+  "question" : {
+    "format" : "inverse-access-question/1",
+    "domain" : "kubernetes-rbac",
+    "source" : "cluster-1-92vbw",
+    "request" : {
+      "verb" : "get",
+      "apiGroup" : "",
+      "resource" : "pods",
+      "subresource" : null,
+      "namespace" : "a",
+      "name" : null,
+      "url" : null
+    }
+  },
+  "layer" : "L1",
+  "subjectSet" : {
+    "enumerable" : false,
+    "notice" : "subject-set-not-enumerable",
+    "reasons" : [ {
+      "code" : "user-groups-not-observed",
+      "detail" : ""
+    } ]
+  },
+  "counts" : {
+    "candidates" : 2,
+    "CONFIRMED" : 1,
+    "POTENTIAL" : 0,
+    "UNKNOWN" : 0,
+    "DENIED" : 1,
+    "NOT_EVALUATED" : 0
+  },
+  "deniedReasons" : {
+    "assumption" : 1,
+    "cross-consistency-scope" : 1
+  },
+  "confirmed" : [ {
+    "subject" : {
+      "source" : "cluster-1-92vbw",
+      "type" : "k8s.user",
+      "nativeId" : "alice"
+    },
+    "askedAs" : null,
+    "notes" : [ ],
+    "currency" : "UNCERTAIN",
+    "definitive" : false,
+    "conditionalOn" : [ ],
+    "reasons" : [ {
+      "code" : "cross-consistency-scope",
+      "detail" : "cluster-1-92vbw/k8s.binding-subject/B1:1>cluster-1-92vbw/k8s.role-binding/B1"
+    }, {
+      "code" : "cross-consistency-scope",
+      "detail" : "cluster-1-92vbw/k8s.role-reference/namespace:a/k8s.role/pod-reader>cluster-1-92vbw/k8s.role/R1"
+    }, {
+      "code" : "cross-consistency-scope",
+      "detail" : "cluster-1-92vbw/k8s.role/R1>cluster-1-92vbw/k8s.policy-rule/R1:1"
+    } ],
+    "residualConditions" : [ ]
+  } ],
+  "potential" : [ ],
+  "unknown" : [ ],
+  "notEvaluated" : [ ],
+  "provenance" : {
+    "evaluatedAt" : "2026-12-23T21:50:19.581917383Z",
+    "configurationDigest" : "83d3f5f5607c88b576755a97058170ab",
+    "epochs" : {
+      "cluster-1-92vbw" : "889b794095e7255630a77f00b42b9745"
+    },
+    "evaluator" : "kubernetes-rbac",
+    "evaluatorVersion" : "1",
+    "domain" : {
+      "authorizers" : "Node,RBAC",
+      "rbac-api" : "rbac.authorization.k8s.io/v1",
+      "service-accounts" : "authenticated-by-their-own-tokens"
+    },
+    "assumptions" : { }
+  },
+  "digests" : {
+    "question" : "a4e866ddc5481baacf00b3df4b68f3433043f1f7c32b18fe1974f2958deb09d6"
+  },
+  "limits" : [ "a list says nothing about a subject that is not in it: subjectSet says whether there can be one", "subjects are those the source names: a group is one subject, and no subject is matched to a person", "denied subjects are counted, not listed", "nothing is known about the subjects in notEvaluated: the work of one question is bounded", "POTENTIAL is not evaluated: that list is empty whatever a subject could give itself", "a subject that is counted as denied, or listed as unknown, can have a POTENTIAL answer to the forward question", "layer L1 only: what the RBAC objects grant, not whether the subject can log in or reach the API server", "clusters whose authorizers are Node,RBAC: webhooks, ABAC and other authorizers are not evaluated", "admission control and object validation are not evaluated: a granted request can still be refused", "whether a resource that is not part of Kubernetes itself is namespaced is not known: an answer that depends on it says so", "a ServiceAccount is assumed to authenticate with its own tokens: a client certificate with its name can carry other groups", "the groups of a user are not observed; a declared group is a hypothesis of the query and not a fact", "impersonation, and what a grant allows to obtain indirectly, are not evaluated", "roles, bindings, rules and subjects are read in separate lists: no decided answer is contemporary" ]
+}

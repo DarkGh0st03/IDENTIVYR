@@ -17,19 +17,19 @@
     "sbom": "cyclonedx-npm --omit dev --output-reproducible --output-format JSON --output-file dist/sbom/identivyr-frontend.cdx.json"
   },
   "dependencies": {
-    "@angular/common": "22.3.2",
-    "@angular/compiler": "22.3.2",
-    "@angular/core": "22.3.2",
-    "@angular/platform-browser": "22.3.2",
-    "@angular/router": "22.3.2",
+    "@angular/common": "22.3.4",
+    "@angular/compiler": "22.3.4",
+    "@angular/core": "22.3.4",
+    "@angular/platform-browser": "22.3.4",
+    "@angular/router": "22.3.4",
     "oidc-client-ts": "3.5.0",
     "rxjs": "7.8.2",
     "tslib": "2.9.1"
   },
   "devDependencies": {
-    "@angular/build": "22.3.0",
-    "@angular/cli": "22.3.0",
-    "@angular/compiler-cli": "22.3.2",
+    "@angular/build": "22.3.2",
+    "@angular/cli": "22.3.2",
+    "@angular/compiler-cli": "22.3.4",
     "@cyclonedx/cyclonedx-npm": "7.0.1",
     "jsdom": "31.0.1",
     "typescript": "6.0.3",

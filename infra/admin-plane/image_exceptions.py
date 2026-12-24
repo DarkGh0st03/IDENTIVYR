@@ -515,6 +515,22 @@ def summary(report: dict) -> list[str]:
     return lines
 
 
+def database_date(version: dict, now: dt.datetime) -> str:
+    """The date of Trivy's vulnerability database, from `trivy --version --format json`. A database whose next
+    update is already due is refused: it was just downloaded, so the source itself is behind."""
+    try:
+        database = version["VulnerabilityDB"]
+        updated, due = (dt.datetime.fromisoformat(re.sub(r"(\.\d{6})\d+", r"\1", database[key]))
+                        for key in ("UpdatedAt", "NextUpdate"))
+        behind = due <= now
+    except (KeyError, TypeError, ValueError) as error:
+        raise Violation(f"Trivy does not report the date of its vulnerability database: {error!r}") from error
+    if behind:
+        raise Violation(f"the vulnerability database is of {updated:%Y-%m-%d %H:%M} UTC, and its update was due "
+                        f"on {due:%Y-%m-%d %H:%M} UTC")
+    return f"{updated:%Y-%m-%d %H:%M} UTC"
+
+
 # --- lab gate -------------------------------------------------------------------------------
 
 LAB_GATE_TOP_FIELDS = {"schema", "policy", "images"}
@@ -614,6 +630,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--gate-report", type=Path, required=True)
     p = sub.add_parser("summary")
     p.add_argument("--report", type=Path, required=True)
+    p = sub.add_parser("database")
+    p.add_argument("--report", type=Path, required=True)
     p = sub.add_parser("lab-gate")
     p.add_argument("--image", required=True)
     p.add_argument("--gate-file", type=Path, default=DEFAULT_LAB_GATE)
@@ -624,6 +642,14 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "summary":
             print("\n".join(summary(load_report(args.report))))
+            return 0
+
+        if args.command == "database":
+            try:
+                version = json.loads(args.report.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as error:
+                raise Violation(f"{args.report} cannot be read: {error}") from error
+            print(f"Vulnerability database: {database_date(version, dt.datetime.now(dt.timezone.utc))}")
             return 0
 
         if args.command == "lab-gate":

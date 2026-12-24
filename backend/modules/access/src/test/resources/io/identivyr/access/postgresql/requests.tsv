@@ -1,0 +1,308 @@
+# Written by privileges.sh requests: what a statement of an ordinary role needs. Do not edit.
+# version	kind	privilege	without the grant	with it	request	statement
+16	table	SELECT	42501	ok	true	SELECT a FROM s.table
+16	table	SELECT(column)	42501	ok	true	SELECT a FROM s.table
+16	table	INSERT	42501	ok	true	INSERT INTO s.table (id, a) VALUES (9, 9)
+16	table	INSERT(column)	42501	ok	true	INSERT INTO s.table (id, a) VALUES (9, 9)
+16	table	UPDATE	42501	ok	true	UPDATE s.table SET a = 2
+16	table	UPDATE(column)	42501	ok	true	UPDATE s.table SET a = 2
+16	table	DELETE	42501	ok	true	DELETE FROM s.table
+16	table	TRUNCATE	42501	ok	true	TRUNCATE s.table
+16	table	REFERENCES	42501	ok	true	CREATE TABLE mine.c (x int REFERENCES s.table (id))
+16	table	REFERENCES(column)	42501	ok	true	CREATE TABLE mine.c (x int REFERENCES s.table (id))
+16	table	TRIGGER	42501	ok	true	CREATE TRIGGER t BEFORE INSERT ON s.table FOR EACH ROW EXECUTE FUNCTION s.t()
+16	table	USAGE	42809	no such grant	false	SELECT nextval('s.table')
+16	partitioned-table	SELECT	42501	ok	true	SELECT a FROM s.partitioned_table
+16	partitioned-table	SELECT(column)	42501	ok	true	SELECT a FROM s.partitioned_table
+16	partitioned-table	INSERT	42501	ok	true	INSERT INTO s.partitioned_table (id, a) VALUES (9, 9)
+16	partitioned-table	INSERT(column)	42501	ok	true	INSERT INTO s.partitioned_table (id, a) VALUES (9, 9)
+16	partitioned-table	UPDATE	42501	ok	true	UPDATE s.partitioned_table SET a = 2
+16	partitioned-table	UPDATE(column)	42501	ok	true	UPDATE s.partitioned_table SET a = 2
+16	partitioned-table	DELETE	42501	ok	true	DELETE FROM s.partitioned_table
+16	partitioned-table	TRUNCATE	42501	ok	true	TRUNCATE s.partitioned_table
+16	partitioned-table	REFERENCES	42501	ok	true	CREATE TABLE mine.c (x int REFERENCES s.partitioned_table (id))
+16	partitioned-table	REFERENCES(column)	42501	ok	true	CREATE TABLE mine.c (x int REFERENCES s.partitioned_table (id))
+16	partitioned-table	TRIGGER	42501	ok	true	CREATE TRIGGER t AFTER INSERT ON s.partitioned_table FOR EACH STATEMENT EXECUTE FUNCTION s.t()
+16	partitioned-table	USAGE	42809	no such grant	false	SELECT nextval('s.partitioned_table')
+16	view	SELECT	42501	ok	true	SELECT a FROM s.view
+16	view	SELECT(column)	42501	ok	true	SELECT a FROM s.view
+16	view	INSERT	42501	ok	true	INSERT INTO s.view (id, a) VALUES (9, 9)
+16	view	INSERT(column)	42501	ok	true	INSERT INTO s.view (id, a) VALUES (9, 9)
+16	view	UPDATE	42501	ok	true	UPDATE s.view SET a = 2
+16	view	UPDATE(column)	42501	ok	true	UPDATE s.view SET a = 2
+16	view	DELETE	42501	ok	true	DELETE FROM s.view
+16	view	TRUNCATE	42501	ok	true	LOCK TABLE s.view IN ACCESS EXCLUSIVE MODE
+16	view	REFERENCES	42809	42809	false	CREATE TABLE mine.c (x int REFERENCES s.view (id))
+16	view	REFERENCES(column)	42809	42809	false	CREATE TABLE mine.c (x int REFERENCES s.view (id))
+16	view	TRIGGER	42501	ok	true	CREATE TRIGGER t INSTEAD OF INSERT ON s.view FOR EACH ROW EXECUTE FUNCTION s.t()
+16	view	USAGE	42809	no such grant	false	SELECT nextval('s.view')
+16	materialized-view	SELECT	42501	ok	true	SELECT a FROM s.materialized_view
+16	materialized-view	SELECT(column)	42501	ok	true	SELECT a FROM s.materialized_view
+16	materialized-view	INSERT	42501	42809	false	INSERT INTO s.materialized_view (id, a) VALUES (9, 9)
+16	materialized-view	INSERT(column)	42501	42809	false	INSERT INTO s.materialized_view (id, a) VALUES (9, 9)
+16	materialized-view	UPDATE	42501	42809	false	UPDATE s.materialized_view SET a = 2
+16	materialized-view	UPDATE(column)	42501	42809	false	UPDATE s.materialized_view SET a = 2
+16	materialized-view	DELETE	42501	42809	false	DELETE FROM s.materialized_view
+16	materialized-view	TRUNCATE	42809	42809	false	TRUNCATE s.materialized_view
+16	materialized-view	REFERENCES	42809	42809	false	CREATE TABLE mine.c (x int REFERENCES s.materialized_view (id))
+16	materialized-view	REFERENCES(column)	42809	42809	false	CREATE TABLE mine.c (x int REFERENCES s.materialized_view (id))
+16	materialized-view	TRIGGER	42809	42809	false	CREATE TRIGGER t BEFORE INSERT ON s.materialized_view FOR EACH ROW EXECUTE FUNCTION s.t()
+16	materialized-view	USAGE	42809	no such grant	false	SELECT nextval('s.materialized_view')
+16	foreign-table	SELECT	42501	ok	true	SELECT a FROM s.foreign_table
+16	foreign-table	SELECT(column)	42501	ok	true	SELECT a FROM s.foreign_table
+16	foreign-table	INSERT	42501	ok	true	INSERT INTO s.foreign_table (id, a) VALUES (9, 9)
+16	foreign-table	INSERT(column)	42501	ok	true	INSERT INTO s.foreign_table (id, a) VALUES (9, 9)
+16	foreign-table	UPDATE	42501	ok	true	UPDATE s.foreign_table SET a = 2
+16	foreign-table	UPDATE(column)	42501	ok	true	UPDATE s.foreign_table SET a = 2
+16	foreign-table	DELETE	42501	ok	true	DELETE FROM s.foreign_table
+16	foreign-table	TRUNCATE	42501	ok	true	TRUNCATE s.foreign_table
+16	foreign-table	REFERENCES	42809	42809	false	CREATE TABLE mine.c (x int REFERENCES s.foreign_table (id))
+16	foreign-table	REFERENCES(column)	42809	42809	false	CREATE TABLE mine.c (x int REFERENCES s.foreign_table (id))
+16	foreign-table	TRIGGER	42501	ok	true	CREATE TRIGGER t BEFORE INSERT ON s.foreign_table FOR EACH ROW EXECUTE FUNCTION s.t()
+16	foreign-table	USAGE	42809	no such grant	false	SELECT nextval('s.foreign_table')
+16	sequence	SELECT	42501	ok	true	SELECT last_value FROM s.sequence
+16	sequence	SELECT(column)	42501	ok	true	SELECT last_value FROM s.sequence
+16	sequence	INSERT	42501	no such grant	false	INSERT INTO s.sequence VALUES (1)
+16	sequence	INSERT(column)	42501	42501	false	INSERT INTO s.sequence VALUES (1)
+16	sequence	UPDATE	42501	ok	true	SELECT setval('s.sequence', 4)
+16	sequence	UPDATE(column)	42501	42501	false	UPDATE s.sequence SET last_value = 2
+16	sequence	DELETE	42501	no such grant	false	DELETE FROM s.sequence
+16	sequence	TRUNCATE	42809	no such grant	false	TRUNCATE s.sequence
+16	sequence	REFERENCES	42809	no such grant	false	CREATE TABLE mine.c (x int REFERENCES s.sequence (id))
+16	sequence	REFERENCES(column)	42809	42809	false	CREATE TABLE mine.c (x int REFERENCES s.sequence (id))
+16	sequence	TRIGGER	42809	no such grant	false	CREATE TRIGGER t BEFORE INSERT ON s.sequence FOR EACH ROW EXECUTE FUNCTION s.t()
+16	sequence	USAGE	42501	ok	true	SELECT nextval('s.sequence')
+17	table	SELECT	42501	ok	true	SELECT a FROM s.table
+17	table	SELECT(column)	42501	ok	true	SELECT a FROM s.table
+17	table	INSERT	42501	ok	true	INSERT INTO s.table (id, a) VALUES (9, 9)
+17	table	INSERT(column)	42501	ok	true	INSERT INTO s.table (id, a) VALUES (9, 9)
+17	table	UPDATE	42501	ok	true	UPDATE s.table SET a = 2
+17	table	UPDATE(column)	42501	ok	true	UPDATE s.table SET a = 2
+17	table	DELETE	42501	ok	true	DELETE FROM s.table
+17	table	TRUNCATE	42501	ok	true	TRUNCATE s.table
+17	table	REFERENCES	42501	ok	true	CREATE TABLE mine.c (x int REFERENCES s.table (id))
+17	table	REFERENCES(column)	42501	ok	true	CREATE TABLE mine.c (x int REFERENCES s.table (id))
+17	table	TRIGGER	42501	ok	true	CREATE TRIGGER t BEFORE INSERT ON s.table FOR EACH ROW EXECUTE FUNCTION s.t()
+17	table	MAINTAIN	42501	ok	true	REINDEX TABLE s.table
+17	table	USAGE	42809	no such grant	false	SELECT nextval('s.table')
+17	partitioned-table	SELECT	42501	ok	true	SELECT a FROM s.partitioned_table
+17	partitioned-table	SELECT(column)	42501	ok	true	SELECT a FROM s.partitioned_table
+17	partitioned-table	INSERT	42501	ok	true	INSERT INTO s.partitioned_table (id, a) VALUES (9, 9)
+17	partitioned-table	INSERT(column)	42501	ok	true	INSERT INTO s.partitioned_table (id, a) VALUES (9, 9)
+17	partitioned-table	UPDATE	42501	ok	true	UPDATE s.partitioned_table SET a = 2
+17	partitioned-table	UPDATE(column)	42501	ok	true	UPDATE s.partitioned_table SET a = 2
+17	partitioned-table	DELETE	42501	ok	true	DELETE FROM s.partitioned_table
+17	partitioned-table	TRUNCATE	42501	ok	true	TRUNCATE s.partitioned_table
+17	partitioned-table	REFERENCES	42501	ok	true	CREATE TABLE mine.c (x int REFERENCES s.partitioned_table (id))
+17	partitioned-table	REFERENCES(column)	42501	ok	true	CREATE TABLE mine.c (x int REFERENCES s.partitioned_table (id))
+17	partitioned-table	TRIGGER	42501	ok	true	CREATE TRIGGER t AFTER INSERT ON s.partitioned_table FOR EACH STATEMENT EXECUTE FUNCTION s.t()
+17	partitioned-table	MAINTAIN	42501	ok	true	LOCK TABLE s.partitioned_table IN ACCESS EXCLUSIVE MODE
+17	partitioned-table	USAGE	42809	no such grant	false	SELECT nextval('s.partitioned_table')
+17	view	SELECT	42501	ok	true	SELECT a FROM s.view
+17	view	SELECT(column)	42501	ok	true	SELECT a FROM s.view
+17	view	INSERT	42501	ok	true	INSERT INTO s.view (id, a) VALUES (9, 9)
+17	view	INSERT(column)	42501	ok	true	INSERT INTO s.view (id, a) VALUES (9, 9)
+17	view	UPDATE	42501	ok	true	UPDATE s.view SET a = 2
+17	view	UPDATE(column)	42501	ok	true	UPDATE s.view SET a = 2
+17	view	DELETE	42501	ok	true	DELETE FROM s.view
+17	view	TRUNCATE	42501	ok	true	LOCK TABLE s.view IN ACCESS EXCLUSIVE MODE
+17	view	REFERENCES	42809	42809	false	CREATE TABLE mine.c (x int REFERENCES s.view (id))
+17	view	REFERENCES(column)	42809	42809	false	CREATE TABLE mine.c (x int REFERENCES s.view (id))
+17	view	TRIGGER	42501	ok	true	CREATE TRIGGER t INSTEAD OF INSERT ON s.view FOR EACH ROW EXECUTE FUNCTION s.t()
+17	view	MAINTAIN	42501	ok	true	ANALYZE s.view
+17	view	USAGE	42809	no such grant	false	SELECT nextval('s.view')
+17	materialized-view	SELECT	42501	ok	true	SELECT a FROM s.materialized_view
+17	materialized-view	SELECT(column)	42501	ok	true	SELECT a FROM s.materialized_view
+17	materialized-view	INSERT	42501	42809	false	INSERT INTO s.materialized_view (id, a) VALUES (9, 9)
+17	materialized-view	INSERT(column)	42501	42809	false	INSERT INTO s.materialized_view (id, a) VALUES (9, 9)
+17	materialized-view	UPDATE	42501	42809	false	UPDATE s.materialized_view SET a = 2
+17	materialized-view	UPDATE(column)	42501	42809	false	UPDATE s.materialized_view SET a = 2
+17	materialized-view	DELETE	42501	42809	false	DELETE FROM s.materialized_view
+17	materialized-view	TRUNCATE	42809	42809	false	TRUNCATE s.materialized_view
+17	materialized-view	REFERENCES	42809	42809	false	CREATE TABLE mine.c (x int REFERENCES s.materialized_view (id))
+17	materialized-view	REFERENCES(column)	42809	42809	false	CREATE TABLE mine.c (x int REFERENCES s.materialized_view (id))
+17	materialized-view	TRIGGER	42809	42809	false	CREATE TRIGGER t BEFORE INSERT ON s.materialized_view FOR EACH ROW EXECUTE FUNCTION s.t()
+17	materialized-view	MAINTAIN	42501	ok	true	REFRESH MATERIALIZED VIEW s.materialized_view
+17	materialized-view	USAGE	42809	no such grant	false	SELECT nextval('s.materialized_view')
+17	foreign-table	SELECT	42501	ok	true	SELECT a FROM s.foreign_table
+17	foreign-table	SELECT(column)	42501	ok	true	SELECT a FROM s.foreign_table
+17	foreign-table	INSERT	42501	ok	true	INSERT INTO s.foreign_table (id, a) VALUES (9, 9)
+17	foreign-table	INSERT(column)	42501	ok	true	INSERT INTO s.foreign_table (id, a) VALUES (9, 9)
+17	foreign-table	UPDATE	42501	ok	true	UPDATE s.foreign_table SET a = 2
+17	foreign-table	UPDATE(column)	42501	ok	true	UPDATE s.foreign_table SET a = 2
+17	foreign-table	DELETE	42501	ok	true	DELETE FROM s.foreign_table
+17	foreign-table	TRUNCATE	42501	ok	true	TRUNCATE s.foreign_table
+17	foreign-table	REFERENCES	42809	42809	false	CREATE TABLE mine.c (x int REFERENCES s.foreign_table (id))
+17	foreign-table	REFERENCES(column)	42809	42809	false	CREATE TABLE mine.c (x int REFERENCES s.foreign_table (id))
+17	foreign-table	TRIGGER	42501	ok	true	CREATE TRIGGER t BEFORE INSERT ON s.foreign_table FOR EACH ROW EXECUTE FUNCTION s.t()
+17	foreign-table	MAINTAIN	42501	ok	true	ANALYZE s.foreign_table
+17	foreign-table	USAGE	42809	no such grant	false	SELECT nextval('s.foreign_table')
+17	sequence	SELECT	42501	ok	true	SELECT last_value FROM s.sequence
+17	sequence	SELECT(column)	42501	ok	true	SELECT last_value FROM s.sequence
+17	sequence	INSERT	42501	no such grant	false	INSERT INTO s.sequence VALUES (1)
+17	sequence	INSERT(column)	42501	42501	false	INSERT INTO s.sequence VALUES (1)
+17	sequence	UPDATE	42501	ok	true	SELECT setval('s.sequence', 4)
+17	sequence	UPDATE(column)	42501	42501	false	UPDATE s.sequence SET last_value = 2
+17	sequence	DELETE	42501	no such grant	false	DELETE FROM s.sequence
+17	sequence	TRUNCATE	42809	no such grant	false	TRUNCATE s.sequence
+17	sequence	REFERENCES	42809	no such grant	false	CREATE TABLE mine.c (x int REFERENCES s.sequence (id))
+17	sequence	REFERENCES(column)	42809	42809	false	CREATE TABLE mine.c (x int REFERENCES s.sequence (id))
+17	sequence	TRIGGER	42809	no such grant	false	CREATE TRIGGER t BEFORE INSERT ON s.sequence FOR EACH ROW EXECUTE FUNCTION s.t()
+17	sequence	MAINTAIN	42809	no such grant	false	REFRESH MATERIALIZED VIEW s.sequence
+17	sequence	USAGE	42501	ok	true	SELECT nextval('s.sequence')
+18	table	SELECT	42501	ok	true	SELECT a FROM s.table
+18	table	SELECT(column)	42501	ok	true	SELECT a FROM s.table
+18	table	INSERT	42501	ok	true	INSERT INTO s.table (id, a) VALUES (9, 9)
+18	table	INSERT(column)	42501	ok	true	INSERT INTO s.table (id, a) VALUES (9, 9)
+18	table	UPDATE	42501	ok	true	UPDATE s.table SET a = 2
+18	table	UPDATE(column)	42501	ok	true	UPDATE s.table SET a = 2
+18	table	DELETE	42501	ok	true	DELETE FROM s.table
+18	table	TRUNCATE	42501	ok	true	TRUNCATE s.table
+18	table	REFERENCES	42501	ok	true	CREATE TABLE mine.c (x int REFERENCES s.table (id))
+18	table	REFERENCES(column)	42501	ok	true	CREATE TABLE mine.c (x int REFERENCES s.table (id))
+18	table	TRIGGER	42501	ok	true	CREATE TRIGGER t BEFORE INSERT ON s.table FOR EACH ROW EXECUTE FUNCTION s.t()
+18	table	MAINTAIN	42501	ok	true	REINDEX TABLE s.table
+18	table	USAGE	42809	no such grant	false	SELECT nextval('s.table')
+18	partitioned-table	SELECT	42501	ok	true	SELECT a FROM s.partitioned_table
+18	partitioned-table	SELECT(column)	42501	ok	true	SELECT a FROM s.partitioned_table
+18	partitioned-table	INSERT	42501	ok	true	INSERT INTO s.partitioned_table (id, a) VALUES (9, 9)
+18	partitioned-table	INSERT(column)	42501	ok	true	INSERT INTO s.partitioned_table (id, a) VALUES (9, 9)
+18	partitioned-table	UPDATE	42501	ok	true	UPDATE s.partitioned_table SET a = 2
+18	partitioned-table	UPDATE(column)	42501	ok	true	UPDATE s.partitioned_table SET a = 2
+18	partitioned-table	DELETE	42501	ok	true	DELETE FROM s.partitioned_table
+18	partitioned-table	TRUNCATE	42501	ok	true	TRUNCATE s.partitioned_table
+18	partitioned-table	REFERENCES	42501	ok	true	CREATE TABLE mine.c (x int REFERENCES s.partitioned_table (id))
+18	partitioned-table	REFERENCES(column)	42501	ok	true	CREATE TABLE mine.c (x int REFERENCES s.partitioned_table (id))
+18	partitioned-table	TRIGGER	42501	ok	true	CREATE TRIGGER t AFTER INSERT ON s.partitioned_table FOR EACH STATEMENT EXECUTE FUNCTION s.t()
+18	partitioned-table	MAINTAIN	42501	ok	true	LOCK TABLE s.partitioned_table IN ACCESS EXCLUSIVE MODE
+18	partitioned-table	USAGE	42809	no such grant	false	SELECT nextval('s.partitioned_table')
+18	view	SELECT	42501	ok	true	SELECT a FROM s.view
+18	view	SELECT(column)	42501	ok	true	SELECT a FROM s.view
+18	view	INSERT	42501	ok	true	INSERT INTO s.view (id, a) VALUES (9, 9)
+18	view	INSERT(column)	42501	ok	true	INSERT INTO s.view (id, a) VALUES (9, 9)
+18	view	UPDATE	42501	ok	true	UPDATE s.view SET a = 2
+18	view	UPDATE(column)	42501	ok	true	UPDATE s.view SET a = 2
+18	view	DELETE	42501	ok	true	DELETE FROM s.view
+18	view	TRUNCATE	42501	ok	true	LOCK TABLE s.view IN ACCESS EXCLUSIVE MODE
+18	view	REFERENCES	42809	42809	false	CREATE TABLE mine.c (x int REFERENCES s.view (id))
+18	view	REFERENCES(column)	42809	42809	false	CREATE TABLE mine.c (x int REFERENCES s.view (id))
+18	view	TRIGGER	42501	ok	true	CREATE TRIGGER t INSTEAD OF INSERT ON s.view FOR EACH ROW EXECUTE FUNCTION s.t()
+18	view	MAINTAIN	42501	ok	true	ANALYZE s.view
+18	view	USAGE	42809	no such grant	false	SELECT nextval('s.view')
+18	materialized-view	SELECT	42501	ok	true	SELECT a FROM s.materialized_view
+18	materialized-view	SELECT(column)	42501	ok	true	SELECT a FROM s.materialized_view
+18	materialized-view	INSERT	42501	42809	false	INSERT INTO s.materialized_view (id, a) VALUES (9, 9)
+18	materialized-view	INSERT(column)	42501	42809	false	INSERT INTO s.materialized_view (id, a) VALUES (9, 9)
+18	materialized-view	UPDATE	42501	42809	false	UPDATE s.materialized_view SET a = 2
+18	materialized-view	UPDATE(column)	42501	42809	false	UPDATE s.materialized_view SET a = 2
+18	materialized-view	DELETE	42501	42809	false	DELETE FROM s.materialized_view
+18	materialized-view	TRUNCATE	42809	42809	false	TRUNCATE s.materialized_view
+18	materialized-view	REFERENCES	42809	42809	false	CREATE TABLE mine.c (x int REFERENCES s.materialized_view (id))
+18	materialized-view	REFERENCES(column)	42809	42809	false	CREATE TABLE mine.c (x int REFERENCES s.materialized_view (id))
+18	materialized-view	TRIGGER	42809	42809	false	CREATE TRIGGER t BEFORE INSERT ON s.materialized_view FOR EACH ROW EXECUTE FUNCTION s.t()
+18	materialized-view	MAINTAIN	42501	ok	true	REFRESH MATERIALIZED VIEW s.materialized_view
+18	materialized-view	USAGE	42809	no such grant	false	SELECT nextval('s.materialized_view')
+18	foreign-table	SELECT	42501	ok	true	SELECT a FROM s.foreign_table
+18	foreign-table	SELECT(column)	42501	ok	true	SELECT a FROM s.foreign_table
+18	foreign-table	INSERT	42501	ok	true	INSERT INTO s.foreign_table (id, a) VALUES (9, 9)
+18	foreign-table	INSERT(column)	42501	ok	true	INSERT INTO s.foreign_table (id, a) VALUES (9, 9)
+18	foreign-table	UPDATE	42501	ok	true	UPDATE s.foreign_table SET a = 2
+18	foreign-table	UPDATE(column)	42501	ok	true	UPDATE s.foreign_table SET a = 2
+18	foreign-table	DELETE	42501	ok	true	DELETE FROM s.foreign_table
+18	foreign-table	TRUNCATE	42501	ok	true	TRUNCATE s.foreign_table
+18	foreign-table	REFERENCES	42809	42809	false	CREATE TABLE mine.c (x int REFERENCES s.foreign_table (id))
+18	foreign-table	REFERENCES(column)	42809	42809	false	CREATE TABLE mine.c (x int REFERENCES s.foreign_table (id))
+18	foreign-table	TRIGGER	42501	ok	true	CREATE TRIGGER t BEFORE INSERT ON s.foreign_table FOR EACH ROW EXECUTE FUNCTION s.t()
+18	foreign-table	MAINTAIN	42501	ok	true	ANALYZE s.foreign_table
+18	foreign-table	USAGE	42809	no such grant	false	SELECT nextval('s.foreign_table')
+18	sequence	SELECT	42501	ok	true	SELECT last_value FROM s.sequence
+18	sequence	SELECT(column)	42501	ok	true	SELECT last_value FROM s.sequence
+18	sequence	INSERT	42501	no such grant	false	INSERT INTO s.sequence VALUES (1)
+18	sequence	INSERT(column)	42501	42501	false	INSERT INTO s.sequence VALUES (1)
+18	sequence	UPDATE	42501	ok	true	SELECT setval('s.sequence', 4)
+18	sequence	UPDATE(column)	42501	42501	false	UPDATE s.sequence SET last_value = 2
+18	sequence	DELETE	42501	no such grant	false	DELETE FROM s.sequence
+18	sequence	TRUNCATE	42809	no such grant	false	TRUNCATE s.sequence
+18	sequence	REFERENCES	42809	no such grant	false	CREATE TABLE mine.c (x int REFERENCES s.sequence (id))
+18	sequence	REFERENCES(column)	42809	42809	false	CREATE TABLE mine.c (x int REFERENCES s.sequence (id))
+18	sequence	TRIGGER	42809	no such grant	false	CREATE TRIGGER t BEFORE INSERT ON s.sequence FOR EACH ROW EXECUTE FUNCTION s.t()
+18	sequence	MAINTAIN	42809	no such grant	false	REFRESH MATERIALIZED VIEW s.sequence
+18	sequence	USAGE	42501	ok	true	SELECT nextval('s.sequence')
+19	table	SELECT	42501	ok	true	SELECT a FROM s.table
+19	table	SELECT(column)	42501	ok	true	SELECT a FROM s.table
+19	table	INSERT	42501	ok	true	INSERT INTO s.table (id, a) VALUES (9, 9)
+19	table	INSERT(column)	42501	ok	true	INSERT INTO s.table (id, a) VALUES (9, 9)
+19	table	UPDATE	42501	ok	true	UPDATE s.table SET a = 2
+19	table	UPDATE(column)	42501	ok	true	UPDATE s.table SET a = 2
+19	table	DELETE	42501	ok	true	DELETE FROM s.table
+19	table	TRUNCATE	42501	ok	true	TRUNCATE s.table
+19	table	REFERENCES	42501	ok	true	CREATE TABLE mine.c (x int REFERENCES s.table (id))
+19	table	REFERENCES(column)	42501	ok	true	CREATE TABLE mine.c (x int REFERENCES s.table (id))
+19	table	TRIGGER	42501	ok	true	CREATE TRIGGER t BEFORE INSERT ON s.table FOR EACH ROW EXECUTE FUNCTION s.t()
+19	table	MAINTAIN	42501	ok	true	REINDEX TABLE s.table
+19	table	USAGE	42809	no such grant	false	SELECT nextval('s.table')
+19	partitioned-table	SELECT	42501	ok	true	SELECT a FROM s.partitioned_table
+19	partitioned-table	SELECT(column)	42501	ok	true	SELECT a FROM s.partitioned_table
+19	partitioned-table	INSERT	42501	ok	true	INSERT INTO s.partitioned_table (id, a) VALUES (9, 9)
+19	partitioned-table	INSERT(column)	42501	ok	true	INSERT INTO s.partitioned_table (id, a) VALUES (9, 9)
+19	partitioned-table	UPDATE	42501	ok	true	UPDATE s.partitioned_table SET a = 2
+19	partitioned-table	UPDATE(column)	42501	ok	true	UPDATE s.partitioned_table SET a = 2
+19	partitioned-table	DELETE	42501	ok	true	DELETE FROM s.partitioned_table
+19	partitioned-table	TRUNCATE	42501	ok	true	TRUNCATE s.partitioned_table
+19	partitioned-table	REFERENCES	42501	ok	true	CREATE TABLE mine.c (x int REFERENCES s.partitioned_table (id))
+19	partitioned-table	REFERENCES(column)	42501	ok	true	CREATE TABLE mine.c (x int REFERENCES s.partitioned_table (id))
+19	partitioned-table	TRIGGER	42501	ok	true	CREATE TRIGGER t AFTER INSERT ON s.partitioned_table FOR EACH STATEMENT EXECUTE FUNCTION s.t()
+19	partitioned-table	MAINTAIN	42501	ok	true	LOCK TABLE s.partitioned_table IN ACCESS EXCLUSIVE MODE
+19	partitioned-table	USAGE	42809	no such grant	false	SELECT nextval('s.partitioned_table')
+19	view	SELECT	42501	ok	true	SELECT a FROM s.view
+19	view	SELECT(column)	42501	ok	true	SELECT a FROM s.view
+19	view	INSERT	42501	ok	true	INSERT INTO s.view (id, a) VALUES (9, 9)
+19	view	INSERT(column)	42501	ok	true	INSERT INTO s.view (id, a) VALUES (9, 9)
+19	view	UPDATE	42501	ok	true	UPDATE s.view SET a = 2
+19	view	UPDATE(column)	42501	ok	true	UPDATE s.view SET a = 2
+19	view	DELETE	42501	ok	true	DELETE FROM s.view
+19	view	TRUNCATE	42501	ok	true	LOCK TABLE s.view IN ACCESS EXCLUSIVE MODE
+19	view	REFERENCES	42809	42809	false	CREATE TABLE mine.c (x int REFERENCES s.view (id))
+19	view	REFERENCES(column)	42809	42809	false	CREATE TABLE mine.c (x int REFERENCES s.view (id))
+19	view	TRIGGER	42501	ok	true	CREATE TRIGGER t INSTEAD OF INSERT ON s.view FOR EACH ROW EXECUTE FUNCTION s.t()
+19	view	MAINTAIN	42501	ok	true	ANALYZE s.view
+19	view	USAGE	42809	no such grant	false	SELECT nextval('s.view')
+19	materialized-view	SELECT	42501	ok	true	SELECT a FROM s.materialized_view
+19	materialized-view	SELECT(column)	42501	ok	true	SELECT a FROM s.materialized_view
+19	materialized-view	INSERT	42501	42809	false	INSERT INTO s.materialized_view (id, a) VALUES (9, 9)
+19	materialized-view	INSERT(column)	42501	42809	false	INSERT INTO s.materialized_view (id, a) VALUES (9, 9)
+19	materialized-view	UPDATE	42501	42809	false	UPDATE s.materialized_view SET a = 2
+19	materialized-view	UPDATE(column)	42501	42809	false	UPDATE s.materialized_view SET a = 2
+19	materialized-view	DELETE	42501	42809	false	DELETE FROM s.materialized_view
+19	materialized-view	TRUNCATE	42809	42809	false	TRUNCATE s.materialized_view
+19	materialized-view	REFERENCES	42809	42809	false	CREATE TABLE mine.c (x int REFERENCES s.materialized_view (id))
+19	materialized-view	REFERENCES(column)	42809	42809	false	CREATE TABLE mine.c (x int REFERENCES s.materialized_view (id))
+19	materialized-view	TRIGGER	42809	42809	false	CREATE TRIGGER t BEFORE INSERT ON s.materialized_view FOR EACH ROW EXECUTE FUNCTION s.t()
+19	materialized-view	MAINTAIN	42501	ok	true	REFRESH MATERIALIZED VIEW s.materialized_view
+19	materialized-view	USAGE	42809	no such grant	false	SELECT nextval('s.materialized_view')
+19	foreign-table	SELECT	42501	ok	true	SELECT a FROM s.foreign_table
+19	foreign-table	SELECT(column)	42501	ok	true	SELECT a FROM s.foreign_table
+19	foreign-table	INSERT	42501	ok	true	INSERT INTO s.foreign_table (id, a) VALUES (9, 9)
+19	foreign-table	INSERT(column)	42501	ok	true	INSERT INTO s.foreign_table (id, a) VALUES (9, 9)
+19	foreign-table	UPDATE	42501	ok	true	UPDATE s.foreign_table SET a = 2
+19	foreign-table	UPDATE(column)	42501	ok	true	UPDATE s.foreign_table SET a = 2
+19	foreign-table	DELETE	42501	ok	true	DELETE FROM s.foreign_table
+19	foreign-table	TRUNCATE	42501	ok	true	TRUNCATE s.foreign_table
+19	foreign-table	REFERENCES	42809	42809	false	CREATE TABLE mine.c (x int REFERENCES s.foreign_table (id))
+19	foreign-table	REFERENCES(column)	42809	42809	false	CREATE TABLE mine.c (x int REFERENCES s.foreign_table (id))
+19	foreign-table	TRIGGER	42501	ok	true	CREATE TRIGGER t BEFORE INSERT ON s.foreign_table FOR EACH ROW EXECUTE FUNCTION s.t()
+19	foreign-table	MAINTAIN	42501	ok	true	ANALYZE s.foreign_table
+19	foreign-table	USAGE	42809	no such grant	false	SELECT nextval('s.foreign_table')
+19	sequence	SELECT	42501	ok	true	SELECT last_value FROM s.sequence
+19	sequence	SELECT(column)	42501	ok	true	SELECT last_value FROM s.sequence
+19	sequence	INSERT	42501	no such grant	false	INSERT INTO s.sequence VALUES (1)
+19	sequence	INSERT(column)	42501	42501	false	INSERT INTO s.sequence VALUES (1)
+19	sequence	UPDATE	42501	ok	true	SELECT setval('s.sequence', 4)
+19	sequence	UPDATE(column)	42501	42501	false	UPDATE s.sequence SET last_value = 2
+19	sequence	DELETE	42501	no such grant	false	DELETE FROM s.sequence
+19	sequence	TRUNCATE	42809	no such grant	false	TRUNCATE s.sequence
+19	sequence	REFERENCES	42809	no such grant	false	CREATE TABLE mine.c (x int REFERENCES s.sequence (id))
+19	sequence	REFERENCES(column)	42809	42809	false	CREATE TABLE mine.c (x int REFERENCES s.sequence (id))
+19	sequence	TRIGGER	42809	no such grant	false	CREATE TRIGGER t BEFORE INSERT ON s.sequence FOR EACH ROW EXECUTE FUNCTION s.t()
+19	sequence	MAINTAIN	42809	no such grant	false	REFRESH MATERIALIZED VIEW s.sequence
+19	sequence	USAGE	42501	ok	true	SELECT nextval('s.sequence')

@@ -1,8 +1,8 @@
 # Container image exceptions: decision record
 
-This is the public record of the decisions behind the accepted groups in [`infra/admin-plane/image-exceptions.json`](../../infra/admin-plane/image-exceptions.json). Each accepted group's `approval.record` field links to one section below. The technical evidence is in [container-image-findings.md](container-image-findings.md).
+This is the public record of the decisions on the exceptions in [`infra/admin-plane/image-exceptions.json`](../../infra/admin-plane/image-exceptions.json). **No exception is in force since 2026-12-23** (§6): sections 1 to 5 are history. The current state of the images is in [container-image-findings.md](container-image-findings.md).
 
-Every decision was taken by the Project Owner, who alone accepts a risk. The Technical Coordinator reviews the work and its evidence independently; that technical review is not a risk acceptance. Every acceptance is **temporary**, restricted to the isolated local lab, the exact image digests and the assessed configurations. Every group expires on **2027-01-06** and is never renewed automatically.
+Every decision was taken by the Project Owner, who alone accepts a risk. The Technical Coordinator reviews the work and its evidence independently; that technical review is not a risk acceptance. Every acceptance was **temporary**, restricted to the isolated local lab, the exact image digests and the assessed configurations, with expiry on 2027-01-06 and no automatic renewal.
 
 ## 1. 2026-12-07: initial acceptance
 
@@ -70,14 +70,23 @@ After this decision the register holds **37 accepted findings in 6 groups** (Pos
 
 Keycloak 26.8.2 was replaced by 26.8.4. The Guava group and the Keycloak glibc AT_SECURE group no longer match any finding of the new image and were removed; nothing was carried over.
 
-The Project Owner accepted temporarily CVE-2026-154739 and CVE-2026-154740 in `sqlite-libs` ([evidence](container-image-findings.md#c-sqlite-in-keycloak-2-findings)), classified `likely-non-reachable`. The acceptance is restricted to the exact 26.8.4 digest, linux/amd64, the verified laboratory configuration and hosts verified as not in FIPS mode. It covers no other finding. A corrected upstream image, once available, replaces the exception.
+The Project Owner accepted temporarily CVE-2026-154739 and CVE-2026-154740 in `sqlite-libs` classified `likely-non-reachable`. The acceptance is restricted to the exact 26.8.4 digest, linux/amd64, the verified laboratory configuration and hosts verified as not in FIPS mode. It covers no other finding. A corrected upstream image, once available, replaces the exception.
 
 After this decision the register holds **35 accepted findings in 5 groups** (PostgreSQL 33, Keycloak 2) and none proposed.
 
-## 6. Conditions common to every group
+## 6. 2026-12-23: every exception removed
+
+No risk was accepted and nothing was renewed. The findings were removed instead:
+
+- **Keycloak.** The upstream tag 26.8.4 was rebuilt with the corrected `sqlite-libs`. Its new digest was pinned, and the group of the previous digest was removed. On 2026-12-24 a further upstream rebuild was pinned, for CVE-2026-149235 in NSS and NSPR. It needed no exception.
+- **PostgreSQL.** No official image had the corrections, so the image is built here from the official one ([how](container-image-findings.md#8-built-images)). The four groups of the official digest were removed. An image built here can carry no exception.
+
+After this change the register holds **no group**.
+
+## 7. Conditions common to every group
 
 - **Scope:** the isolated local lab only, and only the exact image digests and configurations assessed.
-- **Expiry:** 2027-01-06. An expired group fails validation and the scan gate.
+- **Expiry:** at most 90 days after creation. An expired group fails validation and the scan gate.
 - **Renewal:** never automatic. An expired group is removed, or reassessed and approved again.
 - **Platform:** a group that names a platform is valid only for a scan of that platform.
 - **Reassessment:** mandatory, even before expiry, when an image digest, the network exposure, a trust boundary or the relevant functionality changes.

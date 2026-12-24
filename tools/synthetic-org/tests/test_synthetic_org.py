@@ -18,6 +18,7 @@ TOOL = HERE.parent
 sys.path.insert(0, str(TOOL))
 import synthetic_org as so  # noqa: E402
 import kubernetes_fixtures as kf  # noqa: E402
+import governance_fixtures as gf  # noqa: E402
 import postgresql_fixtures as pf  # noqa: E402
 import ad_fixtures as af  # noqa: E402
 
@@ -662,6 +663,88 @@ class ActiveDirectoryExportTest(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertTrue((self.dir / "f" / af.FIXTURES_FILE).is_file())
         self.assertTrue((self.dir / "e" / af.EVALUATION_FILE).is_file())
+
+
+class GovernanceExportTest(unittest.TestCase):
+    """The governance scenario (M3-A), and its evaluation manifest kept apart."""
+
+    COMMITTED = TOOL.parents[1] / "backend/modules/governance/src/test/resources/scenario"
+
+    @classmethod
+    def setUpClass(cls):
+        cls.dir = Path(tempfile.mkdtemp(prefix="idv-governance-export-"))
+        cls.dataset = cls.dir / "org"
+        so.write(so.Config.of("small", 20260919), cls.dataset)
+        gf.export_governance(cls.dataset, cls.dir / "input", cls.dir / "evaluation")
+        cls.observations = json.loads((cls.dir / "input" / gf.OBSERVATIONS_FILE).read_bytes())
+        cls.declarations = json.loads((cls.dir / "input" / gf.DECLARATIONS_FILE).read_bytes())
+        cls.evaluation = json.loads((cls.dir / "evaluation" / gf.EVALUATION_FILE).read_bytes())
+
+    def test_the_committed_scenario_is_the_one_the_generator_writes(self):
+        for name in (f"input/{gf.OBSERVATIONS_FILE}", f"input/{gf.DECLARATIONS_FILE}", f"evaluation/{gf.EVALUATION_FILE}"):
+            self.assertEqual((self.dir / name).read_bytes(), (self.COMMITTED / name).read_bytes(),
+                             f"{name}: regenerate it with export-governance (seed 20260919, small)")
+
+    def test_every_case_is_seeded(self):
+        cases = {(v["rule"], v["case"]) for v in self.evaluation["violations"]}
+        self.assertEqual({("G01", "terminated-employee-active-account"), ("G02", "no-owner-declared"), ("G02", "owner-terminated"),
+                          ("G03", "not-approved"), ("G03", "role-differs"), ("G03", "subject-added"), ("G03", "subject-missing"),
+                          ("G04", "member-not-admitted")}, cases)
+        self.assertEqual({"no-employee-number", "ambiguous-employee-number", "unknown-employee-number"},
+                         {v["case"] for v in self.evaluation["not_evaluable"]})
+        for listed in self.evaluation.values():
+            if isinstance(listed, list):
+                keys = [(v["rule"], v["object"], v["group"]) for v in listed]
+                self.assertEqual(len(keys), len(set(keys)))
+
+    def test_leavers_are_those_of_the_ground_truth(self):
+        truth = json.loads((self.dataset / "ground-truth.json").read_bytes())
+        organization = json.loads((self.dataset / "organization.json").read_bytes())
+        login = {a["id"]: a["login"] for a in organization["accounts"]}
+        scenario = next(s for s in truth["scenarios"] if s["kind"] == "terminated-employee-active-account")
+        name = {a["id"]: a["name"] for a in self.observations["accounts"]}
+        found = {name[v["object"]] for v in self.evaluation["violations"] if v["rule"] == "G01"}
+        self.assertEqual({login[i] for i in scenario["entity_ids"] if i in login}, found)
+
+    def test_the_input_holds_no_ground_truth(self):
+        text = json.dumps([self.observations, self.declarations])
+        for word in ("true_owner", "violation", "case", "hr_record_id", "evaluable"):
+            self.assertNotIn(word, text)
+
+    def test_export_is_kept_apart_and_never_overwrites(self):
+        with self.assertRaises(so.ConfigurationError):
+            gf.export_governance(self.dataset, self.dir / "c", self.dir / "c")
+        with self.assertRaises(so.ConfigurationError):
+            gf.export_governance(self.dataset, self.dir / "input", self.dir / "evaluation")
+
+    def test_cli_exports(self):
+        result = subprocess.run([sys.executable, str(TOOL / "generate.py"), "export-governance", str(self.dataset),
+                                 "--output", str(self.dir / "f"), "--evaluation", str(self.dir / "e")],
+                                capture_output=True, text=True)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual({gf.OBSERVATIONS_FILE, gf.DECLARATIONS_FILE}, {p.name for p in (self.dir / "f").iterdir()})
+        self.assertEqual({gf.EVALUATION_FILE}, {p.name for p in (self.dir / "e").iterdir()})
+
+    def test_the_lab_scenario_is_the_same_one_by_name(self):
+        gf.export_governance_lab(self.dataset, self.dir / "lab", self.dir / "lab-evaluation", "ad-lab", "k8s-lab")
+        declarations = json.loads((self.dir / "lab" / gf.DECLARATIONS_FILE).read_bytes())
+        evaluation = json.loads((self.dir / "lab-evaluation" / gf.EVALUATION_FILE).read_bytes())
+        self.assertEqual((["ad-lab"], ["k8s-lab"]), (declarations["directories"], declarations["clusters"]))
+        entries = declarations["nonHumanOwners"] + declarations["roleBindings"] + declarations["privilegedGroups"]
+        self.assertEqual({"ad-lab", "k8s-lab"}, {e["source"] for e in entries})
+        # The scenario's own violations, and the default service account of one namespace.
+        self.assertEqual(len(self.evaluation["violations"]) + 1, len(evaluation["violations"]))
+        self.assertEqual(len(self.evaluation["not_evaluable"]), len(evaluation["not_evaluable"]))
+        drift = json.loads((self.dir / "lab" / gf.DRIFT_FILE).read_bytes())["items"]
+        correction = json.loads((self.dir / "lab" / gf.CORRECTION_FILE).read_bytes())["items"]
+        self.assertEqual(2, len(drift))
+        self.assertIn(gf.UNDECLARED_BINDING, {b["metadata"]["name"] for b in drift})
+        self.assertEqual([b["metadata"] for b in drift if b["metadata"]["name"] != gf.UNDECLARED_BINDING],
+                         [b["metadata"] for b in correction])
+        approved = {(b["namespace"], b["name"]): b for b in declarations["roleBindings"]}
+        for b in correction:
+            self.assertEqual({s["name"] for s in b["subjects"]},
+                             {s["name"] for s in approved[b["metadata"]["namespace"], b["metadata"]["name"]]["subjects"]})
 
 
 if __name__ == "__main__":

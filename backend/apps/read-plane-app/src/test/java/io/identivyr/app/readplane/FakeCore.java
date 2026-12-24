@@ -33,6 +33,11 @@ import javax.net.ssl.TrustManagerFactory;
  */
 public final class FakeCore implements AutoCloseable {
 
+    /** Instead of a status: the request is received and never answered. */
+    public static final int LOST = -1;
+    /** Instead of a status: the request is received, and answered with the default status after two seconds. */
+    public static final int SLOW = -2;
+
     /** One received request and the peer's service identity. */
     public record Received(String method, String path, String contentType, String body, Optional<String> peer) {
     }
@@ -40,12 +45,14 @@ public final class FakeCore implements AutoCloseable {
     private final HttpsServer server;
     private final List<Received> received = new ArrayList<>();
     private final Deque<Integer> statuses = new ArrayDeque<>();
+    private final Deque<Integer> completions = new ArrayDeque<>();
     private int defaultStatus = 201;
+    private String conflict = "{\"error\":\"run-closed\"}";
 
-    private FakeCore(Store serverKey, Store truststore) throws Exception {
+    private FakeCore(Store serverKey, Store truststore, int port) throws Exception {
         SSLContext context = SSLContext.getInstance("TLSv1.3");
         context.init(keyManagers(serverKey), trustManagers(truststore), null);
-        server = HttpsServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 16);
+        server = HttpsServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), port), 16);
         server.setHttpsConfigurator(new HttpsConfigurator(context) {
             @Override
             public void configure(HttpsParameters params) {
@@ -71,9 +78,23 @@ public final class FakeCore implements AutoCloseable {
             synchronized (this) {
                 received.add(new Received(exchange.getRequestMethod(), exchange.getRequestURI().getPath(),
                         exchange.getRequestHeaders().getFirst("Content-Type"), body, peer));
-                status = statuses.isEmpty() ? defaultStatus : statuses.removeFirst();
+                boolean completion = exchange.getRequestURI().getPath().endsWith("/completion");
+                status = completion && !completions.isEmpty() ? completions.removeFirst() : statuses.isEmpty() ? defaultStatus : statuses.removeFirst();
             }
-            byte[] response = "{}".getBytes(StandardCharsets.UTF_8);
+            byte[] response = (status == 409 ? conflict : "{}").getBytes(StandardCharsets.UTF_8);
+            if (status == LOST) { // received, and the connection ends without an answer
+                exchange.close();
+                return;
+            }
+            if (status == SLOW) {
+                try {
+                    Thread.sleep(2000);
+                } catch (InterruptedException e) {
+                    exchange.close();
+                    return;
+                }
+                status = defaultStatus;
+            }
             exchange.getResponseHeaders().add("Content-Type", "application/json");
             exchange.sendResponseHeaders(status, response.length);
             exchange.getResponseBody().write(response);
@@ -84,7 +105,12 @@ public final class FakeCore implements AutoCloseable {
     }
 
     public static FakeCore start(Store serverKey, Store truststore) throws Exception {
-        return new FakeCore(serverKey, truststore);
+        return start(serverKey, truststore, 0);
+    }
+
+    /** On a port that the test opens again after this core has ended. */
+    public static FakeCore start(Store serverKey, Store truststore, int port) throws Exception {
+        return new FakeCore(serverKey, truststore, port);
     }
 
     public URI endpoint() {
@@ -94,6 +120,18 @@ public final class FakeCore implements AutoCloseable {
     /** Answers the next requests with these statuses, then with the default. */
     public synchronized FakeCore respond(Integer... next) {
         statuses.addAll(List.of(next));
+        return this;
+    }
+
+    /** Answers the next completions with these statuses ({@link #LOST}: with nothing), then like any request. */
+    public synchronized FakeCore respondToCompletion(Integer... next) {
+        completions.addAll(List.of(next));
+        return this;
+    }
+
+    /** The body of every 409. */
+    public synchronized FakeCore conflict(String body) {
+        conflict = body;
         return this;
     }
 

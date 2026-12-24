@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, output } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import { AuthService } from '../auth/auth.service';
-import { PROBLEM_TEXT, classifyError } from './identity-api';
+import { ApiProblem, PROBLEM_TEXT, classifyError } from './identity-api';
 import { CorrelationOutcome, Evidence, EvidenceCurrency, PrincipalRef } from './identity.models';
 import { APPLICABILITY_TEXT, CURRENCY_TEXT, OUTCOME_TEXT, codeText, principalQuery } from './view-model';
 
@@ -11,8 +11,8 @@ import { APPLICABILITY_TEXT, CURRENCY_TEXT, OUTCOME_TEXT, codeText, principalQue
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="alert" role="alert" data-testid="api-error" [attr.data-problem]="problem()">
-      <strong>{{ text().title }}</strong>
-      <p>{{ text().detail }}</p>
+      <strong>{{ titles()[problem()] ?? text().title }}</strong>
+      <p>{{ details()[problem()] ?? text().detail }}</p>
       @if (text().retryable) {
         <button type="button" data-testid="retry" (click)="retry.emit()">Retry</button>
       } @else if (problem() === 'unauthenticated') {
@@ -23,6 +23,9 @@ import { APPLICABILITY_TEXT, CURRENCY_TEXT, OUTCOME_TEXT, codeText, principalQue
 })
 export class ApiError {
   readonly error = input.required<unknown>();
+  /** What a problem means for this page, where the general text would not fit. */
+  readonly details = input<Partial<Record<ApiProblem, string>>>({});
+  readonly titles = input<Partial<Record<ApiProblem, string>>>({});
   readonly retry = output<void>();
   protected readonly problem = computed(() => classifyError(this.error()));
   protected readonly text = computed(() => PROBLEM_TEXT[this.problem()]);

@@ -51,10 +51,10 @@ class PlatformDatabaseIT {
     // --- Migrations ---------------------------------------------------------------------------
 
     @Test
-    @DisplayName("V5: the five partition constraints are one pattern, and it accepts exactly the names Partition accepts")
+    @DisplayName("V5, V7: the five partition constraints are one rule, and it accepts exactly the names Partition accepts")
     void partitionConstraintsMirrorThePartitionPattern() {
-        // The same regular expression on every table that stores a partition.
-        assertThat(DB.superuser("SELECT count(DISTINCT substring(pg_get_constraintdef(oid) from '~ ''([^'']+)''')) || ' '"
+        // The same rule on every table that stores a partition.
+        assertThat(DB.superuser("SELECT count(DISTINCT pg_get_constraintdef(oid)) || ' '"
                 + " || count(*) FROM pg_constraint WHERE conname IN ('observation_coverage_partition_ck',"
                 + " 'object_observation_partition_ck', 'relationship_observation_partition_ck', 'source_object_partition_ck',"
                 + " 'source_relationship_partition_ck')")).isEqualTo("1 5");
@@ -66,8 +66,10 @@ class PlatformDatabaseIT {
                 "subtree:o=lab", "subtree:ou= x,dc=lab", "subtree:ou=x ,dc=lab", "subtree:ou=a\\,b", "subtree:dc=lab,",
                 "subtree:" + "dc=a,".repeat(15) + "dc=b", "subtree:" + "dc=a,".repeat(16) + "dc=b", "cluster:x");
         StringBuilder expected = new StringBuilder();
-        StringBuilder sql = new StringBuilder("SELECT string_agg((v ~ (SELECT substring(pg_get_constraintdef(oid) from '~ ''([^'']+)''')"
-                + " FROM pg_constraint WHERE conname = 'source_object_partition_ck'))::text, ',' ORDER BY n) FROM (VALUES ");
+        // The deployed rule itself, evaluated on each sample.
+        String rule = DB.superuser("SELECT pg_get_expr(conbin, conrelid) FROM pg_constraint"
+                + " WHERE conname = 'source_object_partition_ck'");
+        StringBuilder sql = new StringBuilder("SELECT string_agg((" + rule + ")::text, ',' ORDER BY n) FROM (VALUES ");
         for (int i = 0; i < samples.size(); i++) {
             boolean valid;
             try {
@@ -79,20 +81,20 @@ class PlatformDatabaseIT {
             expected.append(i == 0 ? "" : ",").append(valid);
             sql.append(i == 0 ? "" : ", ").append("(").append(i).append(", '").append(samples.get(i).replace("'", "''")).append("')");
         }
-        sql.append(") AS s(n, v)");
+        sql.append(") AS s(n, partition)");
         assertThat(DB.superuser(sql.toString())).isEqualTo(expected.toString());
         assertThat(expected.toString()).contains("true").contains("false");
     }
 
     @Test
-    @DisplayName("V6: the runtime role may set the run lifecycle columns, never the run's identity, never delete; publication triggers exist")
+    @DisplayName("V6, V8: the runtime role may set the run lifecycle and publication columns, never the run's identity, never delete; publication triggers exist")
     void runLifecyclePrivileges() {
         String updatable = DB.superuser("SELECT string_agg(column_name, ',' ORDER BY column_name COLLATE \"C\") FROM information_schema.columns"
                 + " WHERE table_schema = 'identivyr' AND table_name = 'observation_run'"
                 + " AND has_column_privilege('identivyr_app', 'identivyr.observation_run', column_name, 'UPDATE')");
         assertThat(updatable).isEqualTo("batch_count,claimed_source_identity,close_event_id,close_reason,closed_at,closed_by,"
-                + "completion_digest,consistency,expected_source_identity,finished_at,last_activity_at,next_cursor,object_count,"
-                + "outcome,rejection_basis,relationship_count,source_identity,source_version,status");
+                + "completion_digest,completion_document,completion_received_at,consistency,expected_source_identity,finished_at,last_activity_at,next_cursor,object_count,"
+                + "outcome,publication_attempts,publication_due_at,rejection_basis,relationship_count,source_identity,source_version,status");
         assertThat(DB.superuser("SELECT has_table_privilege('identivyr_app', 'identivyr.observation_run', 'DELETE')"
                 + " OR has_table_privilege('identivyr_app', 'identivyr.observation_run', 'TRUNCATE')"
                 + " OR has_table_privilege('identivyr_app', 'identivyr.ledger_event', 'UPDATE')")).isEqualTo("f");
@@ -103,15 +105,41 @@ class PlatformDatabaseIT {
     }
 
     @Test
+    @DisplayName("V9: the runtime role reads and appends governance evaluations and finding events, and nothing else; the view is read only")
+    void governancePrivileges() {
+        for (String table : java.util.List.of("governance_evaluation", "governance_finding_event", "governance_finding")) {
+            String granted = DB.superuser("SELECT string_agg(p, ',' ORDER BY p) FROM unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE',"
+                    + "'REFERENCES','TRIGGER']) p WHERE has_table_privilege('identivyr_app', 'identivyr." + table + "', p)");
+            assertThat(granted).as(table).isEqualTo(table.equals("governance_finding") ? "SELECT" : "INSERT,SELECT");
+            assertThat(DB.superuser("SELECT count(*) FROM information_schema.role_table_grants WHERE table_schema = 'identivyr' AND table_name = '"
+                    + table + "' AND grantee NOT IN ('identivyr_owner', 'identivyr_app')")).as(table).isEqualTo("0");
+        }
+    }
+
+    @Test
+    @DisplayName("V10: the runtime role reads and appends remediations, their events and the cluster's answers; it only closes")
+    void remediationPrivileges() {
+        for (String table : java.util.List.of("remediation", "remediation_event", "remediation_access_review")) {
+            assertThat(DB.superuser("SELECT string_agg(p, ',' ORDER BY p) FROM unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE',"
+                    + "'REFERENCES','TRIGGER']) p WHERE has_table_privilege('identivyr_app', 'identivyr." + table + "', p)")).as(table).isEqualTo("INSERT,SELECT");
+            assertThat(DB.superuser("SELECT count(*) FROM information_schema.role_table_grants WHERE table_schema = 'identivyr' AND table_name = '"
+                    + table + "' AND grantee NOT IN ('identivyr_owner', 'identivyr_app')")).as(table).isEqualTo("0");
+        }
+        assertThat(DB.superuser("SELECT string_agg(table_name || '.' || column_name, ',') FROM information_schema.columns WHERE table_schema = 'identivyr' "
+                + "AND table_name LIKE 'remediation%' AND has_column_privilege('identivyr_app', 'identivyr.' || table_name, column_name, 'UPDATE')"))
+                .isEqualTo("remediation.closed_at");
+    }
+
+    @Test
     @DisplayName("Migrations are versioned, applied once, and owned by the owner role, not the login roles")
     void migrationsAreAppliedAndOwned() {
         assertThat(DB.superuser("SELECT string_agg(version || ':' || success::int, ',' ORDER BY installed_rank) FROM identivyr.flyway_schema_history"))
-                .isEqualTo("1:1,2:1,3:1,4:1,5:1,6:1");
+                .isEqualTo("1:1,2:1,3:1,4:1,5:1,6:1,7:1,8:1,9:1,10:1");
         assertThat(DB.superuser("SELECT string_agg(DISTINCT pg_get_userbyid(relowner), ',') FROM pg_class WHERE relnamespace = 'identivyr'::regnamespace"))
                 .isEqualTo("identivyr_owner");
         assertThat(DB.superuser("SELECT string_agg(DISTINCT pg_get_userbyid(proowner), ',') FROM pg_proc WHERE pronamespace = 'identivyr'::regnamespace"))
                 .isEqualTo("identivyr_owner");
-        assertThat(PlatformDatabaseMigration.migrate(DB.jdbcUrl(), DB.migratorPassword()).migrationsExecuted)
+        assertThat(PlatformDatabaseMigration.migrate(DB.jdbcUrl(), DB.migratorPassword(), PlatformTestDatabase.CERTIFICATE.file()).migrationsExecuted)
                 .as("re-running migrate is a no-op").isZero();
     }
 
@@ -159,6 +187,9 @@ class PlatformDatabaseIT {
                 .isInstanceOf(SQLException.class).hasMessageContaining("pg_hba.conf rejects");
         assertThatThrownBy(() -> DriverManager.getConnection(DB.jdbcUrl("postgres"), "identivyr_app", DB.appPassword()).close())
                 .isInstanceOf(SQLException.class).hasMessageContaining("pg_hba.conf rejects");
+        // Without TLS (SR-014).
+        assertThatThrownBy(() -> DriverManager.getConnection(DB.jdbcUrl() + "?sslmode=disable", "identivyr_app", DB.appPassword()).close())
+                .isInstanceOfSatisfying(SQLException.class, e -> assertThat(e.getSQLState()).isEqualTo("28000"));
         assertThatThrownBy(() -> DriverManager.getConnection(DB.jdbcUrl(), "identivyr_app", "wrong-password").close())
                 .isInstanceOf(SQLException.class).hasMessageContaining("password authentication failed");
     }

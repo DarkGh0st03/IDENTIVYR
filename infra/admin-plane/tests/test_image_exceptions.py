@@ -96,7 +96,8 @@ class ValidateTest(unittest.TestCase):
         data = ie.load_exceptions(ie.DEFAULT_FILE)
         # Deterministic reference date: the latest date the file records, an approval or the creation of
         # a group (a proposed group has no approval and may be newer than every approval).
-        recorded = max([dt.date.fromisoformat(g["approval"]["approved_on"]) for g in data["groups"] if "approval" in g]
+        # An empty register records no date, and is valid on any.
+        recorded = max([TODAY] if not data["groups"] else [dt.date.fromisoformat(g["approval"]["approved_on"]) for g in data["groups"] if "approval" in g]
                        + [dt.date.fromisoformat(g["created"]) for g in data["groups"]])
         self.assertEqual([], ie.validate(data, ie.pinned_images(ie.DEFAULT_COMPOSE), recorded,
                                          allow_proposed=(mode == "review")))

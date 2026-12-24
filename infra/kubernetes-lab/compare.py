@@ -137,6 +137,8 @@ def main(evaluation_path: str, store_path: str) -> int:
         if namespaced:
             keys = set(observed)
             extra = {(ns, n) for ns in covered for n in lab_names}
+            # The executor's own bindings (M4-B) are there only once `executor-identity` has run.
+            keys -= {(ns, "identivyr-executor") for ns in covered}
             check(keys == set(want) | extra, f"{type_}: exactly the {len(want)} fixtures plus the discovery identity's bindings")
         else:
             keys = {k for k in observed if k[1].startswith("idv-")}

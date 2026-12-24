@@ -1,23 +1,70 @@
 # identivyr-approval-authority configuration.
 # No secrets belong in this file. Override values with environment variables (see
-# docs/08-engineering/configuration.md); Spring Boot relaxed binding maps, for example,
+# docs/configuration.md); Spring Boot relaxed binding maps, for example,
 # SERVER_PORT to server.port.
 spring:
   application:
     name: identivyr-approval-authority
   main:
     banner-mode: "off"
+  config:
+    # One file per secret, in a directory readable by the authority only: approval_app_db_password,
+    # approval_oidc_client_secret and, with the service port, approval_channel_keystore_password and
+    # approval_channel_truststore_password. The signing key is a file of its own (signing-key-file).
+    import: "optional:configtree:${IDENTIVYR_APPROVAL_SECRETS_DIR:/run/secrets/identivyr-approval}/"
+  # The authority's own database server (ADR-052 §7). approval_app cannot change the schema, nor what was decided.
+  datasource:
+    url: jdbc:postgresql://${IDENTIVYR_APPROVAL_DB_HOST:127.0.0.1}:${IDENTIVYR_APPROVAL_DB_PORT:15433}/approval?ApplicationName=identivyr-approval&connectTimeout=5&socketTimeout=30&tcpKeepAlive=true
+    username: approval_app
+    password: ${approval_app_db_password:}
+    hikari:
+      pool-name: identivyr-approval-db
+      maximum-pool-size: 5
+      minimum-idle: 1
+      connection-timeout: 5000
+      validation-timeout: 3000
+      # Only the server with this certificate, and only SCRAM: never the password itself (DatabaseChannel).
+      data-source-properties:
+        requireAuth: scram-sha-256
+        sslmode: verify-full
+        sslrootcert: ${IDENTIVYR_APPROVAL_SECRETS_DIR:/run/secrets/identivyr-approval}/database_certificate.pem
+  flyway:
+    # Validate only: migrations are the "migrate" command, with another role.
+    schemas: approval
+    default-schema: approval
+    create-schemas: false
+    clean-disabled: true
+    baseline-on-migrate: false
+    locations: classpath:db/authority
 
 server:
   # Loopback by default; container and lab profiles must opt in to wider exposure explicitly.
   address: ${IDENTIVYR_BIND_ADDRESS:127.0.0.1}
   port: ${IDENTIVYR_APPROVAL_AUTHORITY_PORT:8083}
+  servlet:
+    session:
+      timeout: 15m
+      # Sessions live in memory: a restart signs everyone out, and no token is written to disk.
+      persistent: false
+      tracking-modes: cookie
+      cookie:
+        name: __Host-idv-approval
+        path: /
+        secure: true
+        http-only: true
+        same-site: strict
   error:
     include-message: never
     include-stacktrace: never
     include-binding-errors: never
     whitelabel:
       enabled: false
+
+logging:
+  structured:
+    format:
+      # One JSON object per line. LOGGING_STRUCTURED_FORMAT_CONSOLE= (empty) gives plain text.
+      console: ecs
 
 management:
   endpoints:
@@ -30,3 +77,44 @@ management:
       show-components: never
       probes:
         enabled: true
+      group:
+        # Not ready without its database. The identity provider is not part of it: while it is down nobody can decide,
+        # but halting, revoking and reporting an outcome still work.
+        readiness:
+          include: readinessState,db
+
+identivyr:
+  # Operational measures, GET /metrics on 127.0.0.1 and this port. Not served unless set.
+  metrics:
+    port: ${IDENTIVYR_METRICS_PORT:}
+  authority:
+    identity: ${IDENTIVYR_APPROVAL_IDENTITY:spiffe://identivyr.lab/approval-authority}
+    signing-key-id: ${IDENTIVYR_APPROVAL_SIGNING_KEY_ID:approval-1}
+    signing-key-file: ${IDENTIVYR_APPROVAL_SIGNING_KEY_FILE:/run/secrets/identivyr-approval-signing/approval_signing_key.pem}
+    # What may be granted, on which cluster and to which executor, is deployment configuration (targets,
+    # protected-namespaces): without targets every operation is refused.
+    max-operation-lifetime: 24h
+    approval-validity: 1h
+    grant-lifetime: 60s
+    max-attempts: 3
+    web:
+      # A host name of its own, never the console's: cookies do not tell ports apart.
+      public-origin: ${IDENTIVYR_APPROVAL_PUBLIC_ORIGIN:http://approval.localhost:8083}
+      issuer: ${IDENTIVYR_ADMIN_OIDC_ISSUER_URI:http://localhost:8180/realms/identivyr-admin}
+      client-id: identivyr-approval-authority
+      client-secret: ${approval_oidc_client_secret:}
+      required-acr: mfa
+      decision-max-age: 5m
+      decision-lifetime: 10s
+      session-max-age: 30m
+      timeout: 5s
+    channel:
+      enabled: ${IDENTIVYR_APPROVAL_CHANNEL_ENABLED:false}
+      address: ${IDENTIVYR_APPROVAL_CHANNEL_ADDRESS:127.0.0.1}
+      lab-network-bind: ${IDENTIVYR_APPROVAL_CHANNEL_LAB_NETWORK_BIND:false}
+      port: ${IDENTIVYR_APPROVAL_CHANNEL_PORT:8444}
+      keystore: ${IDENTIVYR_APPROVAL_CHANNEL_KEYSTORE:}
+      keystore-password: ${approval_channel_keystore_password:}
+      truststore: ${IDENTIVYR_APPROVAL_CHANNEL_TRUSTSTORE:}
+      truststore-password: ${approval_channel_truststore_password:}
+      core: ${IDENTIVYR_APPROVAL_CORE_IDENTITY:spiffe://identivyr.lab/core}

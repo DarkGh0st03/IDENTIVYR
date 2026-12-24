@@ -25,6 +25,10 @@ public final class ProjectionEvidence {
     private ProjectionEvidence() {
     }
 
+    /** The reasons a run is refused for because of its source identity (V6). */
+    public static final Set<String> IDENTITY_REJECTIONS = Set.of("SOURCE_IDENTITY_MISMATCH", "SOURCE_IDENTITY_CHANGED",
+            "SOURCE_IDENTITY_ABSENT");
+
     /** Object or relationship. */
     public enum Kind { OBJECT, RELATIONSHIP }
 
@@ -56,12 +60,23 @@ public final class ProjectionEvidence {
 
     /**
      * One run of the source, any state. {@code requested} is the run's coverage boundary as entries
-     * (empty and {@code hasBoundary} false for runs before V3).
+     * (empty and {@code hasBoundary} false for runs before V3). {@code connectorVersion} is what the connector said
+     * it was when it started the run; {@code null} only where nobody carried it here.
      */
     public record Run(UUID runId, String status, String outcome, String consistency, String mode, String connectorInstance,
             String connectorType, boolean hasBoundary, Set<EntryKey> requested, String sourceIdentity, String closeReason,
             String rejectionBasis, String claimedSourceIdentity, String expectedSourceIdentity, Instant receivedAt,
-            Instant lastActivityAt, Instant closedAt, Instant startedAtClaim, Instant finishedAtClaim) {
+            Instant lastActivityAt, Instant closedAt, Instant startedAtClaim, Instant finishedAtClaim, String connectorVersion) {
+
+        /** A run whose connector version is not known. */
+        public Run(UUID runId, String status, String outcome, String consistency, String mode, String connectorInstance,
+                String connectorType, boolean hasBoundary, Set<EntryKey> requested, String sourceIdentity, String closeReason,
+                String rejectionBasis, String claimedSourceIdentity, String expectedSourceIdentity, Instant receivedAt,
+                Instant lastActivityAt, Instant closedAt, Instant startedAtClaim, Instant finishedAtClaim) {
+            this(runId, status, outcome, consistency, mode, connectorInstance, connectorType, hasBoundary, requested, sourceIdentity,
+                    closeReason, rejectionBasis, claimedSourceIdentity, expectedSourceIdentity, receivedAt, lastActivityAt, closedAt,
+                    startedAtClaim, finishedAtClaim, null);
+        }
 
         public Run {
             Objects.requireNonNull(runId, "run id");
@@ -70,12 +85,26 @@ public final class ProjectionEvidence {
             requested = Set.copyOf(requested);
         }
 
+        /** In progress: being delivered, or received and not decided yet (V8). Neither is a result. */
         public boolean open() {
-            return status.equals("OPEN");
+            return status.equals("OPEN") || status.equals("COMPLETING");
         }
 
         public boolean published() {
             return status.equals("PUBLISHED");
+        }
+
+        /**
+         * Whether the run was refused for the source identity it reported, or did not report. The other
+         * refusals (V8: authorization revoked, publication failed) say nothing about the identity.
+         */
+        public boolean identityRejected() {
+            return status.equals("REJECTED") && closeReason != null && IDENTITY_REJECTIONS.contains(closeReason);
+        }
+
+        /** The stored reason of a refusal, with the expectation that refused it where one is recorded. */
+        public String rejectionDetail() {
+            return rejectionBasis == null ? closeReason : closeReason + "/" + rejectionBasis;
         }
 
         /**
@@ -177,10 +206,10 @@ public final class ProjectionEvidence {
      * The evidence about a source's identity since its latest confirmation, selected from the whole
      * history (M1.4b review, R02): the latest rejection that conflicts with the configuration or the
      * binding, the number of closed runs since the confirmation (all closed runs, without one), and
-     * whether any rejection was ever recorded. The recent runs only list these; they never decide them.
+     * whether any run was ever refused for its source identity ({@link Run#identityRejected()}). The recent runs only list these; they never decide them.
      */
     public record IdentityEvidence(Optional<Run> latestConflict, long closedRunsSinceConfirmation,
-            boolean rejectionsRecorded) {
+            boolean identityRejectionsRecorded) {
 
         public IdentityEvidence {
             Objects.requireNonNull(latestConflict, "latest conflict");
@@ -231,10 +260,11 @@ public final class ProjectionEvidence {
      * observation (core receipt and close) and that run's coverage of the item's entry (status and
      * consistency; {@code null} before V3), and, for an item not observed in a complete run, the run that
      * recorded the negative observation (core receipt and close). Never the evidence of a later run about
-     * the entry.
+     * the entry. {@code lastRunConnectorVersion} is the version of the connector that observed the item last.
      */
     public record ItemRuns(Instant lastRunReceivedAt, Instant lastRunClosedAt, String lastRunEntryStatus,
-            String lastRunEntryConsistency, Instant presenceRunReceivedAt, Instant presenceRunClosedAt) {
+            String lastRunEntryConsistency, Instant presenceRunReceivedAt, Instant presenceRunClosedAt,
+            String lastRunConnectorVersion) {
     }
 
     /** One published object, with its current fact version, its latest observation and its own evidence. */

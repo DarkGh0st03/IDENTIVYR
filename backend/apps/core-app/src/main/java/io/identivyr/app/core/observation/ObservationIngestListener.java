@@ -50,7 +50,8 @@ public final class ObservationIngestListener {
         protocol.setConnectionTimeout(10_000);
         protocol.setKeepAliveTimeout(10_000);
         protocol.setMaxKeepAliveRequests(200);
-        protocol.setMaxThreads(8);
+        // Fewer than the connections to the database, so that read planes leave some to the administrators.
+        protocol.setMaxThreads(3);
         protocol.setMinSpareThreads(1);
         protocol.setMaxConnections(32);
         protocol.setAcceptCount(16);

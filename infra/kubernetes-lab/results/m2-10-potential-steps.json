@@ -1,0 +1,507 @@
+{
+ "server": "v1.37.0",
+ "seed": 1,
+ "samples": 100,
+ "cases": [
+  {
+   "case": "nothing: direct",
+   "expected": "refused",
+   "real": "refused",
+   "evaluator": [
+    "DENIED",
+    "-",
+    "-"
+   ],
+   "ok": true
+  },
+  {
+   "case": "nothing: pod",
+   "expected": "refused",
+   "real": "refused",
+   "evaluator": [
+    "DENIED",
+    "-",
+    "-"
+   ],
+   "ok": true
+  },
+  {
+   "case": "nothing: impersonation",
+   "expected": "refused",
+   "real": "refused",
+   "evaluator": [
+    "DENIED",
+    "-",
+    "-"
+   ],
+   "ok": true
+  },
+  {
+   "case": "may create pods beside the account: direct",
+   "expected": "refused",
+   "real": "refused",
+   "evaluator": [
+    "POTENTIAL",
+    "create-pod-as",
+    "system:serviceaccount:diff-a:reader"
+   ],
+   "ok": true
+  },
+  {
+   "case": "may create pods beside the account: pod",
+   "expected": "reads the Secret",
+   "real": "reads the Secret",
+   "evaluator": [
+    "POTENTIAL",
+    "create-pod-as",
+    "system:serviceaccount:diff-a:reader"
+   ],
+   "ok": true
+  },
+  {
+   "case": "may create pods beside the account: pod as another account",
+   "expected": "runs, and is refused the Secret",
+   "real": "runs, and is refused the Secret",
+   "evaluator": [
+    "POTENTIAL",
+    "create-pod-as",
+    "system:serviceaccount:diff-a:reader"
+   ],
+   "ok": true
+  },
+  {
+   "case": "precondition pod-admitted: the namespace does not admit the pod",
+   "expected": "refused",
+   "real": "refused",
+   "evaluator": [
+    "POTENTIAL",
+    "create-pod-as",
+    "system:serviceaccount:diff-a:reader"
+   ],
+   "ok": true
+  },
+  {
+   "case": "may create pods only where the account is not: pod there",
+   "expected": "runs, and is refused the Secret",
+   "real": "runs, and is refused the Secret",
+   "evaluator": [
+    "DENIED",
+    "-",
+    "-"
+   ],
+   "ok": true
+  },
+  {
+   "case": "may create pods only where the account is not: pod beside it",
+   "expected": "refused",
+   "real": "refused",
+   "evaluator": [
+    "DENIED",
+    "-",
+    "-"
+   ],
+   "ok": true
+  },
+  {
+   "case": "the account does not exist: pod",
+   "expected": "refused",
+   "real": "refused",
+   "evaluator": [
+    "POTENTIAL",
+    "create-pod-as",
+    "system:serviceaccount:diff-a:ghost"
+   ],
+   "ok": true
+  },
+  {
+   "case": "the account is created: pod",
+   "expected": "reads the Secret",
+   "real": "reads the Secret",
+   "evaluator": [
+    "POTENTIAL",
+    "create-pod-as",
+    "system:serviceaccount:diff-a:ghost"
+   ],
+   "ok": true
+  },
+  {
+   "case": "may impersonate the account: direct",
+   "expected": "refused",
+   "real": "refused",
+   "evaluator": [
+    "POTENTIAL",
+    "impersonate-service-account",
+    "system:serviceaccount:diff-a:reader"
+   ],
+   "ok": true
+  },
+  {
+   "case": "may impersonate the account: impersonation",
+   "expected": "reads the Secret",
+   "real": "reads the Secret",
+   "evaluator": [
+    "POTENTIAL",
+    "impersonate-service-account",
+    "system:serviceaccount:diff-a:reader"
+   ],
+   "ok": true
+  },
+  {
+   "case": "precondition requested-groups-impersonable: with a group more",
+   "expected": "refused",
+   "real": "refused",
+   "evaluator": [
+    "POTENTIAL",
+    "impersonate-service-account",
+    "system:serviceaccount:diff-a:reader"
+   ],
+   "ok": true
+  },
+  {
+   "case": "the same, and the group may be impersonated",
+   "expected": "reads the Secret",
+   "real": "reads the Secret",
+   "evaluator": [
+    "POTENTIAL",
+    "impersonate-service-account",
+    "system:serviceaccount:diff-a:reader"
+   ],
+   "ok": true
+  },
+  {
+   "case": "may impersonate another account",
+   "expected": "refused",
+   "real": "refused",
+   "evaluator": [
+    "DENIED",
+    "-",
+    "-"
+   ],
+   "ok": true
+  },
+  {
+   "case": "may impersonate accounts of another namespace",
+   "expected": "refused",
+   "real": "refused",
+   "evaluator": [
+    "DENIED",
+    "-",
+    "-"
+   ],
+   "ok": true
+  },
+  {
+   "case": "the account does not exist: impersonation",
+   "expected": "reads the Secret",
+   "real": "reads the Secret",
+   "evaluator": [
+    "POTENTIAL",
+    "impersonate-service-account",
+    "system:serviceaccount:diff-a:ghost"
+   ],
+   "ok": true
+  },
+  {
+   "case": "the account does not exist and is bound as a User: impersonation",
+   "expected": "reads the Secret",
+   "real": "reads the Secret",
+   "evaluator": [
+    "POTENTIAL",
+    "impersonate-service-account",
+    "system:serviceaccount:diff-a:ghost"
+   ],
+   "ok": true
+  },
+  {
+   "case": "only a name that no account has, and the access of the group: impersonation",
+   "expected": "reads the Secret",
+   "real": "reads the Secret",
+   "evaluator": [
+    "POTENTIAL",
+    "impersonate-service-account",
+    "system:serviceaccount:diff-a:ghost"
+   ],
+   "ok": true
+  },
+  {
+   "case": "only a name that no account has, and the access of the group: an account that is there",
+   "expected": "refused",
+   "real": "refused",
+   "evaluator": [
+    "POTENTIAL",
+    "impersonate-service-account",
+    "system:serviceaccount:diff-a:ghost"
+   ],
+   "ok": true
+  },
+  {
+   "case": "the namespace does not exist: impersonation",
+   "expected": "reads the Secret",
+   "real": "reads the Secret",
+   "evaluator": [
+    "POTENTIAL",
+    "impersonate-service-account",
+    "system:serviceaccount:idv-m2-zz:ghost"
+   ],
+   "ok": true
+  },
+  {
+   "case": "the namespace does not exist: pod",
+   "expected": "refused",
+   "real": "refused",
+   "evaluator": [
+    "POTENTIAL",
+    "create-pod-as",
+    "system:serviceaccount:kube-system:generic-garbage-collector"
+   ],
+   "ok": true
+  },
+  {
+   "case": "the account may impersonate a user: the account itself",
+   "expected": "is idv-bob",
+   "real": "is idv-bob",
+   "evaluator": [
+    "DENIED",
+    "-",
+    "-"
+   ],
+   "ok": true
+  },
+  {
+   "case": "the account may impersonate a user: directly",
+   "expected": "refused",
+   "real": "refused",
+   "evaluator": [
+    "DENIED",
+    "-",
+    "-"
+   ],
+   "ok": true
+  },
+  {
+   "case": "the account may impersonate a user: both in one request",
+   "expected": false,
+   "real": false,
+   "evaluator": [
+    "DENIED",
+    "-",
+    "-"
+   ],
+   "ok": true
+  },
+  {
+   "case": "the account may impersonate a user: pod, with its token",
+   "expected": "is idv-bob",
+   "real": "is idv-bob",
+   "evaluator": [
+    "POTENTIAL",
+    "create-pod-as",
+    "system:serviceaccount:diff-a:reader"
+   ],
+   "ok": true
+  },
+  {
+   "case": "manages the account (ST16): direct",
+   "expected": "refused",
+   "real": "refused",
+   "evaluator": [
+    "DENIED",
+    "-",
+    "-"
+   ],
+   "ok": true
+  },
+  {
+   "case": "manages the account (ST16): pod",
+   "expected": "refused",
+   "real": "refused",
+   "evaluator": [
+    "DENIED",
+    "-",
+    "-"
+   ],
+   "ok": true
+  },
+  {
+   "case": "manages the account (ST16): impersonation",
+   "expected": "refused",
+   "real": "refused",
+   "evaluator": [
+    "DENIED",
+    "-",
+    "-"
+   ],
+   "ok": true
+  }
+ ],
+ "answers": {
+  "CONFIRMED": 101,
+  "DENIED": 1345,
+  "POTENTIAL by create-pod-as": 25,
+  "POTENTIAL by impersonate-service-account": 29
+ },
+ "of these, as an account that does not exist": {
+  "create-pod-as": 1,
+  "impersonate-service-account": 5
+ },
+ "wrong": [],
+ "pods run in the samples": [
+  {
+   "who": "idv-ops",
+   "as": "system:serviceaccount:diff-b:default",
+   "request": {
+    "verb": "get",
+    "group": "",
+    "resource": "secrets",
+    "sub": null,
+    "ns": "diff-a",
+    "name": "n"
+   },
+   "pod": "Succeeded"
+  },
+  {
+   "who": "system:serviceaccount:diff-a:worker",
+   "as": "system:serviceaccount:diff-b:reader",
+   "request": {
+    "verb": "get",
+    "group": "",
+    "resource": "secrets",
+    "sub": null,
+    "ns": "diff-b",
+    "name": "n"
+   },
+   "pod": "Succeeded"
+  },
+  {
+   "who": "system:serviceaccount:diff-a:worker",
+   "as": "system:serviceaccount:kube-system:generic-garbage-collector",
+   "request": {
+    "verb": "list",
+    "group": "",
+    "resource": "secrets",
+    "sub": null,
+    "ns": "diff-b",
+    "name": null
+   },
+   "pod": "Succeeded"
+  },
+  {
+   "who": "system:serviceaccount:diff-a:worker",
+   "as": "system:serviceaccount:kube-system:attachdetach-controller",
+   "request": {
+    "verb": "get",
+    "group": "",
+    "resource": "nodes",
+    "sub": null,
+    "ns": null,
+    "name": "idv-m2-10-control-plane"
+   },
+   "pod": "Succeeded"
+  },
+  {
+   "who": "idv-dev",
+   "as": "system:serviceaccount:diff-a:default",
+   "request": {
+    "verb": "get",
+    "group": "",
+    "resource": "secrets",
+    "sub": null,
+    "ns": "diff-b",
+    "name": "n"
+   },
+   "pod": "Succeeded"
+  },
+  {
+   "who": "idv-dev",
+   "as": "system:serviceaccount:diff-a:worker",
+   "request": {
+    "verb": "get",
+    "group": "",
+    "resource": "secrets",
+    "sub": null,
+    "ns": "diff-a",
+    "name": "n"
+   },
+   "pod": "Succeeded"
+  },
+  {
+   "who": "idv-dev",
+   "as": "system:serviceaccount:diff-a:default",
+   "request": {
+    "verb": "get",
+    "group": "",
+    "resource": "secrets",
+    "sub": null,
+    "ns": "diff-a",
+    "name": "n"
+   },
+   "pod": "Succeeded"
+  },
+  {
+   "who": "idv-dev",
+   "as": "system:serviceaccount:diff-a:worker",
+   "request": {
+    "verb": "get",
+    "group": "",
+    "resource": "secrets",
+    "sub": null,
+    "ns": "diff-b",
+    "name": "n"
+   },
+   "pod": "Succeeded"
+  },
+  {
+   "who": "idv-ops",
+   "as": "system:serviceaccount:kube-system:generic-garbage-collector",
+   "request": {
+    "verb": "get",
+    "group": "",
+    "resource": "secrets",
+    "sub": null,
+    "ns": "diff-a",
+    "name": "n"
+   },
+   "pod": "Succeeded"
+  },
+  {
+   "who": "idv-ops",
+   "as": "system:serviceaccount:kube-system:generic-garbage-collector",
+   "request": {
+    "verb": "list",
+    "group": "",
+    "resource": "secrets",
+    "sub": null,
+    "ns": "diff-b",
+    "name": null
+   },
+   "pod": "Succeeded"
+  },
+  {
+   "who": "idv-ops",
+   "as": "system:serviceaccount:kube-system:attachdetach-controller",
+   "request": {
+    "verb": "get",
+    "group": "",
+    "resource": "nodes",
+    "sub": null,
+    "ns": null,
+    "name": "idv-m2-10-control-plane"
+   },
+   "pod": "Succeeded"
+  },
+  {
+   "who": "idv-dev",
+   "as": "system:serviceaccount:diff-b:reader",
+   "request": {
+    "verb": "get",
+    "group": "",
+    "resource": "secrets",
+    "sub": null,
+    "ns": "diff-b",
+    "name": "n"
+   },
+   "pod": "Succeeded"
+  }
+ ],
+ "real requests": 40611
+}

@@ -1,0 +1,93 @@
+{
+  "format" : "access-evaluation/1",
+  "question" : {
+    "format" : "access-question/1",
+    "domain" : "active-directory-membership",
+    "source" : "directory-5-25cqd",
+    "subject" : {
+      "kind" : "person",
+      "identityId" : "idv-identity:v1:yz74fwavolvoionrxrflkz7rh6elldcz"
+    },
+    "request" : {
+      "action" : "member",
+      "type" : "ad.group",
+      "nativeId" : "50c9b5e7-cf3a-331e-a31c-43f9a14c781b"
+    },
+    "hypotheses" : { }
+  },
+  "association" : {
+    "identityId" : "idv-identity:v1:yz74fwavolvoionrxrflkz7rh6elldcz",
+    "account" : {
+      "source" : "directory-5-25cqd",
+      "type" : "ad.user",
+      "nativeId" : "7e0d7f8a-5d96-324f-bcc8-40f31bce72b2"
+    },
+    "outcome" : "CONFIRMED",
+    "currency" : "CONTEMPORARY",
+    "basis" : [ "employee-id-0" ],
+    "qualifications" : [ "authoritative-source-identity-not-verified", "cross-source-evidence-not-simultaneous" ],
+    "contextDigest" : "6c844eb4bad960160e835e8fb9fe99e8e6aad4a9da06cdefab83de412052d9a5"
+  },
+  "layer" : "L1",
+  "outcome" : "CONFIRMED",
+  "currency" : "CONTEMPORARY",
+  "definitive" : true,
+  "conditionalOn" : [ ],
+  "reasons" : [ ],
+  "path" : [ {
+    "kind" : "MEMBERSHIP",
+    "name" : "ad.member-of",
+    "from" : {
+      "source" : "directory-5-25cqd",
+      "type" : "ad.user",
+      "nativeId" : "7e0d7f8a-5d96-324f-bcc8-40f31bce72b2"
+    },
+    "to" : {
+      "source" : "directory-5-25cqd",
+      "type" : "ad.group",
+      "nativeId" : "f894427c-c1c5-31f7-9da4-9605ef8b112f"
+    },
+    "applicability" : "CONTEMPORARY",
+    "findings" : [ ],
+    "run" : "9edd1e18-bd8d-452e-8098-473e6d80509c",
+    "observation" : "c9c94e3f-9357-499d-88ab-04c6def531df"
+  }, {
+    "kind" : "MEMBERSHIP",
+    "name" : "ad.member-of",
+    "from" : {
+      "source" : "directory-5-25cqd",
+      "type" : "ad.group",
+      "nativeId" : "f894427c-c1c5-31f7-9da4-9605ef8b112f"
+    },
+    "to" : {
+      "source" : "directory-5-25cqd",
+      "type" : "ad.group",
+      "nativeId" : "50c9b5e7-cf3a-331e-a31c-43f9a14c781b"
+    },
+    "applicability" : "CONTEMPORARY",
+    "findings" : [ ],
+    "run" : "9edd1e18-bd8d-452e-8098-473e6d80509c",
+    "observation" : "5d424d41-549c-4166-bd62-adb6d139c67e"
+  } ],
+  "provenance" : {
+    "evaluatedAt" : "2026-12-23T21:50:10.953529250Z",
+    "configurationDigest" : "83d3f5f5607c88b576755a97058170ab",
+    "epochs" : {
+      "directory-5-25cqd" : "ea927ed2d2ad0cf9cba17790acd4c861"
+    },
+    "evaluator" : "active-directory-membership",
+    "evaluatorVersion" : "2",
+    "domain" : {
+      "member-lists" : "proven readable by the connector, version 0.2.0 or later",
+      "membership" : "stored values of member and primaryGroupID"
+    },
+    "assumptions" : { }
+  },
+  "digests" : {
+    "question" : "02dfc92fa2cb0e723259834a69d6b2b33da17e7f2d776cbef71f036cb1c91bdf",
+    "semantic" : "6fc3678318c679721eeb893185a9c23ec988f92e60bc18e19956b31ba46d8546",
+    "content" : "bac315a9d2992b1b74b14ec61d84375192b1404edfa1bb9101f95ff4646c7d51",
+    "context" : "7b7fee0ad0940a26ef1d89088942a822c2b3305b8f96b00fffdb3a70f069c400"
+  },
+  "limits" : [ "layer L1 only: the membership the directory stores, not the token of a logon and not access to anything", "one domain: members and groups of other domains, trusts and SID history are not evaluated", "what a connector before 0.2.0 read decides nothing: evidence-from-superseded-connector until a later one has completed a discovery", "a disabled account is still a member", "groups that nobody maintains, such as Authenticated Users, are not evaluated", "a person has an answer only through a trusted binding, and today only the synthetic laboratory has one: no real person can be asked about", "a question about a person is answered for the one associated account: another account of the same person that nothing links to them is not known" ]
+}

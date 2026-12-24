@@ -10,6 +10,7 @@ node_modules/
 .mvn/wrapper/maven-wrapper.jar
 
 # Test and coverage output
+.surefire-*
 coverage/
 *.log
 
@@ -52,3 +53,4 @@ __pycache__/
 
 # Kubernetes lab credentials (infra/kubernetes-lab/kubernetes-lab.sh bootstrap): the lab cluster's admin kubeconfig
 infra/kubernetes-lab/.secrets/
+docs/07-implementation-roadmap/m2/prototypes/*.kubeconfig

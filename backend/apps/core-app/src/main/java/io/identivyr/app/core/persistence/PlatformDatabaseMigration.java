@@ -1,5 +1,6 @@
 package io.identivyr.app.core.persistence;
 
+import io.identivyr.platform.security.DatabaseChannel;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -40,9 +41,9 @@ public final class PlatformDatabaseMigration {
     }
 
     /** Applies pending migrations and returns Flyway's result. */
-    public static MigrateResult migrate(String url, String password) {
+    public static MigrateResult migrate(String url, String password, Path certificate) {
         return Flyway.configure()
-                .dataSource(url, MIGRATION_ROLE, password)
+                .dataSource(DatabaseChannel.url(url, certificate), MIGRATION_ROLE, password)
                 .schemas(SCHEMA)
                 .defaultSchema(SCHEMA)
                 .createSchemas(false)
@@ -77,7 +78,7 @@ public final class PlatformDatabaseMigration {
             return 2;
         }
         try {
-            MigrateResult result = migrate(url, password);
+            MigrateResult result = migrate(url, password, passwordFile.resolveSibling(DatabaseChannel.CERTIFICATE_FILE));
             String version = result.targetSchemaVersion != null ? result.targetSchemaVersion : result.initialSchemaVersion;
             System.out.println("migrate: schema " + SCHEMA + " at version " + version
                     + " (" + result.migrationsExecuted + " migration(s) applied now)");

@@ -4,6 +4,7 @@ import io.identivyr.connector.spi.ConnectorConfiguration;
 import io.identivyr.connector.spi.ConnectorException;
 import io.identivyr.observation.ConnectorInstanceId;
 import io.identivyr.observation.SourceSystemKey;
+import io.identivyr.testsupport.PostgresTestImage;
 import io.identivyr.testsupport.TestServicePki;
 import io.identivyr.testsupport.TestServicePki.Store;
 import io.identivyr.testsupport.TestServicePki.Usage;
@@ -31,7 +32,7 @@ import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.images.builder.Transferable;
 
 /**
- * A real PostgreSQL target for the connector's integration tests (M1.3): the image pinned in
+ * A real PostgreSQL target for the connector's integration tests (M1.3): the image of
  * {@code infra/postgresql-lab/compose.yaml}, configured like the lab's target (TLS 1.3 only, a CA of
  * its own, {@code pg_hba.conf} admitting network logins only by client certificate for the test
  * identities; the superuser only through the Unix socket). Keys and passwords exist only in a
@@ -199,13 +200,15 @@ final class PostgresTarget implements AutoCloseable {
         return ks;
     }
 
+    /** The image of the lab's target; it must be the one built from the repository. */
     private static String image() throws IOException {
+        String image = PostgresTestImage.build(REPOSITORY);
         String compose = Files.readString(REPOSITORY.resolve("infra/postgresql-lab/compose.yaml"));
-        var matcher = Pattern.compile("image:\\s*(postgres:[^@\\s]+@sha256:[0-9a-f]{64})").matcher(compose);
-        if (!matcher.find()) {
-            throw new IllegalStateException("no pinned postgres image in infra/postgresql-lab/compose.yaml");
+        var matcher = Pattern.compile("\\n +image:\\s*(\\S+)").matcher(compose);
+        if (!matcher.find() || !matcher.group(1).equals(image)) {
+            throw new IllegalStateException("infra/postgresql-lab/compose.yaml does not use " + image);
         }
-        return matcher.group(1);
+        return image;
     }
 
     private static Path repositoryRoot() {

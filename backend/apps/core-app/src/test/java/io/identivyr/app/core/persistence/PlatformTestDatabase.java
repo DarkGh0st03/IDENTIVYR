@@ -1,5 +1,7 @@
 package io.identivyr.app.core.persistence;
 
+import io.identivyr.testsupport.PostgresTestImage;
+import io.identivyr.testsupport.TestDatabaseCertificate;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -12,6 +14,8 @@ import java.time.Duration;
 import java.util.List;
 import java.util.regex.Pattern;
 import org.springframework.test.context.DynamicPropertyRegistry;
+import org.flywaydb.core.Flyway;
+import org.flywaydb.core.api.output.MigrateResult;
 import org.testcontainers.containers.ExecConfig;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.wait.strategy.Wait;
@@ -20,7 +24,7 @@ import org.testcontainers.utility.DockerImageName;
 import org.testcontainers.utility.MountableFile;
 
 /**
- * A real platform database for integration tests (ADR-035): the image pinned for {@code platform-db}
+ * A real platform database for integration tests (ADR-035): the image of {@code platform-db}
  * in {@code infra/admin-plane/compose.yaml}, initialized by the same init script (roles, database,
  * schema, {@code pg_hba.conf}), and migrated by the same code as the {@code migrate} command. The
  * tests therefore exercise the deployed role separation, not a simplified copy.
@@ -34,6 +38,7 @@ import org.testcontainers.utility.MountableFile;
 public final class PlatformTestDatabase implements AutoCloseable {
 
     public static final Path REPOSITORY = repositoryRoot();
+    public static final TestDatabaseCertificate CERTIFICATE = TestDatabaseCertificate.shared();
     private static final SecureRandom RANDOM = new SecureRandom();
     private static PlatformTestDatabase shared;
 
@@ -43,13 +48,15 @@ public final class PlatformTestDatabase implements AutoCloseable {
     private final GenericContainer<?> container;
 
     @SuppressWarnings("resource") // Closed by close(); Testcontainers also reaps it.
-    private PlatformTestDatabase() {
+    private PlatformTestDatabase(String version) {
         container = new GenericContainer<>(image())
                 .withEnv("POSTGRES_PASSWORD_FILE", "/run/secrets/platform_db_superuser_password")
                 .withEnv("POSTGRES_INITDB_ARGS", "--auth-host=scram-sha-256")
                 .withCopyToContainer(Transferable.of(superuserPassword, 0644), "/run/secrets/platform_db_superuser_password")
                 .withCopyToContainer(Transferable.of(migratorPassword, 0644), "/run/secrets/identivyr_migrator_db_password")
                 .withCopyToContainer(Transferable.of(appPassword, 0644), "/run/secrets/identivyr_app_db_password")
+                .withCopyToContainer(Transferable.of(CERTIFICATE.certificate(), 0644), "/run/secrets/database_server_certificate")
+                .withCopyToContainer(Transferable.of(CERTIFICATE.key(), 0644), "/run/secrets/database_server_key")
                 .withCopyFileToContainer(
                         MountableFile.forHostPath(REPOSITORY.resolve("infra/admin-plane/platform-db/initdb/10-identivyr-platform.sh"), 0755),
                         "/docker-entrypoint-initdb.d/10-identivyr-platform.sh")
@@ -58,20 +65,75 @@ public final class PlatformTestDatabase implements AutoCloseable {
                 .waitingFor(Wait.forLogMessage(".*database system is ready to accept connections.*\\n", 2)
                         .withStartupTimeout(Duration.ofMinutes(3)));
         container.start();
-        PlatformDatabaseMigration.migrate(jdbcUrl(), migratorPassword);
+        if (version == null) {
+            migrate();
+        } else {
+            migrateTo(version);
+        }
+    }
+
+    /** Applies every pending migration, with the code of the {@code migrate} command. */
+    public MigrateResult migrate() {
+        return PlatformDatabaseMigration.migrate(jdbcUrl(), migratorPassword, CERTIFICATE.file());
+    }
+
+    /** The configuration of {@link PlatformDatabaseMigration}, which has no target of its own, up to an older version. */
+    public MigrateResult migrateTo(String version) {
+        return Flyway.configure().dataSource(jdbcUrl(), PlatformDatabaseMigration.MIGRATION_ROLE, migratorPassword)
+                .schemas(PlatformDatabaseMigration.SCHEMA).defaultSchema(PlatformDatabaseMigration.SCHEMA).createSchemas(false)
+                .initSql("SET ROLE " + PlatformDatabaseMigration.OWNER_ROLE).locations(PlatformDatabaseMigration.LOCATION)
+                .target(version).load().migrate();
+    }
+
+    /**
+     * Replaces the observation rows with those of a newer database, without the columns this one does not have:
+     * what an earlier release would hold after the same history, which the current code can no longer write there.
+     */
+    public void copyObservationsFrom(PlatformTestDatabase newer) {
+        String inherited = "SELECT string_agg(quote_ident(attname), ',' ORDER BY attnum) FROM pg_attribute WHERE attnum > 0"
+                + " AND NOT attisdropped AND attgenerated = '' AND attrelid = 'identivyr.%s'::regclass";
+        try {
+            Path file = Files.createTempFile("identivyr-copy", ".tsv");
+            try {
+                for (String table : List.of("observation_run", "observation_batch", "observation_coverage", "observation_problem",
+                        "object_observation", "relationship_observation", "source_object", "source_object_version",
+                        "source_relationship")) {
+                    String columns = superuser(inherited.formatted(table));
+                    newer.superuser("COPY (SELECT " + columns + " FROM identivyr." + table + ") TO '/tmp/copy.tsv'");
+                    newer.container.copyFileFromContainer("/tmp/copy.tsv", file.toString());
+                    container.copyFileToContainer(MountableFile.forHostPath(file, 0644), "/tmp/copy.tsv");
+                    superuser("SET session_replication_role = replica; DELETE FROM identivyr." + table + "; COPY identivyr." + table
+                            + " (" + columns + ") FROM '/tmp/copy.tsv'");
+                }
+                // The generated ids continue after the copied ones, as they would have.
+                superuser("SELECT setval(pg_get_serial_sequence('identivyr.source_object', 'object_id'),"
+                        + " (SELECT coalesce(max(object_id), 1) FROM identivyr.source_object)),"
+                        + " setval(pg_get_serial_sequence('identivyr.source_relationship', 'relationship_id'),"
+                        + " (SELECT coalesce(max(relationship_id), 1) FROM identivyr.source_relationship))");
+            } finally {
+                Files.delete(file);
+            }
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     /** The database shared by all test classes; started and migrated on first use. */
     public static synchronized PlatformTestDatabase shared() {
         if (shared == null) {
-            shared = new PlatformTestDatabase();
+            shared = new PlatformTestDatabase(null);
         }
         return shared;
     }
 
     /** A new, migrated database for one test class; close it when done. */
     public static PlatformTestDatabase dedicated() {
-        return new PlatformTestDatabase();
+        return new PlatformTestDatabase(null);
+    }
+
+    /** A new database as an earlier release left it, for the tests of an upgrade; close it when done. */
+    public static PlatformTestDatabase atVersion(String version) {
+        return new PlatformTestDatabase(version);
     }
 
     /**
@@ -88,6 +150,7 @@ public final class PlatformTestDatabase implements AutoCloseable {
     public void register(DynamicPropertyRegistry registry) {
         registry.add("spring.datasource.url", this::jdbcUrl);
         registry.add("spring.datasource.password", () -> appPassword);
+        registry.add("spring.datasource.hikari.data-source-properties.sslrootcert", () -> CERTIFICATE.file().toString());
         registry.add("spring.datasource.hikari.minimum-idle", () -> "0");
         registry.add("spring.datasource.hikari.idle-timeout", () -> "10000");
     }
@@ -163,15 +226,16 @@ public final class PlatformTestDatabase implements AutoCloseable {
         container.stop();
     }
 
+    /** The image compose.yaml gives {@code platform-db}; it must be the one built from the repository. */
     private static DockerImageName image() {
+        String image = PostgresTestImage.build(REPOSITORY);
         try {
             String compose = Files.readString(REPOSITORY.resolve("infra/admin-plane/compose.yaml"), StandardCharsets.UTF_8);
-            var matcher = Pattern.compile("\\n  platform-db:\\r?\\n(?:    .*\\r?\\n)*?    image:\\s*(postgres:[^@\\s]+@sha256:[0-9a-f]{64})")
-                    .matcher(compose);
-            if (!matcher.find()) {
-                throw new IllegalStateException("No digest-pinned platform-db image in compose.yaml");
+            var matcher = Pattern.compile("\\n  platform-db:\\r?\\n(?:    .*\\r?\\n)*?    image:\\s*(\\S+)").matcher(compose);
+            if (!matcher.find() || !matcher.group(1).equals(image)) {
+                throw new IllegalStateException("platform-db in compose.yaml does not use " + image);
             }
-            return DockerImageName.parse(matcher.group(1));
+            return DockerImageName.parse(image);
         } catch (IOException e) {
             throw new IllegalStateException(e);
         }

@@ -3,6 +3,7 @@ package io.identivyr.app.core.projection;
 import static io.identivyr.app.core.projection.ProjectionLab.grant;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.identivyr.app.core.access.SourceLoader;
 import io.identivyr.app.core.persistence.PlatformTestDatabase;
 import io.identivyr.app.core.projection.ProjectionLab.Run;
 import io.identivyr.observation.ConsistencyClass;
@@ -110,8 +111,7 @@ class ProjectionPerformanceIT {
                 publish1 = timed(() -> publish(lab, s, namespaces, p, 0));
             } catch (IllegalStateException e) {
                 storeLimit = e.getMessage();
-                db.superuser("SET search_path = identivyr; UPDATE observation_run SET status = 'ABANDONED', "
-                        + "close_reason = 'STALE', closed_at = now() WHERE source_system = '" + s + "' AND status = 'OPEN'");
+                lab.store.rejectExhausted(lab.now, 1).orElseThrow(); // one attempt was enough to know
                 loader = new ProjectionLab(db, new ProjectionLab.AppDataSource(db) {
                     @Override
                     public Connection getConnection() throws java.sql.SQLException {
@@ -165,6 +165,23 @@ class ProjectionPerformanceIT {
                     .append("| All objects, pages of 500 (one session) | ").append(stats(objectTimes)).append(" |\n")
                     .append("| All relationships, pages of 500 (one session) | ").append(stats(relationshipTimes)).append(" |\n");
 
+            // M2-1: the whole source through the bounded loader, one session, and the heap its result holds.
+            SourceLoader sourceLoader = new SourceLoader(projection, new SourceLoader.Bounds(1, 10_000_000, 10_000, 500,
+                    Duration.ofMinutes(10)));
+            List<Long> loadTimes = new ArrayList<>();
+            long heap = 0;
+            for (int i = 0; i < 5; i++) {
+                long before = usedHeap();
+                SourceLoader.Load[] load = new SourceLoader.Load[1];
+                loadTimes.add(timed(() -> load[0] = sourceLoader.load(List.of(s))));
+                heap = usedHeap() - before;
+                SourceLoader.SourceFacts facts = ((SourceLoader.Loaded) load[0]).sources().get(s);
+                assertThat(facts.objects()).hasSize((int) objects);
+                assertThat(facts.relationships()).hasSize(relationships);
+            }
+            out.append("| Whole source through SourceLoader (one session, M2-1) | ").append(stats(loadTimes)).append(" |\n")
+                    .append("| Heap held by the loaded source (MiB, not ms) | ").append(heap >> 20).append(" |\n");
+
             ExecutorService pool = Executors.newFixedThreadPool(4);
             long concurrent;
             try {
@@ -194,7 +211,7 @@ class ProjectionPerformanceIT {
         return out.toString();
     }
 
-    private static void publish(ProjectionLab lab, String s, String[] namespaces, Profile p, int dropEvery) {
+    static void publish(ProjectionLab lab, String s, String[] namespaces, Profile p, int dropEvery) {
         Run run = lab.run(s);
         for (String ns : namespaces) {
             run.consistency(ns, "k8s.binds-role", ConsistencyClass.FUZZY);
@@ -309,6 +326,13 @@ class ProjectionPerformanceIT {
             }
         }
         return out.toString();
+    }
+
+    private static long usedHeap() {
+        for (int i = 0; i < 3; i++) {
+            System.gc();
+        }
+        return Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory();
     }
 
     @FunctionalInterface

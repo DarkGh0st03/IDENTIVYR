@@ -30,7 +30,7 @@ describe('App shell', () => {
     const { fixture } = await render(false);
     const el = fixture.nativeElement as HTMLElement;
     expect(el.querySelector('h1')?.textContent).toContain('IDENTIVYR');
-    expect(q(el, 'build-stage')?.textContent).toContain('M1.5');
+    expect(q(el, 'build-stage')?.textContent).toContain('M4');
   });
 
   it('offers sign-in with the current path as return path and calls no API when signed out', async () => {
@@ -47,7 +47,7 @@ describe('App shell', () => {
     const { fixture } = await render(true);
     const el = fixture.nativeElement as HTMLElement;
     const links = [...el.querySelectorAll('nav.shell-nav a')].map((a) => a.textContent?.trim());
-    expect(links).toEqual(['Overview', 'Identities', 'Principals', 'Sources', 'Session']);
+    expect(links).toEqual(['Overview', 'Identities', 'Principals', 'Access', 'Findings', 'Corrections', 'Sources', 'Audit', 'Session']);
     expect(q(el, 'signed-in-as')?.textContent).toContain('idv-admin');
     expect(el.querySelector('router-outlet')).not.toBeNull();
   });

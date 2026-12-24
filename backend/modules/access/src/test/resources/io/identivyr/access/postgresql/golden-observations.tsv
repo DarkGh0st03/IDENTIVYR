@@ -1,0 +1,471 @@
+# Written by privileges.sh golden: what the real connector observed of the cluster of the golden cases. Do not edit.
+object	cluster	pg.acl-entry	database:1/10/10	grantee_public=false	object_kind=database	privileges=CONNECT,CREATE,TEMPORARY
+object	cluster	pg.acl-entry	database:1/public/10	grantee_public=true	object_kind=database	privileges=CONNECT
+object	cluster	pg.acl-entry	database:16611/16546/16546	grantee_public=false	object_kind=database	privileges=CONNECT,CREATE,TEMPORARY
+object	cluster	pg.acl-entry	database:16611/16547/16546	grantee_public=false	object_kind=database	privileges=CONNECT
+object	cluster	pg.acl-entry	database:4/10/10	grantee_public=false	object_kind=database	privileges=CONNECT,CREATE,TEMPORARY
+object	cluster	pg.acl-entry	database:4/public/10	grantee_public=true	object_kind=database	privileges=CONNECT
+object	cluster	pg.database	1	acl_state=explicit	allow_connections=true	connection_limit=-1	is_template=true	name=template1
+object	cluster	pg.database	16610	acl_state=default	allow_connections=true	connection_limit=-1	is_template=false	name=idv_diff_golden
+object	cluster	pg.database	16611	acl_state=explicit	allow_connections=true	connection_limit=-1	is_template=false	name=idv_diff_closed
+object	cluster	pg.database	16612	acl_state=empty	allow_connections=true	connection_limit=-1	is_template=false	name=idv_diff_own_revoked
+object	cluster	pg.database	4	acl_state=explicit	allow_connections=false	connection_limit=-1	is_template=true	name=template0
+object	cluster	pg.database	5	acl_state=default	allow_connections=true	connection_limit=-1	is_template=false	name=postgres
+object	cluster	pg.membership	10308	admin_option=false	inherit_option=true	set_option=true
+object	cluster	pg.membership	10309	admin_option=false	inherit_option=true	set_option=true
+object	cluster	pg.membership	10310	admin_option=false	inherit_option=true	set_option=true
+object	cluster	pg.membership	16585	admin_option=false	inherit_option=true	set_option=true
+object	cluster	pg.membership	16586	admin_option=false	inherit_option=false	set_option=true
+object	cluster	pg.membership	16587	admin_option=false	inherit_option=false	set_option=true
+object	cluster	pg.membership	16588	admin_option=false	inherit_option=true	set_option=true
+object	cluster	pg.membership	16589	admin_option=true	inherit_option=false	set_option=false
+object	cluster	pg.membership	16590	admin_option=false	inherit_option=true	set_option=true
+object	cluster	pg.membership	16591	admin_option=false	inherit_option=true	set_option=true
+object	cluster	pg.membership	16592	admin_option=false	inherit_option=false	set_option=true
+object	cluster	pg.membership	16593	admin_option=false	inherit_option=true	set_option=true
+object	cluster	pg.membership	16594	admin_option=true	inherit_option=true	set_option=true
+object	cluster	pg.membership	16595	admin_option=false	inherit_option=false	set_option=true
+object	cluster	pg.membership	16596	admin_option=false	inherit_option=true	set_option=true
+object	cluster	pg.membership	16597	admin_option=false	inherit_option=true	set_option=true
+object	cluster	pg.membership	16598	admin_option=false	inherit_option=true	set_option=true
+object	cluster	pg.membership	16599	admin_option=false	inherit_option=false	set_option=true
+object	cluster	pg.membership	16600	admin_option=false	inherit_option=true	set_option=true
+object	cluster	pg.membership	16601	admin_option=false	inherit_option=true	set_option=true
+object	cluster	pg.membership	16602	admin_option=false	inherit_option=true	set_option=true
+object	cluster	pg.membership	16603	admin_option=false	inherit_option=true	set_option=true
+object	cluster	pg.membership	16604	admin_option=false	inherit_option=true	set_option=true
+object	cluster	pg.membership	16605	admin_option=false	inherit_option=true	set_option=true
+object	cluster	pg.membership	16606	admin_option=false	inherit_option=true	set_option=true
+object	cluster	pg.membership	16607	admin_option=false	inherit_option=true	set_option=true
+object	cluster	pg.membership	16608	admin_option=false	inherit_option=true	set_option=true
+object	cluster	pg.role	10	bypass_rls=true	can_login=true	connection_limit=-1	create_db=true	create_role=true	inherit=true	name=postgres	predefined=true	replication=true	superuser=true
+object	cluster	pg.role	16546	bypass_rls=false	can_login=false	connection_limit=-1	create_db=false	create_role=false	inherit=true	name=idv_diff_g_owner	predefined=false	replication=false	superuser=false
+object	cluster	pg.role	16547	bypass_rls=false	can_login=false	connection_limit=-1	create_db=false	create_role=false	inherit=true	name=idv_diff_g_read	predefined=false	replication=false	superuser=false
+object	cluster	pg.role	16548	bypass_rls=false	can_login=false	connection_limit=-1	create_db=false	create_role=false	inherit=true	name=idv_diff_g_write	predefined=false	replication=false	superuser=false
+object	cluster	pg.role	16549	bypass_rls=false	can_login=false	connection_limit=-1	create_db=false	create_role=false	inherit=true	name=idv_diff_g_mid	predefined=false	replication=false	superuser=false
+object	cluster	pg.role	16550	bypass_rls=false	can_login=false	connection_limit=-1	create_db=false	create_role=false	inherit=true	name=idv_diff_g_noinh	predefined=false	replication=false	superuser=false
+object	cluster	pg.role	16551	bypass_rls=false	can_login=false	connection_limit=-1	create_db=false	create_role=false	inherit=true	name=idv_diff_g_dbo	predefined=false	replication=false	superuser=false
+object	cluster	pg.role	16552	bypass_rls=false	can_login=false	connection_limit=-1	create_db=false	create_role=false	inherit=true	name=idv_diff_g_pol	predefined=false	replication=false	superuser=false
+object	cluster	pg.role	16553	bypass_rls=false	can_login=false	connection_limit=-1	create_db=false	create_role=false	inherit=true	name=idv_diff_g_over	predefined=false	replication=false	superuser=true
+object	cluster	pg.role	16554	bypass_rls=true	can_login=false	connection_limit=-1	create_db=false	create_role=false	inherit=true	name=idv_diff_g_byp	predefined=false	replication=false	superuser=false
+object	cluster	pg.role	16555	bypass_rls=false	can_login=true	connection_limit=-1	create_db=false	create_role=false	inherit=true	name=idv_diff_u_none	predefined=false	replication=false	superuser=false
+object	cluster	pg.role	16556	bypass_rls=false	can_login=true	connection_limit=-1	create_db=false	create_role=false	inherit=true	name=idv_diff_u_direct	predefined=false	replication=false	superuser=false
+object	cluster	pg.role	16557	bypass_rls=false	can_login=true	connection_limit=-1	create_db=false	create_role=false	inherit=true	name=idv_diff_u_inh	predefined=false	replication=false	superuser=false
+object	cluster	pg.role	16558	bypass_rls=false	can_login=true	connection_limit=-1	create_db=false	create_role=false	inherit=true	name=idv_diff_u_set	predefined=false	replication=false	superuser=false
+object	cluster	pg.role	16559	bypass_rls=false	can_login=true	connection_limit=-1	create_db=false	create_role=false	inherit=false	name=idv_diff_u_attr	predefined=false	replication=false	superuser=false
+object	cluster	pg.role	16560	bypass_rls=false	can_login=true	connection_limit=-1	create_db=false	create_role=false	inherit=false	name=idv_diff_u_attr2	predefined=false	replication=false	superuser=false
+object	cluster	pg.role	16561	bypass_rls=false	can_login=true	connection_limit=-1	create_db=false	create_role=false	inherit=true	name=idv_diff_u_admin	predefined=false	replication=false	superuser=false
+object	cluster	pg.role	16562	bypass_rls=false	can_login=true	connection_limit=-1	create_db=false	create_role=false	inherit=true	name=idv_diff_u_chain	predefined=false	replication=false	superuser=false
+object	cluster	pg.role	16563	bypass_rls=false	can_login=true	connection_limit=-1	create_db=false	create_role=false	inherit=true	name=idv_diff_u_break	predefined=false	replication=false	superuser=false
+object	cluster	pg.role	16564	bypass_rls=false	can_login=true	connection_limit=-1	create_db=false	create_role=false	inherit=true	name=idv_diff_u_two	predefined=false	replication=false	superuser=false
+object	cluster	pg.role	16565	bypass_rls=false	can_login=true	connection_limit=-1	create_db=false	create_role=false	inherit=true	name=idv_diff_u_owner	predefined=false	replication=false	superuser=false
+object	cluster	pg.role	16566	bypass_rls=false	can_login=true	connection_limit=-1	create_db=false	create_role=false	inherit=true	name=idv_diff_u_member_owner	predefined=false	replication=false	superuser=false
+object	cluster	pg.role	16567	bypass_rls=false	can_login=true	connection_limit=-1	create_db=false	create_role=false	inherit=true	name=idv_diff_u_dbo	predefined=false	replication=false	superuser=false
+object	cluster	pg.role	16568	bypass_rls=false	can_login=true	connection_limit=-1	create_db=false	create_role=false	inherit=true	name=idv_diff_u_dbo_set	predefined=false	replication=false	superuser=false
+object	cluster	pg.role	16569	bypass_rls=false	can_login=true	connection_limit=-1	create_db=false	create_role=false	inherit=true	name=idv_diff_u_super	predefined=false	replication=false	superuser=true
+object	cluster	pg.role	16570	bypass_rls=false	can_login=true	connection_limit=-1	create_db=false	create_role=false	inherit=true	name=idv_diff_u_in_super	predefined=false	replication=false	superuser=false
+object	cluster	pg.role	16571	bypass_rls=false	can_login=true	connection_limit=-1	create_db=false	create_role=false	inherit=true	name=idv_diff_u_readall	predefined=false	replication=false	superuser=false
+object	cluster	pg.role	16572	bypass_rls=false	can_login=true	connection_limit=-1	create_db=false	create_role=false	inherit=true	name=idv_diff_u_writeall	predefined=false	replication=false	superuser=false
+object	cluster	pg.role	16573	bypass_rls=false	can_login=true	connection_limit=-1	create_db=false	create_role=false	inherit=true	name=idv_diff_u_maint	predefined=false	replication=false	superuser=false
+object	cluster	pg.role	16574	bypass_rls=true	can_login=true	connection_limit=-1	create_db=false	create_role=false	inherit=true	name=idv_diff_u_byp	predefined=false	replication=false	superuser=false
+object	cluster	pg.role	16575	bypass_rls=false	can_login=true	connection_limit=-1	create_db=false	create_role=false	inherit=true	name=idv_diff_u_in_byp	predefined=false	replication=false	superuser=false
+object	cluster	pg.role	16576	bypass_rls=false	can_login=true	connection_limit=-1	create_db=false	create_role=false	inherit=true	name=idv_diff_u_col	predefined=false	replication=false	superuser=false
+object	cluster	pg.role	16577	bypass_rls=false	can_login=true	connection_limit=-1	create_db=false	create_role=false	inherit=true	name=idv_diff_u_nousage	predefined=false	replication=false	superuser=false
+object	cluster	pg.role	16578	bypass_rls=false	can_login=true	connection_limit=-1	create_db=false	create_role=false	inherit=true	name=idv_diff_u_usage	predefined=false	replication=false	superuser=false
+object	cluster	pg.role	16579	bypass_rls=false	can_login=false	connection_limit=-1	create_db=false	create_role=false	inherit=true	name=idv_diff_u_nologin	predefined=false	replication=false	superuser=false
+object	cluster	pg.role	16580	bypass_rls=false	can_login=true	connection_limit=-1	create_db=false	create_role=false	inherit=true	name=idv_diff_u_noconn	predefined=false	replication=false	superuser=false
+object	cluster	pg.role	16581	bypass_rls=false	can_login=true	connection_limit=0	create_db=false	create_role=false	inherit=true	name=idv_diff_u_zero	predefined=false	replication=false	superuser=false
+object	cluster	pg.role	16582	bypass_rls=false	can_login=true	connection_limit=-1	create_db=false	create_role=false	inherit=true	name=idv_diff_u_expired	predefined=false	replication=false	superuser=false	valid_until=2000-01-01T00:00:00Z
+object	cluster	pg.role	16583	bypass_rls=false	can_login=true	connection_limit=-1	create_db=false	create_role=true	inherit=true	name=idv_diff_u_createrole	predefined=false	replication=false	superuser=false
+object	cluster	pg.role	16584	bypass_rls=false	can_login=true	connection_limit=-1	create_db=false	create_role=false	inherit=true	name=idv_diff_u_pol	predefined=false	replication=false	superuser=false
+object	cluster	pg.role	16609	bypass_rls=false	can_login=true	connection_limit=-1	create_db=false	create_role=false	inherit=false	name=idv_diff_discovery	predefined=false	replication=false	superuser=false
+object	cluster	pg.role	3373	bypass_rls=false	can_login=false	connection_limit=-1	create_db=false	create_role=false	inherit=true	name=pg_monitor	predefined=true	replication=false	superuser=false
+object	cluster	pg.role	3374	bypass_rls=false	can_login=false	connection_limit=-1	create_db=false	create_role=false	inherit=true	name=pg_read_all_settings	predefined=true	replication=false	superuser=false
+object	cluster	pg.role	3375	bypass_rls=false	can_login=false	connection_limit=-1	create_db=false	create_role=false	inherit=true	name=pg_read_all_stats	predefined=true	replication=false	superuser=false
+object	cluster	pg.role	3377	bypass_rls=false	can_login=false	connection_limit=-1	create_db=false	create_role=false	inherit=true	name=pg_stat_scan_tables	predefined=true	replication=false	superuser=false
+object	cluster	pg.role	4200	bypass_rls=false	can_login=false	connection_limit=-1	create_db=false	create_role=false	inherit=true	name=pg_signal_backend	predefined=true	replication=false	superuser=false
+object	cluster	pg.role	4544	bypass_rls=false	can_login=false	connection_limit=-1	create_db=false	create_role=false	inherit=true	name=pg_checkpoint	predefined=true	replication=false	superuser=false
+object	cluster	pg.role	4550	bypass_rls=false	can_login=false	connection_limit=-1	create_db=false	create_role=false	inherit=true	name=pg_use_reserved_connections	predefined=true	replication=false	superuser=false
+object	cluster	pg.role	4569	bypass_rls=false	can_login=false	connection_limit=-1	create_db=false	create_role=false	inherit=true	name=pg_read_server_files	predefined=true	replication=false	superuser=false
+object	cluster	pg.role	4570	bypass_rls=false	can_login=false	connection_limit=-1	create_db=false	create_role=false	inherit=true	name=pg_write_server_files	predefined=true	replication=false	superuser=false
+object	cluster	pg.role	4571	bypass_rls=false	can_login=false	connection_limit=-1	create_db=false	create_role=false	inherit=true	name=pg_execute_server_program	predefined=true	replication=false	superuser=false
+object	cluster	pg.role	6171	bypass_rls=false	can_login=false	connection_limit=-1	create_db=false	create_role=false	inherit=true	name=pg_database_owner	predefined=true	replication=false	superuser=false
+object	cluster	pg.role	6181	bypass_rls=false	can_login=false	connection_limit=-1	create_db=false	create_role=false	inherit=true	name=pg_read_all_data	predefined=true	replication=false	superuser=false
+object	cluster	pg.role	6182	bypass_rls=false	can_login=false	connection_limit=-1	create_db=false	create_role=false	inherit=true	name=pg_write_all_data	predefined=true	replication=false	superuser=false
+object	cluster	pg.role	6304	bypass_rls=false	can_login=false	connection_limit=-1	create_db=false	create_role=false	inherit=true	name=pg_create_subscription	predefined=true	replication=false	superuser=false
+object	cluster	pg.role	6337	bypass_rls=false	can_login=false	connection_limit=-1	create_db=false	create_role=false	inherit=true	name=pg_maintain	predefined=true	replication=false	superuser=false
+object	cluster	pg.role	6392	bypass_rls=false	can_login=false	connection_limit=-1	create_db=false	create_role=false	inherit=true	name=pg_signal_autovacuum_worker	predefined=true	replication=false	superuser=false
+object	database:idv_diff_golden	pg.acl-entry	default:16610.16662/16555/16546	database=idv_diff_golden	default_object_type=tables	grantee_public=false	object_kind=default	privileges=SELECT
+object	database:idv_diff_golden	pg.acl-entry	schema:16610.11/10/10	database=idv_diff_golden	grantee_public=false	object_kind=schema	privileges=CREATE,USAGE
+object	database:idv_diff_golden	pg.acl-entry	schema:16610.11/public/10	database=idv_diff_golden	grantee_public=true	object_kind=schema	privileges=USAGE
+object	database:idv_diff_golden	pg.acl-entry	schema:16610.13327/10/10	database=idv_diff_golden	grantee_public=false	object_kind=schema	privileges=CREATE,USAGE
+object	database:idv_diff_golden	pg.acl-entry	schema:16610.13327/public/10	database=idv_diff_golden	grantee_public=true	object_kind=schema	privileges=USAGE
+object	database:idv_diff_golden	pg.acl-entry	schema:16610.16613/16546/16546	database=idv_diff_golden	grantee_public=false	object_kind=schema	privileges=CREATE,USAGE
+object	database:idv_diff_golden	pg.acl-entry	schema:16610.16613/public/16546	database=idv_diff_golden	grantee_public=true	object_kind=schema	privileges=USAGE
+object	database:idv_diff_golden	pg.acl-entry	schema:16610.16614/16546/16546	database=idv_diff_golden	grantee_public=false	object_kind=schema	privileges=CREATE,USAGE
+object	database:idv_diff_golden	pg.acl-entry	schema:16610.16614/16578/16546	database=idv_diff_golden	grantee_public=false	object_kind=schema	privileges=USAGE
+object	database:idv_diff_golden	pg.acl-entry	schema:16610.2200/6171/6171	database=idv_diff_golden	grantee_public=false	object_kind=schema	privileges=CREATE,USAGE
+object	database:idv_diff_golden	pg.acl-entry	schema:16610.2200/public/6171	database=idv_diff_golden	grantee_public=true	object_kind=schema	privileges=USAGE
+object	database:idv_diff_golden	pg.default-acl	16610.16662	acl_state=explicit	database=idv_diff_golden	object_type=tables	schema=s
+object	database:idv_diff_golden	pg.schema	16610.11	acl_state=explicit	database=idv_diff_golden	name=pg_catalog	system=true
+object	database:idv_diff_golden	pg.schema	16610.13327	acl_state=explicit	database=idv_diff_golden	name=information_schema	system=true
+object	database:idv_diff_golden	pg.schema	16610.16613	acl_state=explicit	database=idv_diff_golden	name=s	system=false
+object	database:idv_diff_golden	pg.schema	16610.16614	acl_state=explicit	database=idv_diff_golden	name=h	system=false
+object	database:idv_diff_golden	pg.schema	16610.2200	acl_state=explicit	database=idv_diff_golden	name=public	system=false
+object	database:idv_diff_golden	pg.schema	16610.99	acl_state=default	database=idv_diff_golden	name=pg_toast	system=true
+object	schema:idv_diff_golden.h	pg.acl-entry	relation:16610.16627/16546/16546	database=idv_diff_golden	grantee_public=false	object_kind=relation	privileges=DELETE,INSERT,MAINTAIN,REFERENCES,SELECT,TRIGGER,TRUNCATE,UPDATE
+object	schema:idv_diff_golden.h	pg.acl-entry	relation:16610.16627/public/16546	database=idv_diff_golden	grantee_public=true	object_kind=relation	privileges=SELECT
+object	schema:idv_diff_golden.h	pg.relation	16610.16627	acl_state=explicit	database=idv_diff_golden	force_row_security=false	is_partition=false	kind=table	name=t	row_security=false	schema=h
+object	schema:idv_diff_golden.s	pg.acl-entry	column:16610.16624.1/16576/16546	column=id	column_number=1	database=idv_diff_golden	grantee_public=false	object_kind=column	privileges=SELECT
+object	schema:idv_diff_golden.s	pg.acl-entry	column:16610.16624.2/16576/16546	column=a	column_number=2	database=idv_diff_golden	grantee_public=false	object_kind=column	privileges=SELECT
+object	schema:idv_diff_golden.s	pg.acl-entry	column:16610.16624.3/public/16546	column=b	column_number=3	database=idv_diff_golden	grantee_public=true	object_kind=column	privileges=SELECT
+object	schema:idv_diff_golden.s	pg.acl-entry	relation:16610.16615/16546/16546	database=idv_diff_golden	grantee_public=false	object_kind=relation	privileges=DELETE,INSERT,MAINTAIN,REFERENCES,SELECT,TRIGGER,TRUNCATE,UPDATE
+object	schema:idv_diff_golden.s	pg.acl-entry	relation:16610.16615/16547/16546	database=idv_diff_golden	grantee_public=false	object_kind=relation	privileges=SELECT
+object	schema:idv_diff_golden.s	pg.acl-entry	relation:16610.16615/16556/16546	database=idv_diff_golden	grantee_public=false	object_kind=relation	privileges=SELECT
+object	schema:idv_diff_golden.s	pg.acl-entry	relation:16610.16615/16574/16546	database=idv_diff_golden	grantee_public=false	object_kind=relation	privileges=SELECT
+object	schema:idv_diff_golden.s	pg.acl-entry	relation:16610.16615/16575/16546	database=idv_diff_golden	grantee_public=false	object_kind=relation	privileges=SELECT
+object	schema:idv_diff_golden.s	pg.acl-entry	relation:16610.16621/16546/16546	database=idv_diff_golden	grantee_public=false	object_kind=relation	privileges=DELETE,INSERT,MAINTAIN,REFERENCES,SELECT,TRIGGER,TRUNCATE,UPDATE
+object	schema:idv_diff_golden.s	pg.acl-entry	relation:16610.16621/public/16546	database=idv_diff_golden	grantee_public=true	object_kind=relation	privileges=SELECT
+object	schema:idv_diff_golden.s	pg.acl-entry	relation:16610.16630/16546/16546	database=idv_diff_golden	grantee_public=false	object_kind=relation	privileges=DELETE,INSERT,MAINTAIN,REFERENCES,SELECT,TRIGGER,TRUNCATE,UPDATE
+object	schema:idv_diff_golden.s	pg.acl-entry	relation:16610.16630/public/16546	database=idv_diff_golden	grantee_public=true	object_kind=relation	privileges=SELECT
+object	schema:idv_diff_golden.s	pg.acl-entry	relation:16610.16639/16546/16546	database=idv_diff_golden	grantee_public=false	object_kind=relation	privileges=DELETE,INSERT,MAINTAIN,REFERENCES,SELECT,TRIGGER,TRUNCATE,UPDATE
+object	schema:idv_diff_golden.s	pg.acl-entry	relation:16610.16639/public/16546	database=idv_diff_golden	grantee_public=true	object_kind=relation	privileges=SELECT
+object	schema:idv_diff_golden.s	pg.acl-entry	relation:16610.16643/16546/16546	database=idv_diff_golden	grantee_public=false	object_kind=relation	privileges=DELETE,INSERT,MAINTAIN,REFERENCES,SELECT,TRIGGER,TRUNCATE,UPDATE
+object	schema:idv_diff_golden.s	pg.acl-entry	relation:16610.16643/public/16546	database=idv_diff_golden	grantee_public=true	object_kind=relation	privileges=SELECT
+object	schema:idv_diff_golden.s	pg.acl-entry	relation:16610.16647/16546/16546	database=idv_diff_golden	grantee_public=false	object_kind=relation	privileges=DELETE,INSERT,MAINTAIN,REFERENCES,SELECT,TRIGGER,TRUNCATE,UPDATE
+object	schema:idv_diff_golden.s	pg.acl-entry	relation:16610.16647/16556/16546	database=idv_diff_golden	grantee_public=false	object_kind=relation	privileges=SELECT
+object	schema:idv_diff_golden.s	pg.acl-entry	relation:16610.16653/16546/16546	database=idv_diff_golden	grantee_public=false	object_kind=relation	privileges=DELETE,INSERT,MAINTAIN,REFERENCES,SELECT,TRIGGER,TRUNCATE,UPDATE
+object	schema:idv_diff_golden.s	pg.acl-entry	relation:16610.16653/16556/16546	database=idv_diff_golden	grantee_public=false	object_kind=relation	privileges=SELECT
+object	schema:idv_diff_golden.s	pg.acl-entry	relation:16610.16657/16546/16546	database=idv_diff_golden	grantee_public=false	object_kind=relation	privileges=DELETE,INSERT,MAINTAIN,REFERENCES,SELECT,TRIGGER,TRUNCATE,UPDATE
+object	schema:idv_diff_golden.s	pg.acl-entry	relation:16610.16657/16556/16546	database=idv_diff_golden	grantee_public=false	object_kind=relation	privileges=SELECT
+object	schema:idv_diff_golden.s	pg.acl-entry	relation:16610.16661/16546/16546	database=idv_diff_golden	grantee_public=false	object_kind=relation	privileges=SELECT,UPDATE,USAGE
+object	schema:idv_diff_golden.s	pg.acl-entry	relation:16610.16661/16556/16546	database=idv_diff_golden	grantee_public=false	object_kind=relation	privileges=USAGE
+object	schema:idv_diff_golden.s	pg.acl-entry	relation:16610.16663/16546/16546	database=idv_diff_golden	grantee_public=false	object_kind=relation	privileges=DELETE,INSERT,MAINTAIN,REFERENCES,SELECT,TRIGGER,TRUNCATE,UPDATE
+object	schema:idv_diff_golden.s	pg.acl-entry	relation:16610.16663/16555/16546	database=idv_diff_golden	grantee_public=false	object_kind=relation	privileges=SELECT
+object	schema:idv_diff_golden.s	pg.acl-entry	relation:16610.16672/10/10	database=idv_diff_golden	grantee_public=false	object_kind=relation	privileges=DELETE,INSERT,MAINTAIN,REFERENCES,SELECT,TRIGGER,TRUNCATE,UPDATE
+object	schema:idv_diff_golden.s	pg.acl-entry	relation:16610.16672/6171/10	database=idv_diff_golden	grantee_public=false	object_kind=relation	privileges=SELECT
+object	schema:idv_diff_golden.s	pg.acl-entry	relation:16610.16675/10/10	database=idv_diff_golden	grantee_public=false	object_kind=relation	privileges=DELETE,INSERT,MAINTAIN,REFERENCES,SELECT,TRIGGER,TRUNCATE,UPDATE
+object	schema:idv_diff_golden.s	pg.acl-entry	relation:16610.16675/16556/10	database=idv_diff_golden	grantee_public=false	object_kind=relation	privileges=TRIGGER
+object	schema:idv_diff_golden.s	pg.acl-entry	relation:16610.16675/16557/10	database=idv_diff_golden	grantee_public=false	object_kind=relation	privileges=MAINTAIN
+object	schema:idv_diff_golden.s	pg.policy	16610.16635	applies_to_public=false	command=select	database=idv_diff_golden	has_using=true	has_with_check=false	name=p	permissive=true	relation=rls	role_count=1	schema=s
+object	schema:idv_diff_golden.s	pg.policy	16610.16642	applies_to_public=true	command=select	database=idv_diff_golden	has_using=true	has_with_check=false	name=only_restrictive	permissive=false	relation=restr	role_count=0	schema=s
+object	schema:idv_diff_golden.s	pg.policy	16610.16646	applies_to_public=true	command=update	database=idv_diff_golden	has_using=true	has_with_check=false	name=for_update	permissive=true	relation=wrongcmd	role_count=0	schema=s
+object	schema:idv_diff_golden.s	pg.relation	16610.16615	acl_state=explicit	database=idv_diff_golden	force_row_security=false	is_partition=false	kind=table	name=plain	row_security=false	schema=s
+object	schema:idv_diff_golden.s	pg.relation	16610.16618	acl_state=default	database=idv_diff_golden	force_row_security=false	is_partition=false	kind=table	name=dflt	row_security=false	schema=s
+object	schema:idv_diff_golden.s	pg.relation	16610.16621	acl_state=explicit	database=idv_diff_golden	force_row_security=false	is_partition=false	kind=table	name=pub	row_security=false	schema=s
+object	schema:idv_diff_golden.s	pg.relation	16610.16624	acl_state=default	database=idv_diff_golden	force_row_security=false	is_partition=false	kind=table	name=cols	row_security=false	schema=s
+object	schema:idv_diff_golden.s	pg.relation	16610.16630	acl_state=explicit	database=idv_diff_golden	force_row_security=false	is_partition=false	kind=table	name=rls	row_security=true	schema=s
+object	schema:idv_diff_golden.s	pg.relation	16610.16636	acl_state=default	database=idv_diff_golden	force_row_security=true	is_partition=false	kind=table	name=forced	row_security=true	schema=s
+object	schema:idv_diff_golden.s	pg.relation	16610.16639	acl_state=explicit	database=idv_diff_golden	force_row_security=false	is_partition=false	kind=table	name=restr	row_security=true	schema=s
+object	schema:idv_diff_golden.s	pg.relation	16610.16643	acl_state=explicit	database=idv_diff_golden	force_row_security=false	is_partition=false	kind=table	name=wrongcmd	row_security=true	schema=s
+object	schema:idv_diff_golden.s	pg.relation	16610.16647	acl_state=explicit	database=idv_diff_golden	force_row_security=false	is_partition=false	kind=partitioned-table	name=parent	row_security=false	schema=s
+object	schema:idv_diff_golden.s	pg.relation	16610.16650	acl_state=default	database=idv_diff_golden	force_row_security=false	is_partition=true	kind=table	name=part	row_security=false	schema=s
+object	schema:idv_diff_golden.s	pg.relation	16610.16653	acl_state=explicit	database=idv_diff_golden	force_row_security=false	is_partition=false	kind=view	name=v	row_security=false	schema=s
+object	schema:idv_diff_golden.s	pg.relation	16610.16657	acl_state=explicit	database=idv_diff_golden	force_row_security=false	is_partition=false	kind=view	name=vi	row_security=false	schema=s
+object	schema:idv_diff_golden.s	pg.relation	16610.16661	acl_state=explicit	database=idv_diff_golden	force_row_security=false	is_partition=false	kind=sequence	name=q	row_security=false	schema=s
+object	schema:idv_diff_golden.s	pg.relation	16610.16663	acl_state=explicit	database=idv_diff_golden	force_row_security=false	is_partition=false	kind=table	name=later	row_security=false	schema=s
+object	schema:idv_diff_golden.s	pg.relation	16610.16666	acl_state=empty	database=idv_diff_golden	force_row_security=false	is_partition=false	kind=table	name=mine	row_security=false	schema=s
+object	schema:idv_diff_golden.s	pg.relation	16610.16669	acl_state=empty	database=idv_diff_golden	force_row_security=false	is_partition=false	kind=table	name=empty	row_security=false	schema=s
+object	schema:idv_diff_golden.s	pg.relation	16610.16672	acl_state=explicit	database=idv_diff_golden	force_row_security=false	is_partition=false	kind=table	name=dbowned	row_security=false	schema=s
+object	schema:idv_diff_golden.s	pg.relation	16610.16675	acl_state=explicit	database=idv_diff_golden	force_row_security=false	is_partition=false	kind=table	name=ddl	row_security=false	schema=s
+relationship	cluster	pg.acl-grantee	pg.acl-entry	database:1/10/10	pg.role	10
+relationship	cluster	pg.acl-grantee	pg.acl-entry	database:16611/16546/16546	pg.role	16546
+relationship	cluster	pg.acl-grantee	pg.acl-entry	database:16611/16547/16546	pg.role	16547
+relationship	cluster	pg.acl-grantee	pg.acl-entry	database:4/10/10	pg.role	10
+relationship	cluster	pg.acl-grantor	pg.acl-entry	database:1/10/10	pg.role	10
+relationship	cluster	pg.acl-grantor	pg.acl-entry	database:1/public/10	pg.role	10
+relationship	cluster	pg.acl-grantor	pg.acl-entry	database:16611/16546/16546	pg.role	16546
+relationship	cluster	pg.acl-grantor	pg.acl-entry	database:16611/16547/16546	pg.role	16546
+relationship	cluster	pg.acl-grantor	pg.acl-entry	database:4/10/10	pg.role	10
+relationship	cluster	pg.acl-grantor	pg.acl-entry	database:4/public/10	pg.role	10
+relationship	cluster	pg.acl-on	pg.acl-entry	database:1/10/10	pg.database	1
+relationship	cluster	pg.acl-on	pg.acl-entry	database:1/public/10	pg.database	1
+relationship	cluster	pg.acl-on	pg.acl-entry	database:16611/16546/16546	pg.database	16611
+relationship	cluster	pg.acl-on	pg.acl-entry	database:16611/16547/16546	pg.database	16611
+relationship	cluster	pg.acl-on	pg.acl-entry	database:4/10/10	pg.database	4
+relationship	cluster	pg.acl-on	pg.acl-entry	database:4/public/10	pg.database	4
+relationship	cluster	pg.granted-by	pg.membership	10308	pg.role	10
+relationship	cluster	pg.granted-by	pg.membership	10309	pg.role	10
+relationship	cluster	pg.granted-by	pg.membership	10310	pg.role	10
+relationship	cluster	pg.granted-by	pg.membership	16585	pg.role	10
+relationship	cluster	pg.granted-by	pg.membership	16586	pg.role	10
+relationship	cluster	pg.granted-by	pg.membership	16587	pg.role	10
+relationship	cluster	pg.granted-by	pg.membership	16588	pg.role	10
+relationship	cluster	pg.granted-by	pg.membership	16589	pg.role	10
+relationship	cluster	pg.granted-by	pg.membership	16590	pg.role	10
+relationship	cluster	pg.granted-by	pg.membership	16591	pg.role	10
+relationship	cluster	pg.granted-by	pg.membership	16592	pg.role	10
+relationship	cluster	pg.granted-by	pg.membership	16593	pg.role	10
+relationship	cluster	pg.granted-by	pg.membership	16594	pg.role	10
+relationship	cluster	pg.granted-by	pg.membership	16595	pg.role	10
+relationship	cluster	pg.granted-by	pg.membership	16596	pg.role	16554
+relationship	cluster	pg.granted-by	pg.membership	16597	pg.role	10
+relationship	cluster	pg.granted-by	pg.membership	16598	pg.role	10
+relationship	cluster	pg.granted-by	pg.membership	16599	pg.role	10
+relationship	cluster	pg.granted-by	pg.membership	16600	pg.role	10
+relationship	cluster	pg.granted-by	pg.membership	16601	pg.role	10
+relationship	cluster	pg.granted-by	pg.membership	16602	pg.role	10
+relationship	cluster	pg.granted-by	pg.membership	16603	pg.role	10
+relationship	cluster	pg.granted-by	pg.membership	16604	pg.role	10
+relationship	cluster	pg.granted-by	pg.membership	16605	pg.role	10
+relationship	cluster	pg.granted-by	pg.membership	16606	pg.role	10
+relationship	cluster	pg.granted-by	pg.membership	16607	pg.role	10
+relationship	cluster	pg.granted-by	pg.membership	16608	pg.role	10
+relationship	cluster	pg.granted-role	pg.membership	10308	pg.role	3374
+relationship	cluster	pg.granted-role	pg.membership	10309	pg.role	3375
+relationship	cluster	pg.granted-role	pg.membership	10310	pg.role	3377
+relationship	cluster	pg.granted-role	pg.membership	16585	pg.role	16547
+relationship	cluster	pg.granted-role	pg.membership	16586	pg.role	16547
+relationship	cluster	pg.granted-role	pg.membership	16587	pg.role	16547
+relationship	cluster	pg.granted-role	pg.membership	16588	pg.role	16547
+relationship	cluster	pg.granted-role	pg.membership	16589	pg.role	16547
+relationship	cluster	pg.granted-role	pg.membership	16590	pg.role	16547
+relationship	cluster	pg.granted-role	pg.membership	16591	pg.role	16549
+relationship	cluster	pg.granted-role	pg.membership	16592	pg.role	16547
+relationship	cluster	pg.granted-role	pg.membership	16593	pg.role	16550
+relationship	cluster	pg.granted-role	pg.membership	16594	pg.role	16547
+relationship	cluster	pg.granted-role	pg.membership	16595	pg.role	16547
+relationship	cluster	pg.granted-role	pg.membership	16596	pg.role	16547
+relationship	cluster	pg.granted-role	pg.membership	16597	pg.role	16546
+relationship	cluster	pg.granted-role	pg.membership	16598	pg.role	16551
+relationship	cluster	pg.granted-role	pg.membership	16599	pg.role	16551
+relationship	cluster	pg.granted-role	pg.membership	16600	pg.role	16553
+relationship	cluster	pg.granted-role	pg.membership	16601	pg.role	16554
+relationship	cluster	pg.granted-role	pg.membership	16602	pg.role	6181
+relationship	cluster	pg.granted-role	pg.membership	16603	pg.role	6182
+relationship	cluster	pg.granted-role	pg.membership	16604	pg.role	6337
+relationship	cluster	pg.granted-role	pg.membership	16605	pg.role	16547
+relationship	cluster	pg.granted-role	pg.membership	16606	pg.role	16547
+relationship	cluster	pg.granted-role	pg.membership	16607	pg.role	16547
+relationship	cluster	pg.granted-role	pg.membership	16608	pg.role	16552
+relationship	cluster	pg.member	pg.membership	10308	pg.role	3373
+relationship	cluster	pg.member	pg.membership	10309	pg.role	3373
+relationship	cluster	pg.member	pg.membership	10310	pg.role	3373
+relationship	cluster	pg.member	pg.membership	16585	pg.role	16557
+relationship	cluster	pg.member	pg.membership	16586	pg.role	16558
+relationship	cluster	pg.member	pg.membership	16587	pg.role	16559
+relationship	cluster	pg.member	pg.membership	16588	pg.role	16560
+relationship	cluster	pg.member	pg.membership	16589	pg.role	16561
+relationship	cluster	pg.member	pg.membership	16590	pg.role	16549
+relationship	cluster	pg.member	pg.membership	16591	pg.role	16562
+relationship	cluster	pg.member	pg.membership	16592	pg.role	16550
+relationship	cluster	pg.member	pg.membership	16593	pg.role	16563
+relationship	cluster	pg.member	pg.membership	16594	pg.role	16554
+relationship	cluster	pg.member	pg.membership	16595	pg.role	16564
+relationship	cluster	pg.member	pg.membership	16596	pg.role	16564
+relationship	cluster	pg.member	pg.membership	16597	pg.role	16566
+relationship	cluster	pg.member	pg.membership	16598	pg.role	16567
+relationship	cluster	pg.member	pg.membership	16599	pg.role	16568
+relationship	cluster	pg.member	pg.membership	16600	pg.role	16570
+relationship	cluster	pg.member	pg.membership	16601	pg.role	16575
+relationship	cluster	pg.member	pg.membership	16602	pg.role	16571
+relationship	cluster	pg.member	pg.membership	16603	pg.role	16572
+relationship	cluster	pg.member	pg.membership	16604	pg.role	16573
+relationship	cluster	pg.member	pg.membership	16605	pg.role	16579
+relationship	cluster	pg.member	pg.membership	16606	pg.role	16582
+relationship	cluster	pg.member	pg.membership	16607	pg.role	16581
+relationship	cluster	pg.member	pg.membership	16608	pg.role	16584
+relationship	cluster	pg.owned-by	pg.database	1	pg.role	10
+relationship	cluster	pg.owned-by	pg.database	16610	pg.role	16551
+relationship	cluster	pg.owned-by	pg.database	16611	pg.role	16546
+relationship	cluster	pg.owned-by	pg.database	16612	pg.role	16565
+relationship	cluster	pg.owned-by	pg.database	4	pg.role	10
+relationship	cluster	pg.owned-by	pg.database	5	pg.role	10
+relationship	database:idv_diff_golden	pg.acl-grantee	pg.acl-entry	default:16610.16662/16555/16546	pg.role	16555
+relationship	database:idv_diff_golden	pg.acl-grantee	pg.acl-entry	schema:16610.11/10/10	pg.role	10
+relationship	database:idv_diff_golden	pg.acl-grantee	pg.acl-entry	schema:16610.13327/10/10	pg.role	10
+relationship	database:idv_diff_golden	pg.acl-grantee	pg.acl-entry	schema:16610.16613/16546/16546	pg.role	16546
+relationship	database:idv_diff_golden	pg.acl-grantee	pg.acl-entry	schema:16610.16614/16546/16546	pg.role	16546
+relationship	database:idv_diff_golden	pg.acl-grantee	pg.acl-entry	schema:16610.16614/16578/16546	pg.role	16578
+relationship	database:idv_diff_golden	pg.acl-grantee	pg.acl-entry	schema:16610.2200/6171/6171	pg.role	6171
+relationship	database:idv_diff_golden	pg.acl-grantor	pg.acl-entry	default:16610.16662/16555/16546	pg.role	16546
+relationship	database:idv_diff_golden	pg.acl-grantor	pg.acl-entry	schema:16610.11/10/10	pg.role	10
+relationship	database:idv_diff_golden	pg.acl-grantor	pg.acl-entry	schema:16610.11/public/10	pg.role	10
+relationship	database:idv_diff_golden	pg.acl-grantor	pg.acl-entry	schema:16610.13327/10/10	pg.role	10
+relationship	database:idv_diff_golden	pg.acl-grantor	pg.acl-entry	schema:16610.13327/public/10	pg.role	10
+relationship	database:idv_diff_golden	pg.acl-grantor	pg.acl-entry	schema:16610.16613/16546/16546	pg.role	16546
+relationship	database:idv_diff_golden	pg.acl-grantor	pg.acl-entry	schema:16610.16613/public/16546	pg.role	16546
+relationship	database:idv_diff_golden	pg.acl-grantor	pg.acl-entry	schema:16610.16614/16546/16546	pg.role	16546
+relationship	database:idv_diff_golden	pg.acl-grantor	pg.acl-entry	schema:16610.16614/16578/16546	pg.role	16546
+relationship	database:idv_diff_golden	pg.acl-grantor	pg.acl-entry	schema:16610.2200/6171/6171	pg.role	6171
+relationship	database:idv_diff_golden	pg.acl-grantor	pg.acl-entry	schema:16610.2200/public/6171	pg.role	6171
+relationship	database:idv_diff_golden	pg.acl-on	pg.acl-entry	default:16610.16662/16555/16546	pg.default-acl	16610.16662
+relationship	database:idv_diff_golden	pg.acl-on	pg.acl-entry	schema:16610.11/10/10	pg.schema	16610.11
+relationship	database:idv_diff_golden	pg.acl-on	pg.acl-entry	schema:16610.11/public/10	pg.schema	16610.11
+relationship	database:idv_diff_golden	pg.acl-on	pg.acl-entry	schema:16610.13327/10/10	pg.schema	16610.13327
+relationship	database:idv_diff_golden	pg.acl-on	pg.acl-entry	schema:16610.13327/public/10	pg.schema	16610.13327
+relationship	database:idv_diff_golden	pg.acl-on	pg.acl-entry	schema:16610.16613/16546/16546	pg.schema	16610.16613
+relationship	database:idv_diff_golden	pg.acl-on	pg.acl-entry	schema:16610.16613/public/16546	pg.schema	16610.16613
+relationship	database:idv_diff_golden	pg.acl-on	pg.acl-entry	schema:16610.16614/16546/16546	pg.schema	16610.16614
+relationship	database:idv_diff_golden	pg.acl-on	pg.acl-entry	schema:16610.16614/16578/16546	pg.schema	16610.16614
+relationship	database:idv_diff_golden	pg.acl-on	pg.acl-entry	schema:16610.2200/6171/6171	pg.schema	16610.2200
+relationship	database:idv_diff_golden	pg.acl-on	pg.acl-entry	schema:16610.2200/public/6171	pg.schema	16610.2200
+relationship	database:idv_diff_golden	pg.default-for-role	pg.default-acl	16610.16662	pg.role	16546
+relationship	database:idv_diff_golden	pg.owned-by	pg.schema	16610.11	pg.role	10
+relationship	database:idv_diff_golden	pg.owned-by	pg.schema	16610.13327	pg.role	10
+relationship	database:idv_diff_golden	pg.owned-by	pg.schema	16610.16613	pg.role	16546
+relationship	database:idv_diff_golden	pg.owned-by	pg.schema	16610.16614	pg.role	16546
+relationship	database:idv_diff_golden	pg.owned-by	pg.schema	16610.2200	pg.role	6171
+relationship	database:idv_diff_golden	pg.owned-by	pg.schema	16610.99	pg.role	10
+relationship	schema:idv_diff_golden.h	pg.acl-grantee	pg.acl-entry	relation:16610.16627/16546/16546	pg.role	16546
+relationship	schema:idv_diff_golden.h	pg.acl-grantor	pg.acl-entry	relation:16610.16627/16546/16546	pg.role	16546
+relationship	schema:idv_diff_golden.h	pg.acl-grantor	pg.acl-entry	relation:16610.16627/public/16546	pg.role	16546
+relationship	schema:idv_diff_golden.h	pg.acl-on	pg.acl-entry	relation:16610.16627/16546/16546	pg.relation	16610.16627
+relationship	schema:idv_diff_golden.h	pg.acl-on	pg.acl-entry	relation:16610.16627/public/16546	pg.relation	16610.16627
+relationship	schema:idv_diff_golden.h	pg.owned-by	pg.relation	16610.16627	pg.role	16546
+relationship	schema:idv_diff_golden.s	pg.acl-grantee	pg.acl-entry	column:16610.16624.1/16576/16546	pg.role	16576
+relationship	schema:idv_diff_golden.s	pg.acl-grantee	pg.acl-entry	column:16610.16624.2/16576/16546	pg.role	16576
+relationship	schema:idv_diff_golden.s	pg.acl-grantee	pg.acl-entry	relation:16610.16615/16546/16546	pg.role	16546
+relationship	schema:idv_diff_golden.s	pg.acl-grantee	pg.acl-entry	relation:16610.16615/16547/16546	pg.role	16547
+relationship	schema:idv_diff_golden.s	pg.acl-grantee	pg.acl-entry	relation:16610.16615/16556/16546	pg.role	16556
+relationship	schema:idv_diff_golden.s	pg.acl-grantee	pg.acl-entry	relation:16610.16615/16574/16546	pg.role	16574
+relationship	schema:idv_diff_golden.s	pg.acl-grantee	pg.acl-entry	relation:16610.16615/16575/16546	pg.role	16575
+relationship	schema:idv_diff_golden.s	pg.acl-grantee	pg.acl-entry	relation:16610.16621/16546/16546	pg.role	16546
+relationship	schema:idv_diff_golden.s	pg.acl-grantee	pg.acl-entry	relation:16610.16630/16546/16546	pg.role	16546
+relationship	schema:idv_diff_golden.s	pg.acl-grantee	pg.acl-entry	relation:16610.16639/16546/16546	pg.role	16546
+relationship	schema:idv_diff_golden.s	pg.acl-grantee	pg.acl-entry	relation:16610.16643/16546/16546	pg.role	16546
+relationship	schema:idv_diff_golden.s	pg.acl-grantee	pg.acl-entry	relation:16610.16647/16546/16546	pg.role	16546
+relationship	schema:idv_diff_golden.s	pg.acl-grantee	pg.acl-entry	relation:16610.16647/16556/16546	pg.role	16556
+relationship	schema:idv_diff_golden.s	pg.acl-grantee	pg.acl-entry	relation:16610.16653/16546/16546	pg.role	16546
+relationship	schema:idv_diff_golden.s	pg.acl-grantee	pg.acl-entry	relation:16610.16653/16556/16546	pg.role	16556
+relationship	schema:idv_diff_golden.s	pg.acl-grantee	pg.acl-entry	relation:16610.16657/16546/16546	pg.role	16546
+relationship	schema:idv_diff_golden.s	pg.acl-grantee	pg.acl-entry	relation:16610.16657/16556/16546	pg.role	16556
+relationship	schema:idv_diff_golden.s	pg.acl-grantee	pg.acl-entry	relation:16610.16661/16546/16546	pg.role	16546
+relationship	schema:idv_diff_golden.s	pg.acl-grantee	pg.acl-entry	relation:16610.16661/16556/16546	pg.role	16556
+relationship	schema:idv_diff_golden.s	pg.acl-grantee	pg.acl-entry	relation:16610.16663/16546/16546	pg.role	16546
+relationship	schema:idv_diff_golden.s	pg.acl-grantee	pg.acl-entry	relation:16610.16663/16555/16546	pg.role	16555
+relationship	schema:idv_diff_golden.s	pg.acl-grantee	pg.acl-entry	relation:16610.16672/10/10	pg.role	10
+relationship	schema:idv_diff_golden.s	pg.acl-grantee	pg.acl-entry	relation:16610.16672/6171/10	pg.role	6171
+relationship	schema:idv_diff_golden.s	pg.acl-grantee	pg.acl-entry	relation:16610.16675/10/10	pg.role	10
+relationship	schema:idv_diff_golden.s	pg.acl-grantee	pg.acl-entry	relation:16610.16675/16556/10	pg.role	16556
+relationship	schema:idv_diff_golden.s	pg.acl-grantee	pg.acl-entry	relation:16610.16675/16557/10	pg.role	16557
+relationship	schema:idv_diff_golden.s	pg.acl-grantor	pg.acl-entry	column:16610.16624.1/16576/16546	pg.role	16546
+relationship	schema:idv_diff_golden.s	pg.acl-grantor	pg.acl-entry	column:16610.16624.2/16576/16546	pg.role	16546
+relationship	schema:idv_diff_golden.s	pg.acl-grantor	pg.acl-entry	column:16610.16624.3/public/16546	pg.role	16546
+relationship	schema:idv_diff_golden.s	pg.acl-grantor	pg.acl-entry	relation:16610.16615/16546/16546	pg.role	16546
+relationship	schema:idv_diff_golden.s	pg.acl-grantor	pg.acl-entry	relation:16610.16615/16547/16546	pg.role	16546
+relationship	schema:idv_diff_golden.s	pg.acl-grantor	pg.acl-entry	relation:16610.16615/16556/16546	pg.role	16546
+relationship	schema:idv_diff_golden.s	pg.acl-grantor	pg.acl-entry	relation:16610.16615/16574/16546	pg.role	16546
+relationship	schema:idv_diff_golden.s	pg.acl-grantor	pg.acl-entry	relation:16610.16615/16575/16546	pg.role	16546
+relationship	schema:idv_diff_golden.s	pg.acl-grantor	pg.acl-entry	relation:16610.16621/16546/16546	pg.role	16546
+relationship	schema:idv_diff_golden.s	pg.acl-grantor	pg.acl-entry	relation:16610.16621/public/16546	pg.role	16546
+relationship	schema:idv_diff_golden.s	pg.acl-grantor	pg.acl-entry	relation:16610.16630/16546/16546	pg.role	16546
+relationship	schema:idv_diff_golden.s	pg.acl-grantor	pg.acl-entry	relation:16610.16630/public/16546	pg.role	16546
+relationship	schema:idv_diff_golden.s	pg.acl-grantor	pg.acl-entry	relation:16610.16639/16546/16546	pg.role	16546
+relationship	schema:idv_diff_golden.s	pg.acl-grantor	pg.acl-entry	relation:16610.16639/public/16546	pg.role	16546
+relationship	schema:idv_diff_golden.s	pg.acl-grantor	pg.acl-entry	relation:16610.16643/16546/16546	pg.role	16546
+relationship	schema:idv_diff_golden.s	pg.acl-grantor	pg.acl-entry	relation:16610.16643/public/16546	pg.role	16546
+relationship	schema:idv_diff_golden.s	pg.acl-grantor	pg.acl-entry	relation:16610.16647/16546/16546	pg.role	16546
+relationship	schema:idv_diff_golden.s	pg.acl-grantor	pg.acl-entry	relation:16610.16647/16556/16546	pg.role	16546
+relationship	schema:idv_diff_golden.s	pg.acl-grantor	pg.acl-entry	relation:16610.16653/16546/16546	pg.role	16546
+relationship	schema:idv_diff_golden.s	pg.acl-grantor	pg.acl-entry	relation:16610.16653/16556/16546	pg.role	16546
+relationship	schema:idv_diff_golden.s	pg.acl-grantor	pg.acl-entry	relation:16610.16657/16546/16546	pg.role	16546
+relationship	schema:idv_diff_golden.s	pg.acl-grantor	pg.acl-entry	relation:16610.16657/16556/16546	pg.role	16546
+relationship	schema:idv_diff_golden.s	pg.acl-grantor	pg.acl-entry	relation:16610.16661/16546/16546	pg.role	16546
+relationship	schema:idv_diff_golden.s	pg.acl-grantor	pg.acl-entry	relation:16610.16661/16556/16546	pg.role	16546
+relationship	schema:idv_diff_golden.s	pg.acl-grantor	pg.acl-entry	relation:16610.16663/16546/16546	pg.role	16546
+relationship	schema:idv_diff_golden.s	pg.acl-grantor	pg.acl-entry	relation:16610.16663/16555/16546	pg.role	16546
+relationship	schema:idv_diff_golden.s	pg.acl-grantor	pg.acl-entry	relation:16610.16672/10/10	pg.role	10
+relationship	schema:idv_diff_golden.s	pg.acl-grantor	pg.acl-entry	relation:16610.16672/6171/10	pg.role	10
+relationship	schema:idv_diff_golden.s	pg.acl-grantor	pg.acl-entry	relation:16610.16675/10/10	pg.role	10
+relationship	schema:idv_diff_golden.s	pg.acl-grantor	pg.acl-entry	relation:16610.16675/16556/10	pg.role	10
+relationship	schema:idv_diff_golden.s	pg.acl-grantor	pg.acl-entry	relation:16610.16675/16557/10	pg.role	10
+relationship	schema:idv_diff_golden.s	pg.acl-on	pg.acl-entry	column:16610.16624.1/16576/16546	pg.relation	16610.16624
+relationship	schema:idv_diff_golden.s	pg.acl-on	pg.acl-entry	column:16610.16624.2/16576/16546	pg.relation	16610.16624
+relationship	schema:idv_diff_golden.s	pg.acl-on	pg.acl-entry	column:16610.16624.3/public/16546	pg.relation	16610.16624
+relationship	schema:idv_diff_golden.s	pg.acl-on	pg.acl-entry	relation:16610.16615/16546/16546	pg.relation	16610.16615
+relationship	schema:idv_diff_golden.s	pg.acl-on	pg.acl-entry	relation:16610.16615/16547/16546	pg.relation	16610.16615
+relationship	schema:idv_diff_golden.s	pg.acl-on	pg.acl-entry	relation:16610.16615/16556/16546	pg.relation	16610.16615
+relationship	schema:idv_diff_golden.s	pg.acl-on	pg.acl-entry	relation:16610.16615/16574/16546	pg.relation	16610.16615
+relationship	schema:idv_diff_golden.s	pg.acl-on	pg.acl-entry	relation:16610.16615/16575/16546	pg.relation	16610.16615
+relationship	schema:idv_diff_golden.s	pg.acl-on	pg.acl-entry	relation:16610.16621/16546/16546	pg.relation	16610.16621
+relationship	schema:idv_diff_golden.s	pg.acl-on	pg.acl-entry	relation:16610.16621/public/16546	pg.relation	16610.16621
+relationship	schema:idv_diff_golden.s	pg.acl-on	pg.acl-entry	relation:16610.16630/16546/16546	pg.relation	16610.16630
+relationship	schema:idv_diff_golden.s	pg.acl-on	pg.acl-entry	relation:16610.16630/public/16546	pg.relation	16610.16630
+relationship	schema:idv_diff_golden.s	pg.acl-on	pg.acl-entry	relation:16610.16639/16546/16546	pg.relation	16610.16639
+relationship	schema:idv_diff_golden.s	pg.acl-on	pg.acl-entry	relation:16610.16639/public/16546	pg.relation	16610.16639
+relationship	schema:idv_diff_golden.s	pg.acl-on	pg.acl-entry	relation:16610.16643/16546/16546	pg.relation	16610.16643
+relationship	schema:idv_diff_golden.s	pg.acl-on	pg.acl-entry	relation:16610.16643/public/16546	pg.relation	16610.16643
+relationship	schema:idv_diff_golden.s	pg.acl-on	pg.acl-entry	relation:16610.16647/16546/16546	pg.relation	16610.16647
+relationship	schema:idv_diff_golden.s	pg.acl-on	pg.acl-entry	relation:16610.16647/16556/16546	pg.relation	16610.16647
+relationship	schema:idv_diff_golden.s	pg.acl-on	pg.acl-entry	relation:16610.16653/16546/16546	pg.relation	16610.16653
+relationship	schema:idv_diff_golden.s	pg.acl-on	pg.acl-entry	relation:16610.16653/16556/16546	pg.relation	16610.16653
+relationship	schema:idv_diff_golden.s	pg.acl-on	pg.acl-entry	relation:16610.16657/16546/16546	pg.relation	16610.16657
+relationship	schema:idv_diff_golden.s	pg.acl-on	pg.acl-entry	relation:16610.16657/16556/16546	pg.relation	16610.16657
+relationship	schema:idv_diff_golden.s	pg.acl-on	pg.acl-entry	relation:16610.16661/16546/16546	pg.relation	16610.16661
+relationship	schema:idv_diff_golden.s	pg.acl-on	pg.acl-entry	relation:16610.16661/16556/16546	pg.relation	16610.16661
+relationship	schema:idv_diff_golden.s	pg.acl-on	pg.acl-entry	relation:16610.16663/16546/16546	pg.relation	16610.16663
+relationship	schema:idv_diff_golden.s	pg.acl-on	pg.acl-entry	relation:16610.16663/16555/16546	pg.relation	16610.16663
+relationship	schema:idv_diff_golden.s	pg.acl-on	pg.acl-entry	relation:16610.16672/10/10	pg.relation	16610.16672
+relationship	schema:idv_diff_golden.s	pg.acl-on	pg.acl-entry	relation:16610.16672/6171/10	pg.relation	16610.16672
+relationship	schema:idv_diff_golden.s	pg.acl-on	pg.acl-entry	relation:16610.16675/10/10	pg.relation	16610.16675
+relationship	schema:idv_diff_golden.s	pg.acl-on	pg.acl-entry	relation:16610.16675/16556/10	pg.relation	16610.16675
+relationship	schema:idv_diff_golden.s	pg.acl-on	pg.acl-entry	relation:16610.16675/16557/10	pg.relation	16610.16675
+relationship	schema:idv_diff_golden.s	pg.owned-by	pg.relation	16610.16615	pg.role	16546
+relationship	schema:idv_diff_golden.s	pg.owned-by	pg.relation	16610.16618	pg.role	16546
+relationship	schema:idv_diff_golden.s	pg.owned-by	pg.relation	16610.16621	pg.role	16546
+relationship	schema:idv_diff_golden.s	pg.owned-by	pg.relation	16610.16624	pg.role	16546
+relationship	schema:idv_diff_golden.s	pg.owned-by	pg.relation	16610.16630	pg.role	16546
+relationship	schema:idv_diff_golden.s	pg.owned-by	pg.relation	16610.16636	pg.role	16546
+relationship	schema:idv_diff_golden.s	pg.owned-by	pg.relation	16610.16639	pg.role	16546
+relationship	schema:idv_diff_golden.s	pg.owned-by	pg.relation	16610.16643	pg.role	16546
+relationship	schema:idv_diff_golden.s	pg.owned-by	pg.relation	16610.16647	pg.role	16546
+relationship	schema:idv_diff_golden.s	pg.owned-by	pg.relation	16610.16650	pg.role	16546
+relationship	schema:idv_diff_golden.s	pg.owned-by	pg.relation	16610.16653	pg.role	16546
+relationship	schema:idv_diff_golden.s	pg.owned-by	pg.relation	16610.16657	pg.role	16546
+relationship	schema:idv_diff_golden.s	pg.owned-by	pg.relation	16610.16661	pg.role	16546
+relationship	schema:idv_diff_golden.s	pg.owned-by	pg.relation	16610.16663	pg.role	16546
+relationship	schema:idv_diff_golden.s	pg.owned-by	pg.relation	16610.16666	pg.role	16565
+relationship	schema:idv_diff_golden.s	pg.owned-by	pg.relation	16610.16669	pg.role	16565
+relationship	schema:idv_diff_golden.s	pg.owned-by	pg.relation	16610.16672	pg.role	10
+relationship	schema:idv_diff_golden.s	pg.owned-by	pg.relation	16610.16675	pg.role	10
+relationship	schema:idv_diff_golden.s	pg.policy-on	pg.policy	16610.16635	pg.relation	16610.16630
+relationship	schema:idv_diff_golden.s	pg.policy-on	pg.policy	16610.16642	pg.relation	16610.16639
+relationship	schema:idv_diff_golden.s	pg.policy-on	pg.policy	16610.16646	pg.relation	16610.16643
+relationship	schema:idv_diff_golden.s	pg.policy-role	pg.policy	16610.16635	pg.role	16552
+coverage	cluster	pg.acl-entry	COMPLETE	OBJECT
+coverage	cluster	pg.acl-grantee	COMPLETE	RELATIONSHIP
+coverage	cluster	pg.acl-grantor	COMPLETE	RELATIONSHIP
+coverage	cluster	pg.acl-on	COMPLETE	RELATIONSHIP
+coverage	cluster	pg.database	COMPLETE	OBJECT
+coverage	cluster	pg.granted-by	COMPLETE	RELATIONSHIP
+coverage	cluster	pg.granted-role	COMPLETE	RELATIONSHIP
+coverage	cluster	pg.member	COMPLETE	RELATIONSHIP
+coverage	cluster	pg.membership	COMPLETE	OBJECT
+coverage	cluster	pg.owned-by	COMPLETE	RELATIONSHIP
+coverage	cluster	pg.role	COMPLETE	OBJECT
+coverage	database:idv_diff_golden	pg.acl-entry	COMPLETE	OBJECT
+coverage	database:idv_diff_golden	pg.acl-grantee	COMPLETE	RELATIONSHIP
+coverage	database:idv_diff_golden	pg.acl-grantor	COMPLETE	RELATIONSHIP
+coverage	database:idv_diff_golden	pg.acl-on	COMPLETE	RELATIONSHIP
+coverage	database:idv_diff_golden	pg.default-acl	COMPLETE	OBJECT
+coverage	database:idv_diff_golden	pg.default-for-role	COMPLETE	RELATIONSHIP
+coverage	database:idv_diff_golden	pg.owned-by	COMPLETE	RELATIONSHIP
+coverage	database:idv_diff_golden	pg.schema	COMPLETE	OBJECT
+coverage	schema:idv_diff_golden.h	pg.acl-entry	COMPLETE	OBJECT
+coverage	schema:idv_diff_golden.h	pg.acl-grantee	COMPLETE	RELATIONSHIP
+coverage	schema:idv_diff_golden.h	pg.acl-grantor	COMPLETE	RELATIONSHIP
+coverage	schema:idv_diff_golden.h	pg.acl-on	COMPLETE	RELATIONSHIP
+coverage	schema:idv_diff_golden.h	pg.owned-by	COMPLETE	RELATIONSHIP
+coverage	schema:idv_diff_golden.h	pg.policy	COMPLETE	OBJECT
+coverage	schema:idv_diff_golden.h	pg.policy-on	COMPLETE	RELATIONSHIP
+coverage	schema:idv_diff_golden.h	pg.policy-role	COMPLETE	RELATIONSHIP
+coverage	schema:idv_diff_golden.h	pg.relation	COMPLETE	OBJECT
+coverage	schema:idv_diff_golden.public	pg.acl-entry	COMPLETE	OBJECT
+coverage	schema:idv_diff_golden.public	pg.acl-grantee	COMPLETE	RELATIONSHIP
+coverage	schema:idv_diff_golden.public	pg.acl-grantor	COMPLETE	RELATIONSHIP
+coverage	schema:idv_diff_golden.public	pg.acl-on	COMPLETE	RELATIONSHIP
+coverage	schema:idv_diff_golden.public	pg.owned-by	COMPLETE	RELATIONSHIP
+coverage	schema:idv_diff_golden.public	pg.policy	COMPLETE	OBJECT
+coverage	schema:idv_diff_golden.public	pg.policy-on	COMPLETE	RELATIONSHIP
+coverage	schema:idv_diff_golden.public	pg.policy-role	COMPLETE	RELATIONSHIP
+coverage	schema:idv_diff_golden.public	pg.relation	COMPLETE	OBJECT
+coverage	schema:idv_diff_golden.s	pg.acl-entry	COMPLETE	OBJECT
+coverage	schema:idv_diff_golden.s	pg.acl-grantee	COMPLETE	RELATIONSHIP
+coverage	schema:idv_diff_golden.s	pg.acl-grantor	COMPLETE	RELATIONSHIP
+coverage	schema:idv_diff_golden.s	pg.acl-on	COMPLETE	RELATIONSHIP
+coverage	schema:idv_diff_golden.s	pg.owned-by	COMPLETE	RELATIONSHIP
+coverage	schema:idv_diff_golden.s	pg.policy	COMPLETE	OBJECT
+coverage	schema:idv_diff_golden.s	pg.policy-on	COMPLETE	RELATIONSHIP
+coverage	schema:idv_diff_golden.s	pg.policy-role	COMPLETE	RELATIONSHIP
+coverage	schema:idv_diff_golden.s	pg.relation	COMPLETE	OBJECT

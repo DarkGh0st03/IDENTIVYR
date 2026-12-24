@@ -20,6 +20,20 @@
       <groupId>io.identivyr</groupId>
       <artifactId>model</artifactId>
     </dependency>
+    <dependency>
+      <groupId>io.identivyr</groupId>
+      <artifactId>observation</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.assertj</groupId>
+      <artifactId>assertj-core</artifactId>
+      <scope>test</scope>
+    </dependency>
   </dependencies>
 
   <build>
@@ -36,6 +50,7 @@
                 <bannedDependencies>
                   <includes>
                     <include>io.identivyr:model</include>
+                    <include>io.identivyr:observation</include>
                   </includes>
                 </bannedDependencies>
               </rules>

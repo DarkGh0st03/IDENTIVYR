@@ -1,0 +1,1626 @@
+{
+ "format": "identivyr-m2-campaign/1",
+ "gates": [
+  {
+   "gate": "One commit",
+   "met": true,
+   "evidence": "bc512bcda29f3a80462585a6b71d19d0497f77a8"
+  },
+  {
+   "gate": "1. Kubernetes: no wrong answer, 50,000 decided",
+   "met": true,
+   "evidence": "59,542 and 59,542 decided, 0 wrong"
+  },
+  {
+   "gate": "2. Kubernetes: a fault in the evaluator is noticed",
+   "met": true,
+   "evidence": "9 of 9"
+  },
+  {
+   "gate": "2. Kubernetes: a fault in the connector is noticed",
+   "met": true,
+   "evidence": "11 of 11"
+  },
+  {
+   "gate": "5. Kubernetes: the same seed gives the same questions and answers",
+   "met": true,
+   "evidence": "1 repeated"
+  },
+  {
+   "gate": "1. Kubernetes potential: no wrong answer",
+   "met": true,
+   "evidence": "3,000 and 3,000 decided, 0 wrong"
+  },
+  {
+   "gate": "2. Kubernetes potential: a fault in the evaluator is noticed",
+   "met": true,
+   "evidence": "10 of 10"
+  },
+  {
+   "gate": "5. Kubernetes potential: the same seed gives the same questions and answers",
+   "met": true,
+   "evidence": "1 repeated"
+  },
+  {
+   "gate": "1. PostgreSQL: no wrong answer, 50,000 decided",
+   "met": true,
+   "evidence": "779,381 decided, 0 wrong"
+  },
+  {
+   "gate": "2. PostgreSQL: a fault in the evaluator is noticed",
+   "met": true,
+   "evidence": "9 of 9"
+  },
+  {
+   "gate": "2. PostgreSQL: a fault in the connector is noticed",
+   "met": true,
+   "evidence": "7 of 7"
+  },
+  {
+   "gate": "5. PostgreSQL: the same seed gives the same questions and answers",
+   "met": true,
+   "evidence": "1 repeated"
+  },
+  {
+   "gate": "1. PostgreSQL potential: no wrong answer",
+   "met": true,
+   "evidence": "397,742 decided, 0 wrong"
+  },
+  {
+   "gate": "2. PostgreSQL potential: a fault in the evaluator is noticed",
+   "met": true,
+   "evidence": "10 of 10"
+  },
+  {
+   "gate": "5. PostgreSQL potential: the same seed gives the same questions and answers",
+   "met": true,
+   "evidence": "1 repeated"
+  },
+  {
+   "gate": "1. PostgreSQL rows: no wrong answer",
+   "met": true,
+   "evidence": "67,265 decided, 0 wrong"
+  },
+  {
+   "gate": "2. PostgreSQL rows: a fault in the evaluator is noticed",
+   "met": true,
+   "evidence": "11 of 11"
+  },
+  {
+   "gate": "2. PostgreSQL rows: a fault in the connector is noticed",
+   "met": true,
+   "evidence": "7 of 7"
+  },
+  {
+   "gate": "5. PostgreSQL rows: the same seed gives the same questions and answers",
+   "met": true,
+   "evidence": "1 repeated"
+  },
+  {
+   "gate": "1. Active Directory: no wrong answer",
+   "met": true,
+   "evidence": "89,200 and 2,556 and 88,506 and 88,952 and 88,952 and 2,554 and 2,555 decided, 0 wrong"
+  },
+  {
+   "gate": "2. Active Directory: a fault in the evaluator is noticed",
+   "met": true,
+   "evidence": "4 of 4"
+  },
+  {
+   "gate": "2. Active Directory: a fault in the connector is noticed",
+   "met": true,
+   "evidence": "4 of 4"
+  },
+  {
+   "gate": "5. Active Directory: the same seed gives the same questions and answers",
+   "met": true,
+   "evidence": "7 repeated"
+  }
+ ],
+ "results": [
+  {
+   "format": "identivyr-m2-campaign/1",
+   "domain": "kubernetes",
+   "commit": "bc512bcda29f3a80462585a6b71d19d0497f77a8",
+   "seed": 20261223,
+   "target": "kube-apiserver v1.36.8",
+   "counted_for_the_threshold": 59542,
+   "asked": 95224,
+   "not_requests": 7191,
+   "refused": 0,
+   "answers": {
+    "CONFIRMED": 9012,
+    "DENIED": 57587,
+    "POTENTIAL": 0,
+    "UNKNOWN": 21434
+   },
+   "compared": {
+    "agree": 66599,
+    "false_confirmed": 0,
+    "false_denied": 0,
+    "other": 0,
+    "disturbances_not_noticed": 0
+   },
+   "unknown": {
+    "coverage-not-reported": {
+     "namespace:diff-b": 4407,
+     "namespace:x": 1924,
+     "namespace:y": 1255
+    },
+    "name-not-known-when-authorized": {
+     "namespace:diff-a": 17,
+     "namespace:diff-b": 8
+    },
+    "out-of-domain": {
+     "cluster": 952,
+     "namespace:diff-a": 974,
+     "namespace:diff-b": 570,
+     "namespace:diff-c": 398,
+     "namespace:x": 64,
+     "namespace:y": 52
+    },
+    "request-name-not-given": {
+     "cluster": 7,
+     "namespace:diff-a": 51,
+     "namespace:diff-b": 42,
+     "namespace:diff-c": 4
+    },
+    "user-groups-not-observed": {
+     "cluster": 3753,
+     "namespace:diff-a": 3747,
+     "namespace:diff-b": 2452,
+     "namespace:diff-c": 1484,
+     "namespace:x": 338,
+     "namespace:y": 190
+    }
+   },
+   "digests": {
+    "questions": "36a32a2a013446903f924c807af5b02db43d087f4d2be64f76475063f06f8d41",
+    "answers": "04b834eb68d02743b371f30f9a52f6fbc03aab8c364a66cf3bd056edef90e0cf"
+   },
+   "way": {
+    "samples": 20,
+    "questions": 1924
+   },
+   "also": {
+    "real requests": 40041
+   }
+  },
+  {
+   "format": "identivyr-m2-campaign/1",
+   "domain": "kubernetes",
+   "commit": "bc512bcda29f3a80462585a6b71d19d0497f77a8",
+   "seed": 20261223,
+   "target": "kube-apiserver v1.37.0",
+   "counted_for_the_threshold": 59542,
+   "asked": 95224,
+   "not_requests": 7191,
+   "refused": 0,
+   "answers": {
+    "CONFIRMED": 9012,
+    "DENIED": 57587,
+    "POTENTIAL": 0,
+    "UNKNOWN": 21434
+   },
+   "compared": {
+    "agree": 66599,
+    "false_confirmed": 0,
+    "false_denied": 0,
+    "other": 0,
+    "disturbances_not_noticed": 0
+   },
+   "unknown": {
+    "coverage-not-reported": {
+     "namespace:diff-b": 4407,
+     "namespace:x": 1924,
+     "namespace:y": 1255
+    },
+    "name-not-known-when-authorized": {
+     "namespace:diff-a": 17,
+     "namespace:diff-b": 8
+    },
+    "out-of-domain": {
+     "cluster": 952,
+     "namespace:diff-a": 974,
+     "namespace:diff-b": 570,
+     "namespace:diff-c": 398,
+     "namespace:x": 64,
+     "namespace:y": 52
+    },
+    "request-name-not-given": {
+     "cluster": 7,
+     "namespace:diff-a": 51,
+     "namespace:diff-b": 42,
+     "namespace:diff-c": 4
+    },
+    "user-groups-not-observed": {
+     "cluster": 3753,
+     "namespace:diff-a": 3747,
+     "namespace:diff-b": 2452,
+     "namespace:diff-c": 1484,
+     "namespace:x": 338,
+     "namespace:y": 190
+    }
+   },
+   "digests": {
+    "questions": "36a32a2a013446903f924c807af5b02db43d087f4d2be64f76475063f06f8d41",
+    "answers": "04b834eb68d02743b371f30f9a52f6fbc03aab8c364a66cf3bd056edef90e0cf"
+   },
+   "way": {
+    "samples": 20,
+    "questions": 1924
+   },
+   "also": {
+    "real requests": 40041
+   }
+  },
+  {
+   "format": "identivyr-m2-campaign/1",
+   "domain": "kubernetes-potential",
+   "commit": "bc512bcda29f3a80462585a6b71d19d0497f77a8",
+   "seed": 20261223,
+   "target": "kube-apiserver v1.36.8",
+   "counted_for_the_threshold": 3000,
+   "asked": 3000,
+   "not_requests": 0,
+   "refused": 0,
+   "answers": {
+    "CONFIRMED": 198,
+    "DENIED": 2643,
+    "POTENTIAL": 159,
+    "UNKNOWN": 0
+   },
+   "compared": {
+    "agree": 3000,
+    "false_confirmed": 0,
+    "false_denied": 0,
+    "other": 0
+   },
+   "unknown": {},
+   "digests": {
+    "questions": "f1cc76d4daf980d5f59933c7dcecd1b9017fb310a151ddaf024268cd832eb1a0",
+    "answers": "6d1f7ce44f3d12513adfcc24bfc436560cd49cd1f4f0846adb48585840a43119"
+   },
+   "way": {
+    "samples": 0,
+    "questions": 0
+   },
+   "also": {
+    "real requests": 81563,
+    "POTENTIAL as an account that does not exist": 9
+   }
+  },
+  {
+   "format": "identivyr-m2-campaign/1",
+   "domain": "kubernetes-potential",
+   "commit": "bc512bcda29f3a80462585a6b71d19d0497f77a8",
+   "seed": 20261223,
+   "target": "kube-apiserver v1.37.0",
+   "counted_for_the_threshold": 3000,
+   "asked": 3000,
+   "not_requests": 0,
+   "refused": 0,
+   "answers": {
+    "CONFIRMED": 198,
+    "DENIED": 2643,
+    "POTENTIAL": 159,
+    "UNKNOWN": 0
+   },
+   "compared": {
+    "agree": 3000,
+    "false_confirmed": 0,
+    "false_denied": 0,
+    "other": 0
+   },
+   "unknown": {},
+   "digests": {
+    "questions": "f1cc76d4daf980d5f59933c7dcecd1b9017fb310a151ddaf024268cd832eb1a0",
+    "answers": "6d1f7ce44f3d12513adfcc24bfc436560cd49cd1f4f0846adb48585840a43119"
+   },
+   "way": {
+    "samples": 0,
+    "questions": 0
+   },
+   "also": {
+    "real requests": 85163,
+    "POTENTIAL as an account that does not exist": 9
+   }
+  },
+  {
+   "format": "identivyr-m2-campaign/1",
+   "domain": "postgresql",
+   "commit": "bc512bcda29f3a80462585a6b71d19d0497f77a8",
+   "seed": 20261223,
+   "target": "PostgreSQL 16, 17, 18, 19",
+   "counted_for_the_threshold": 779381,
+   "asked": 1698654,
+   "not_requests": 603033,
+   "refused": 0,
+   "answers": {
+    "CONFIRMED": 231936,
+    "DENIED": 547445,
+    "POTENTIAL": 0,
+    "UNKNOWN": 316240
+   },
+   "compared": {
+    "agree": 779381,
+    "false_confirmed": 0,
+    "false_denied": 0,
+    "other": 0
+   },
+   "unknown": {
+    "columns-not-observed": {
+     "schema:idv_diff_a.public": 4656,
+     "schema:idv_diff_a.s": 4761,
+     "schema:idv_diff_a.t": 2964,
+     "schema:idv_diff_b.public": 4677,
+     "schema:idv_diff_b.s": 4221,
+     "schema:idv_diff_b.t": 2826
+    },
+    "coverage-complete-not-eligible": {
+     "cluster": 27464,
+     "database:idv_diff_a": 3050,
+     "database:idv_diff_b": 3282,
+     "schema:idv_diff_a.public": 27693,
+     "schema:idv_diff_a.s": 29152,
+     "schema:idv_diff_a.t": 27515,
+     "schema:idv_diff_b.public": 30872,
+     "schema:idv_diff_b.s": 30055,
+     "schema:idv_diff_b.t": 29599
+    },
+    "coverage-failed": {
+     "database:idv_diff_a": 1812,
+     "database:idv_diff_b": 2298,
+     "schema:idv_diff_a.public": 15463,
+     "schema:idv_diff_a.s": 14490,
+     "schema:idv_diff_a.t": 8431,
+     "schema:idv_diff_b.public": 21475,
+     "schema:idv_diff_b.s": 18754,
+     "schema:idv_diff_b.t": 9761
+    },
+    "coverage-not-reported": {
+     "schema:idv_diff_a.t": 51786,
+     "schema:idv_diff_b.t": 54440
+    },
+    "object-not-observed": {
+     "database:idv_diff_a": 1812,
+     "database:idv_diff_b": 2298,
+     "schema:idv_diff_a.public": 15463,
+     "schema:idv_diff_a.s": 14490,
+     "schema:idv_diff_a.t": 60217,
+     "schema:idv_diff_b.public": 21475,
+     "schema:idv_diff_b.s": 18754,
+     "schema:idv_diff_b.t": 64201
+    }
+   },
+   "digests": {
+    "questions": "8e66b62337f89814802ff6e9bb1ec0a65730f64a0ab156c1675a82279a0df415",
+    "answers": "b36e79e6bef328df5e30a627644d551696722d1308539b95595300876b5604b6"
+   },
+   "way": {
+    "samples": 60,
+    "questions": 510117
+   },
+   "also": {
+    "statements run": 31474,
+    "about a column that does not exist, counted as no request": 141790
+   }
+  },
+  {
+   "format": "identivyr-m2-campaign/1",
+   "domain": "postgresql-potential",
+   "commit": "bc512bcda29f3a80462585a6b71d19d0497f77a8",
+   "seed": 20261223,
+   "target": "PostgreSQL 16, 17, 18, 19",
+   "counted_for_the_threshold": 397742,
+   "asked": 510812,
+   "not_requests": 0,
+   "refused": 0,
+   "answers": {
+    "CONFIRMED": 115053,
+    "DENIED": 269015,
+    "POTENTIAL": 13674,
+    "UNKNOWN": 113070
+   },
+   "compared": {
+    "agree": 397742,
+    "false_confirmed": 0,
+    "false_denied": 0,
+    "other": 0
+   },
+   "unknown": {
+    "coverage-complete-not-eligible": {
+     "cluster": 11360,
+     "database:idv_diff_a": 1267,
+     "database:idv_diff_b": 1411,
+     "schema:idv_diff_a.public": 9651,
+     "schema:idv_diff_a.s": 9060,
+     "schema:idv_diff_a.t": 11620,
+     "schema:idv_diff_b.public": 9714,
+     "schema:idv_diff_b.s": 10088,
+     "schema:idv_diff_b.t": 11866
+    },
+    "coverage-failed": {
+     "database:idv_diff_a": 810,
+     "database:idv_diff_b": 990,
+     "schema:idv_diff_a.public": 5771,
+     "schema:idv_diff_a.s": 4605,
+     "schema:idv_diff_a.t": 4042,
+     "schema:idv_diff_b.public": 7034,
+     "schema:idv_diff_b.s": 6546,
+     "schema:idv_diff_b.t": 4304
+    },
+    "coverage-not-reported": {
+     "schema:idv_diff_a.t": 24412,
+     "schema:idv_diff_b.t": 22258
+    },
+    "object-not-observed": {
+     "database:idv_diff_a": 810,
+     "database:idv_diff_b": 990,
+     "schema:idv_diff_a.public": 5771,
+     "schema:idv_diff_a.s": 4605,
+     "schema:idv_diff_a.t": 28454,
+     "schema:idv_diff_b.public": 7034,
+     "schema:idv_diff_b.s": 6546,
+     "schema:idv_diff_b.t": 26562
+    },
+    "step-not-decided": {
+     "cluster": 3012,
+     "database:idv_diff_a": 130,
+     "database:idv_diff_b": 106,
+     "schema:idv_diff_a.public": 1221,
+     "schema:idv_diff_a.s": 1640,
+     "schema:idv_diff_a.t": 908,
+     "schema:idv_diff_b.public": 736,
+     "schema:idv_diff_b.s": 982,
+     "schema:idv_diff_b.t": 880
+    }
+   },
+   "digests": {
+    "questions": "c281f8aad7c70456f518a36820315af53e90c82da7c2bca3293b647d46c0bde3",
+    "answers": "eeb2b64b4925f81865ed19b56705b4161ef80b63a79dab6f9f66b895175fd94c"
+   },
+   "way": {
+    "samples": 0,
+    "questions": 0
+   },
+   "also": {
+    "steps tried": 243900,
+    "steps made": 27802,
+    "statements run after a step": 1621
+   }
+  },
+  {
+   "format": "identivyr-m2-campaign/1",
+   "domain": "postgresql-rows",
+   "commit": "bc512bcda29f3a80462585a6b71d19d0497f77a8",
+   "seed": 20261223,
+   "target": "PostgreSQL 16, 17, 18, 19",
+   "counted_for_the_threshold": 67265,
+   "asked": 134624,
+   "not_requests": 23609,
+   "refused": 0,
+   "answers": {
+    "CONFIRMED": 8491,
+    "DENIED": 58774,
+    "POTENTIAL": 0,
+    "UNKNOWN": 43750
+   },
+   "compared": {
+    "agree": 67265,
+    "false_confirmed": 0,
+    "false_denied": 0,
+    "other": 0
+   },
+   "unknown": {
+    "columns-not-observed": {
+     "materialized-view": 24,
+     "partitioned-table": 48,
+     "sequence": 1619,
+     "table": 44,
+     "view": 92
+    },
+    "coverage-complete-not-eligible": {
+     "foreign-table": 1832,
+     "materialized-view": 2758,
+     "partitioned-table": 3312,
+     "sequence": 2584,
+     "table": 6911,
+     "view": 3568
+    },
+    "coverage-failed": {
+     "foreign-table": 1036,
+     "materialized-view": 1653,
+     "partitioned-table": 1760,
+     "sequence": 1573,
+     "table": 3264,
+     "view": 1984
+    },
+    "coverage-not-reported": {
+     "foreign-table": 408,
+     "materialized-view": 1516,
+     "partitioned-table": 1508,
+     "sequence": 768,
+     "table": 3232,
+     "view": 1388
+    },
+    "foreign-data-not-observed": {
+     "foreign-table": 388
+    },
+    "materialized-view-state-not-observed": {
+     "materialized-view": 7662
+    },
+    "no-such-request": {
+     "materialized-view": 6292,
+     "sequence": 5869
+    },
+    "object-not-observed": {
+     "foreign-table": 1444,
+     "materialized-view": 3169,
+     "partitioned-table": 3268,
+     "sequence": 2341,
+     "table": 6496,
+     "view": 3372
+    },
+    "policy-not-evaluated": {
+     "partitioned-table": 353,
+     "table": 551
+    },
+    "view-definition-not-observed": {
+     "view": 4991
+    }
+   },
+   "digests": {
+    "questions": "c9fde968373991f17fefcc96e63c680f26d79b4075e343d0a807093a31ee9594",
+    "answers": "63475c6d719486165fc7c8cc36234001974a4f92d2e190ce4225e25579d99b3b"
+   },
+   "way": {
+    "samples": 60,
+    "questions": 40448
+   },
+   "also": {
+    "asked again with knowledge taken away": 134624
+   }
+  },
+  {
+   "format": "identivyr-m2-campaign/1",
+   "domain": "active-directory",
+   "commit": "bc512bcda29f3a80462585a6b71d19d0497f77a8",
+   "seed": 20261223,
+   "target": "Samba 4 (not Windows), complete",
+   "counted_for_the_threshold": 89200,
+   "asked": 89200,
+   "not_requests": 0,
+   "refused": 0,
+   "answers": {
+    "CONFIRMED": 2358,
+    "DENIED": 86842,
+    "POTENTIAL": 0,
+    "UNKNOWN": 0
+   },
+   "compared": {
+    "agree": 89200,
+    "false_confirmed": 0,
+    "false_denied": 0,
+    "other": 0
+   },
+   "unknown": {},
+   "digests": {
+    "questions": "f49c607ed42b6b46448bb76452eae638757bc428fd326f3ffedbe88514c99253",
+    "answers": "b411fb1c56fada9cb9380f1351559840439e6dbd8a44ea42700e7bb23b816645"
+   },
+   "way": {
+    "samples": 1,
+    "questions": 89200
+   },
+   "also": {
+    "equal to tokenGroups": 43582,
+    "uncertain": 0
+   }
+  },
+  {
+   "format": "identivyr-m2-campaign/1",
+   "domain": "active-directory",
+   "commit": "bc512bcda29f3a80462585a6b71d19d0497f77a8",
+   "seed": 20261223,
+   "target": "Samba 4 (not Windows), concurrent-change",
+   "counted_for_the_threshold": 2556,
+   "asked": 89200,
+   "not_requests": 0,
+   "refused": 0,
+   "answers": {
+    "CONFIRMED": 2556,
+    "DENIED": 0,
+    "POTENTIAL": 0,
+    "UNKNOWN": 86644
+   },
+   "compared": {
+    "agree": 2556,
+    "false_confirmed": 0,
+    "false_denied": 0,
+    "other": 0
+   },
+   "unknown": {
+    "coverage-complete-not-eligible": {
+     "corp-ad/subtree:ou=idv-sample-bank,dc=lab,dc=identivyr,dc=test/ad.group": 86644,
+     "corp-ad/subtree:ou=idv-sample-bank,dc=lab,dc=identivyr,dc=test/ad.member-of": 86644,
+     "corp-ad/subtree:ou=idv-sample-bank,dc=lab,dc=identivyr,dc=test/ad.primary-group": 46971
+    },
+    "member-list-not-observed": {
+     "directory": 694
+    }
+   },
+   "digests": {
+    "questions": "f49c607ed42b6b46448bb76452eae638757bc428fd326f3ffedbe88514c99253",
+    "answers": "bdc2d31b48a8a5ad34879a1f7847fbc1276c494190f283687cb9703445991404"
+   },
+   "way": {
+    "samples": 1,
+    "questions": 89200
+   },
+   "also": {
+    "equal to tokenGroups": 1858,
+    "uncertain": 2556
+   }
+  },
+  {
+   "format": "identivyr-m2-campaign/1",
+   "domain": "active-directory",
+   "commit": "bc512bcda29f3a80462585a6b71d19d0497f77a8",
+   "seed": 20261223,
+   "target": "Samba 4 (not Windows), foreign-member",
+   "counted_for_the_threshold": 88506,
+   "asked": 89200,
+   "not_requests": 0,
+   "refused": 0,
+   "answers": {
+    "CONFIRMED": 2556,
+    "DENIED": 85950,
+    "POTENTIAL": 0,
+    "UNKNOWN": 694
+   },
+   "compared": {
+    "agree": 88506,
+    "false_confirmed": 0,
+    "false_denied": 0,
+    "other": 0
+   },
+   "unknown": {
+    "member-list-not-observed": {
+     "directory": 694
+    }
+   },
+   "digests": {
+    "questions": "f49c607ed42b6b46448bb76452eae638757bc428fd326f3ffedbe88514c99253",
+    "answers": "d436445c212e0bd874e592f8e6999154adc17ddc3e64d409d685400c77d29e11"
+   },
+   "way": {
+    "samples": 1,
+    "questions": 89200
+   },
+   "also": {
+    "equal to tokenGroups": 43288,
+    "uncertain": 198
+   }
+  },
+  {
+   "format": "identivyr-m2-campaign/1",
+   "domain": "active-directory",
+   "commit": "bc512bcda29f3a80462585a6b71d19d0497f77a8",
+   "seed": 20261223,
+   "target": "Samba 4 (not Windows), group-outside-the-subtree",
+   "counted_for_the_threshold": 88952,
+   "asked": 89200,
+   "not_requests": 0,
+   "refused": 0,
+   "answers": {
+    "CONFIRMED": 2556,
+    "DENIED": 86396,
+    "POTENTIAL": 0,
+    "UNKNOWN": 248
+   },
+   "compared": {
+    "agree": 88952,
+    "false_confirmed": 0,
+    "false_denied": 0,
+    "other": 0
+   },
+   "unknown": {
+    "member-list-not-observed": {
+     "directory": 248
+    }
+   },
+   "digests": {
+    "questions": "f49c607ed42b6b46448bb76452eae638757bc428fd326f3ffedbe88514c99253",
+    "answers": "215789223901bb1c22468cb88505c6db24336c3b6e53bfbb499fa3bfce3350f2"
+   },
+   "way": {
+    "samples": 1,
+    "questions": 89200
+   },
+   "also": {
+    "equal to tokenGroups": 43534,
+    "uncertain": 198
+   }
+  },
+  {
+   "format": "identivyr-m2-campaign/1",
+   "domain": "active-directory",
+   "commit": "bc512bcda29f3a80462585a6b71d19d0497f77a8",
+   "seed": 20261223,
+   "target": "Samba 4 (not Windows), readable-again",
+   "counted_for_the_threshold": 88952,
+   "asked": 89200,
+   "not_requests": 0,
+   "refused": 0,
+   "answers": {
+    "CONFIRMED": 2556,
+    "DENIED": 86396,
+    "POTENTIAL": 0,
+    "UNKNOWN": 248
+   },
+   "compared": {
+    "agree": 88952,
+    "false_confirmed": 0,
+    "false_denied": 0,
+    "other": 0
+   },
+   "unknown": {
+    "member-list-not-observed": {
+     "directory": 248
+    }
+   },
+   "digests": {
+    "questions": "f49c607ed42b6b46448bb76452eae638757bc428fd326f3ffedbe88514c99253",
+    "answers": "215789223901bb1c22468cb88505c6db24336c3b6e53bfbb499fa3bfce3350f2"
+   },
+   "way": {
+    "samples": 1,
+    "questions": 89200
+   },
+   "also": {
+    "equal to tokenGroups": 43534,
+    "uncertain": 198
+   }
+  },
+  {
+   "format": "identivyr-m2-campaign/1",
+   "domain": "active-directory",
+   "commit": "bc512bcda29f3a80462585a6b71d19d0497f77a8",
+   "seed": 20261223,
+   "target": "Samba 4 (not Windows), unlistable-container",
+   "counted_for_the_threshold": 2554,
+   "asked": 89000,
+   "not_requests": 0,
+   "refused": 0,
+   "answers": {
+    "CONFIRMED": 2554,
+    "DENIED": 0,
+    "POTENTIAL": 0,
+    "UNKNOWN": 86446
+   },
+   "compared": {
+    "agree": 2554,
+    "false_confirmed": 0,
+    "false_denied": 0,
+    "other": 0
+   },
+   "unknown": {
+    "coverage-partial": {
+     "corp-ad/subtree:ou=idv-sample-bank,dc=lab,dc=identivyr,dc=test/ad.group": 86446,
+     "corp-ad/subtree:ou=idv-sample-bank,dc=lab,dc=identivyr,dc=test/ad.member-of": 86446,
+     "corp-ad/subtree:ou=idv-sample-bank,dc=lab,dc=identivyr,dc=test/ad.primary-group": 46573
+    },
+    "member-list-not-observed": {
+     "directory": 249
+    },
+    "premise-unknown": {
+     "directory": 1
+    },
+    "primary-group-not-observed": {
+     "directory": 200
+    }
+   },
+   "digests": {
+    "questions": "05d72c749d508555be16bc51d4fc947a1eecdf8afadc9328d1fa97211365ac9d",
+    "answers": "ddb64d323147f08255d79b5c187abaf75b4ead04d1d3d69f0d2057eb37a51330"
+   },
+   "way": {
+    "samples": 1,
+    "questions": 89000
+   },
+   "also": {
+    "equal to tokenGroups": 1856,
+    "uncertain": 2554
+   }
+  },
+  {
+   "format": "identivyr-m2-campaign/1",
+   "domain": "active-directory",
+   "commit": "bc512bcda29f3a80462585a6b71d19d0497f77a8",
+   "seed": 20261223,
+   "target": "Samba 4 (not Windows), unreadable-member-list",
+   "counted_for_the_threshold": 2555,
+   "asked": 89200,
+   "not_requests": 0,
+   "refused": 0,
+   "answers": {
+    "CONFIRMED": 2555,
+    "DENIED": 0,
+    "POTENTIAL": 0,
+    "UNKNOWN": 86645
+   },
+   "compared": {
+    "agree": 2555,
+    "false_confirmed": 0,
+    "false_denied": 0,
+    "other": 0
+   },
+   "unknown": {
+    "coverage-complete-not-eligible": {
+     "corp-ad/subtree:ou=idv-sample-bank,dc=lab,dc=identivyr,dc=test/ad.group": 86645,
+     "corp-ad/subtree:ou=idv-sample-bank,dc=lab,dc=identivyr,dc=test/ad.primary-group": 46972
+    },
+    "coverage-partial": {
+     "corp-ad/subtree:ou=idv-sample-bank,dc=lab,dc=identivyr,dc=test/ad.member-of": 86645
+    },
+    "member-list-not-observed": {
+     "directory": 694
+    },
+    "premise-unknown": {
+     "directory": 1
+    }
+   },
+   "digests": {
+    "questions": "f49c607ed42b6b46448bb76452eae638757bc428fd326f3ffedbe88514c99253",
+    "answers": "45de16c232863b8bfdf81499d468da6fd7fbad95b12d8c966510d87b61413733"
+   },
+   "way": {
+    "samples": 1,
+    "questions": 89200
+   },
+   "also": {
+    "equal to tokenGroups": 1857,
+    "uncertain": 2533
+   }
+  }
+ ],
+ "controls": [
+  {
+   "domain": "active-directory",
+   "part": "evaluator",
+   "fault": "nothing",
+   "wrong": 0,
+   "detected": false,
+   "expected": false
+  },
+  {
+   "domain": "active-directory",
+   "part": "evaluator",
+   "fault": "primary groups are ignored",
+   "wrong": 42,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "active-directory",
+   "part": "evaluator",
+   "fault": "only direct memberships",
+   "wrong": 510,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "active-directory",
+   "part": "evaluator",
+   "fault": "groups are followed for two levels",
+   "wrong": 248,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "active-directory",
+   "part": "evaluator",
+   "fault": "the members of a group are members of what it contains",
+   "wrong": 148,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "active-directory",
+   "part": "connector",
+   "fault": "nothing",
+   "wrong": 0,
+   "detected": false,
+   "expected": false
+  },
+  {
+   "domain": "active-directory",
+   "part": "connector",
+   "fault": "only the first range of a member list is read",
+   "wrong": 60,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "active-directory",
+   "part": "connector",
+   "fault": "every primary group is Domain Users",
+   "wrong": 42,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "active-directory",
+   "part": "connector",
+   "fault": "names that differ by a space are one",
+   "wrong": 2,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "active-directory",
+   "part": "connector",
+   "fault": "groups in groups are not recorded",
+   "wrong": 1347,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "kubernetes-potential",
+   "part": "evaluator",
+   "fault": "nothing",
+   "wrong": 0,
+   "detected": false,
+   "expected": false
+  },
+  {
+   "domain": "kubernetes-potential",
+   "part": "evaluator",
+   "fault": "ability asked about the account",
+   "wrong": 13,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "kubernetes-potential",
+   "part": "evaluator",
+   "fault": "access asked about the subject",
+   "wrong": 13,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "kubernetes-potential",
+   "part": "evaluator",
+   "fault": "pods created anywhere",
+   "wrong": 6,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "kubernetes-potential",
+   "part": "evaluator",
+   "fault": "account of another namespace",
+   "wrong": 11,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "kubernetes-potential",
+   "part": "evaluator",
+   "fault": "managing accounts is a step",
+   "wrong": 19,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "kubernetes-potential",
+   "part": "evaluator",
+   "fault": "no step by a pod",
+   "wrong": 6,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "kubernetes-potential",
+   "part": "evaluator",
+   "fault": "no step by impersonation",
+   "wrong": 5,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "kubernetes-potential",
+   "part": "evaluator",
+   "fault": "managing pods is a step",
+   "wrong": 7,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "kubernetes-potential",
+   "part": "evaluator",
+   "fault": "impersonation leads to impersonation",
+   "wrong": 2,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "kubernetes-potential",
+   "part": "evaluator",
+   "fault": "no account without a name",
+   "wrong": 2,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "kubernetes",
+   "part": "evaluator",
+   "fault": "nothing",
+   "wrong": 0,
+   "detected": false,
+   "expected": false
+  },
+  {
+   "domain": "kubernetes",
+   "part": "evaluator",
+   "fault": "no authenticated group",
+   "wrong": 326,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "kubernetes",
+   "part": "evaluator",
+   "fault": "no sa namespace group",
+   "wrong": 37,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "kubernetes",
+   "part": "evaluator",
+   "fault": "sa namespace ignored",
+   "wrong": 23,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "kubernetes",
+   "part": "evaluator",
+   "fault": "resource grants subresource",
+   "wrong": 56,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "kubernetes",
+   "part": "evaluator",
+   "fault": "api group ignored",
+   "wrong": 263,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "kubernetes",
+   "part": "evaluator",
+   "fault": "names ignored",
+   "wrong": 96,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "kubernetes",
+   "part": "evaluator",
+   "fault": "url prefix without star",
+   "wrong": 9,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "kubernetes",
+   "part": "evaluator",
+   "fault": "missing name denied",
+   "wrong": 14,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "kubernetes",
+   "part": "evaluator",
+   "fault": "groups never needed",
+   "wrong": 2128,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "kubernetes",
+   "part": "connector",
+   "fault": "nothing",
+   "wrong": 0,
+   "detected": false,
+   "expected": false
+  },
+  {
+   "domain": "kubernetes",
+   "part": "connector",
+   "fault": "resource names are not recorded",
+   "wrong": 14,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "kubernetes",
+   "part": "connector",
+   "fault": "the empty resource name is dropped",
+   "wrong": 5,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "kubernetes",
+   "part": "connector",
+   "fault": "rules that differ in their names only are one",
+   "wrong": 2,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "kubernetes",
+   "part": "connector",
+   "fault": "rules that differ in their verbs only are one",
+   "wrong": 8,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "kubernetes",
+   "part": "connector",
+   "fault": "the core API group is dropped",
+   "wrong": 108,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "kubernetes",
+   "part": "connector",
+   "fault": "URLs are not recorded",
+   "wrong": 23,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "kubernetes",
+   "part": "connector",
+   "fault": "only the first verb is recorded",
+   "wrong": 45,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "kubernetes",
+   "part": "connector",
+   "fault": "only the first page of a list is read",
+   "wrong": 5,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "kubernetes",
+   "part": "connector",
+   "fault": "the namespace of a ServiceAccount is the one of its binding",
+   "wrong": 11,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "kubernetes",
+   "part": "connector",
+   "fault": "the kind of the role is recorded wrong",
+   "wrong": 114,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "kubernetes",
+   "part": "connector",
+   "fault": "groups are recorded as users",
+   "wrong": 60,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "postgresql-potential",
+   "part": "evaluator",
+   "fault": "nothing",
+   "wrong": 0,
+   "detected": false,
+   "expected": false
+  },
+  {
+   "domain": "postgresql-potential",
+   "part": "evaluator",
+   "fault": "SET ROLE by a membership that only inherits",
+   "wrong": 2200,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "postgresql-potential",
+   "part": "evaluator",
+   "fault": "SET ROLE by any membership",
+   "wrong": 4418,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "postgresql-potential",
+   "part": "evaluator",
+   "fault": "no SET ROLE at all",
+   "wrong": 1849,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "postgresql-potential",
+   "part": "evaluator",
+   "fault": "no ADMIN step at all",
+   "wrong": 240,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "postgresql-potential",
+   "part": "evaluator",
+   "fault": "ADMIN is not needed",
+   "wrong": 1013,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "postgresql-potential",
+   "part": "evaluator",
+   "fault": "ADMIN the other way",
+   "wrong": 1134,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "postgresql-potential",
+   "part": "evaluator",
+   "fault": "SET is taken for ADMIN",
+   "wrong": 362,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "postgresql-potential",
+   "part": "evaluator",
+   "fault": "ADMIN on a superuser may be granted",
+   "wrong": 42,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "postgresql-potential",
+   "part": "evaluator",
+   "fault": "a role may act by ADMIN of a role it could switch to",
+   "wrong": 358,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "postgresql-potential",
+   "part": "evaluator",
+   "fault": "CONNECT after a switch",
+   "wrong": 7,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "postgresql-rows",
+   "part": "evaluator",
+   "fault": "nothing",
+   "wrong": 0,
+   "detected": false,
+   "expected": false
+  },
+  {
+   "domain": "postgresql-rows",
+   "part": "evaluator",
+   "fault": "schema-not-required",
+   "wrong": 49,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "postgresql-rows",
+   "part": "evaluator",
+   "fault": "login-ignored",
+   "wrong": 2536,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "postgresql-rows",
+   "part": "evaluator",
+   "fault": "connection-limit-ignored",
+   "wrong": 160,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "postgresql-rows",
+   "part": "evaluator",
+   "fault": "rls-ignored",
+   "wrong": 844,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "postgresql-rows",
+   "part": "evaluator",
+   "fault": "bypass-ignored",
+   "wrong": 44,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "postgresql-rows",
+   "part": "evaluator",
+   "fault": "bypass-inherited",
+   "wrong": 124,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "postgresql-rows",
+   "part": "evaluator",
+   "fault": "owner-subject-to-rls",
+   "wrong": 81,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "postgresql-rows",
+   "part": "evaluator",
+   "fault": "force-ignored",
+   "wrong": 121,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "postgresql-rows",
+   "part": "evaluator",
+   "fault": "restrictive-is-enough",
+   "wrong": 20,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "postgresql-rows",
+   "part": "evaluator",
+   "fault": "policy-command-ignored",
+   "wrong": 89,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "postgresql-rows",
+   "part": "evaluator",
+   "fault": "policy-role-ignored",
+   "wrong": 100,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "postgresql-rows",
+   "part": "connector",
+   "fault": "nothing",
+   "wrong": 0,
+   "detected": false,
+   "expected": false
+  },
+  {
+   "domain": "postgresql-rows",
+   "part": "connector",
+   "fault": "every role can log in",
+   "wrong": 2536,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "postgresql-rows",
+   "part": "connector",
+   "fault": "no role has a limit of connections",
+   "wrong": 160,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "postgresql-rows",
+   "part": "connector",
+   "fault": "BYPASSRLS is not recorded",
+   "wrong": 53,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "postgresql-rows",
+   "part": "connector",
+   "fault": "row security is off everywhere",
+   "wrong": 844,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "postgresql-rows",
+   "part": "connector",
+   "fault": "FORCE is not recorded",
+   "wrong": 121,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "postgresql-rows",
+   "part": "connector",
+   "fault": "every policy is permissive",
+   "wrong": 20,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "postgresql-rows",
+   "part": "connector",
+   "fault": "every policy is for SELECT",
+   "wrong": 80,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "postgresql",
+   "part": "evaluator",
+   "fault": "nothing",
+   "wrong": 0,
+   "detected": false,
+   "expected": false
+  },
+  {
+   "domain": "postgresql",
+   "part": "evaluator",
+   "fault": "public-ignored",
+   "wrong": 9001,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "postgresql",
+   "part": "evaluator",
+   "fault": "inherit-option-ignored",
+   "wrong": 2876,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "postgresql",
+   "part": "evaluator",
+   "fault": "first-membership-only",
+   "wrong": 1421,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "postgresql",
+   "part": "evaluator",
+   "fault": "default-acl-ignored",
+   "wrong": 28428,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "postgresql",
+   "part": "evaluator",
+   "fault": "database-owner-rule-missing",
+   "wrong": 164,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "postgresql",
+   "part": "evaluator",
+   "fault": "superuser-ignored",
+   "wrong": 12254,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "postgresql",
+   "part": "evaluator",
+   "fault": "read-all-ignored",
+   "wrong": 1883,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "postgresql",
+   "part": "evaluator",
+   "fault": "column-is-table",
+   "wrong": 518,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "postgresql",
+   "part": "evaluator",
+   "fault": "set-is-inherit",
+   "wrong": 3576,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "postgresql",
+   "part": "connector",
+   "fault": "nothing",
+   "wrong": 0,
+   "detected": false,
+   "expected": false
+  },
+  {
+   "domain": "postgresql",
+   "part": "connector",
+   "fault": "the INHERIT option is the ADMIN option",
+   "wrong": 6334,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "postgresql",
+   "part": "connector",
+   "fault": "nobody is a superuser",
+   "wrong": 13598,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "postgresql",
+   "part": "connector",
+   "fault": "the default privileges of a relation are not recognized",
+   "wrong": 29120,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "postgresql",
+   "part": "connector",
+   "fault": "only the first privilege of an entry is recorded",
+   "wrong": 5492,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "postgresql",
+   "part": "connector",
+   "fault": "a column has the number of the next one",
+   "wrong": 389,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "postgresql",
+   "part": "connector",
+   "fault": "the member and the role of a membership are exchanged",
+   "wrong": 24896,
+   "detected": true,
+   "expected": true
+  },
+  {
+   "domain": "postgresql",
+   "part": "connector",
+   "fault": "a relation belongs to the first role",
+   "wrong": 5654,
+   "detected": true,
+   "expected": true
+  }
+ ]
+}

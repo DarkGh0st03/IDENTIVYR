@@ -1,0 +1,67 @@
+[ {
+  "analyzed" : false,
+  "evaluationSeconds" : {
+    "max" : 0.021,
+    "p50" : 0.01,
+    "p95" : 0.016
+  },
+  "heapHeldByLoadMiB" : 9,
+  "heapPeakMiB" : {
+    "max" : 136.717,
+    "p50" : 125.05,
+    "p95" : 134.234
+  },
+  "httpSeconds" : {
+    "max" : 0.281,
+    "p50" : 0.207,
+    "p95" : 0.256
+  },
+  "loadSeconds" : {
+    "max" : 0.249,
+    "p50" : 0.177,
+    "p95" : 0.218
+  },
+  "maxHeapMiB" : 512,
+  "objects" : 2812,
+  "outcomes" : {
+    "CONFIRMED" : 13,
+    "DENIED" : 27
+  },
+  "processors" : 4,
+  "questions" : 40,
+  "relationships" : 5096,
+  "size" : "SMALL"
+}, {
+  "analyzed" : false,
+  "evaluationSeconds" : {
+    "max" : 0.174,
+    "p50" : 0.105,
+    "p95" : 0.154
+  },
+  "heapHeldByLoadMiB" : 85,
+  "heapPeakMiB" : {
+    "max" : 494.977,
+    "p50" : 406.982,
+    "p95" : 455.477
+  },
+  "httpSeconds" : {
+    "max" : 2.86,
+    "p50" : 2.259,
+    "p95" : 2.755
+  },
+  "loadSeconds" : {
+    "max" : 2.651,
+    "p50" : 2.139,
+    "p95" : 2.567
+  },
+  "maxHeapMiB" : 512,
+  "objects" : 27560,
+  "outcomes" : {
+    "CONFIRMED" : 12,
+    "DENIED" : 28
+  },
+  "processors" : 4,
+  "questions" : 40,
+  "relationships" : 49980,
+  "size" : "MEDIUM"
+} ]

@@ -1,0 +1,482 @@
+{
+ "commit of the product": "21cbe1eb8858f7004175728387da3faa70821623",
+ "commit of the tools": {
+  "kubernetes, the steps and the faults": "2f3e8e7b",
+  "the rest": "5abc8df4"
+ },
+ "kubernetes, beside the direct evaluator": {
+  "server": "v1.37.0",
+  "seed": 20261223,
+  "samples": 59,
+  "answers": {
+   "DENIED to POTENTIAL": 25,
+   "UNKNOWN to POTENTIAL": 4,
+   "still CONFIRMED": 652,
+   "still DENIED": 3923,
+   "still UNKNOWN": 1428
+  },
+  "findings": 0
+ },
+ "kubernetes v1.37.0": {
+  "seed": 20261223,
+  "samples": 100,
+  "discoveries": 200,
+  "beside the direct evaluator": {
+   "DENIED to POTENTIAL": 99,
+   "UNKNOWN to POTENTIAL": 78,
+   "still CONFIRMED": 241,
+   "still DENIED": 2144,
+   "still UNKNOWN": 2438
+  },
+  "beside the server": {
+   "everything": {
+    "CONFIRMED: allowed": 111,
+    "DENIED: refused, no step": 1317,
+    "create-pod-as where the direct access is DENIED: refused before, allowed after": 43,
+    "impersonate-service-account where the direct access is DENIED: refused before, allowed after": 29
+   },
+   "everything, groups not declared": {
+    "CONFIRMED: allowed": 32,
+    "UNKNOWN, step-not-decided: a step exists": 22,
+    "UNKNOWN: allowed, no step": 23,
+    "UNKNOWN: refused, no step": 895,
+    "create-pod-as where the direct access is UNKNOWN: refused before, allowed after": 22,
+    "impersonate-service-account where the direct access is UNKNOWN: refused before, allowed after": 6
+   },
+   "one namespace not seen": {
+    "CONFIRMED: allowed": 78,
+    "DENIED, step-not-decided: a step exists": 6,
+    "DENIED: refused, no step": 821,
+    "UNKNOWN, more steps open than are named: a step exists": 17,
+    "UNKNOWN: allowed, no step": 29,
+    "UNKNOWN: refused, no step": 496,
+    "create-pod-as where the direct access is DENIED: refused before, allowed after": 19,
+    "create-pod-as where the direct access is UNKNOWN: refused before, allowed after": 18,
+    "impersonate-service-account where the direct access is DENIED: refused before, allowed after": 8,
+    "impersonate-service-account where the direct access is UNKNOWN: refused before, allowed after": 8
+   },
+   "one namespace not seen, groups not declared": {
+    "CONFIRMED: allowed": 20,
+    "UNKNOWN, more steps open than are named: a step exists": 16,
+    "UNKNOWN, step-not-decided: a step exists": 10,
+    "UNKNOWN: allowed, no step": 35,
+    "UNKNOWN: refused, no step": 895,
+    "create-pod-as where the direct access is UNKNOWN: refused before, allowed after": 20,
+    "impersonate-service-account where the direct access is UNKNOWN: refused before, allowed after": 4
+   }
+  },
+  "wrong": 0,
+  "deviations from B6": [],
+  "real requests": 149461
+ },
+ "kubernetes v1.36.8": {
+  "seed": 20261224,
+  "samples": 100,
+  "discoveries": 200,
+  "beside the direct evaluator": {
+   "DENIED to POTENTIAL": 83,
+   "UNKNOWN to POTENTIAL": 65,
+   "still CONFIRMED": 213,
+   "still DENIED": 2179,
+   "still UNKNOWN": 2460
+  },
+  "beside the server": {
+   "everything": {
+    "CONFIRMED: allowed": 93,
+    "DENIED: refused, no step": 1349,
+    "create-pod-as where the direct access is DENIED: refused before, allowed after": 38,
+    "impersonate-service-account where the direct access is DENIED: refused before, allowed after": 20
+   },
+   "everything, groups not declared": {
+    "CONFIRMED: allowed": 33,
+    "UNKNOWN, step-not-decided: a step exists": 13,
+    "UNKNOWN: allowed, no step": 16,
+    "UNKNOWN: refused, no step": 912,
+    "create-pod-as where the direct access is UNKNOWN: refused before, allowed after": 15,
+    "impersonate-service-account where the direct access is UNKNOWN: refused before, allowed after": 11
+   },
+   "one namespace not seen": {
+    "CONFIRMED: allowed": 63,
+    "DENIED, an account that nothing names in a namespace that only a binding names (deviation from B6): a step exists": 1,
+    "DENIED, step-not-decided: a step exists": 8,
+    "DENIED: refused, no step": 821,
+    "UNKNOWN, more steps open than are named: a step exists": 13,
+    "UNKNOWN: allowed, no step": 24,
+    "UNKNOWN: refused, no step": 528,
+    "create-pod-as where the direct access is DENIED: refused before, allowed after": 14,
+    "create-pod-as where the direct access is UNKNOWN: allowed before, allowed after": 3,
+    "create-pod-as where the direct access is UNKNOWN: refused before, allowed after": 8,
+    "impersonate-service-account where the direct access is DENIED: refused before, allowed after": 11,
+    "impersonate-service-account where the direct access is UNKNOWN: allowed before, allowed after": 2,
+    "impersonate-service-account where the direct access is UNKNOWN: refused before, allowed after": 4
+   },
+   "one namespace not seen, groups not declared": {
+    "CONFIRMED: allowed": 24,
+    "UNKNOWN, more steps open than are named: a step exists": 10,
+    "UNKNOWN, step-not-decided: a step exists": 8,
+    "UNKNOWN: allowed, no step": 24,
+    "UNKNOWN: refused, no step": 912,
+    "create-pod-as where the direct access is UNKNOWN: allowed before, allowed after": 1,
+    "create-pod-as where the direct access is UNKNOWN: refused before, allowed after": 11,
+    "impersonate-service-account where the direct access is UNKNOWN: refused before, allowed after": 10
+   }
+  },
+  "wrong": 0,
+  "deviations from B6": [
+   {
+    "sample": 81,
+    "source": "one namespace not seen",
+    "who": "system:serviceaccount:diff-a:worker",
+    "request": {
+     "verb": "get",
+     "group": "",
+     "resource": "secrets",
+     "sub": null,
+     "ns": "diff-a",
+     "name": "n"
+    },
+    "answer": [
+     "DENIED",
+     "-",
+     "-"
+    ],
+    "steps": [
+     [
+      "create-pod-as",
+      "system:serviceaccount:diff-b:default"
+     ],
+     [
+      "create-pod-as",
+      "system:serviceaccount:diff-b:reader"
+     ]
+    ]
+   }
+  ],
+  "real requests": 143276
+ },
+ "postgresql 16, 17, 18, 19": {
+  "seed": 20261223,
+  "wrong": 0,
+  "API: ADMIN_SELF_GRANT where the direct access is DENIED: refused before, allowed after": 662,
+  "API: ADMIN_SELF_GRANT where the direct access is UNKNOWN: refused before, allowed after": 30,
+  "API: DENIED to POTENTIAL": 8377,
+  "API: SET_ROLE where the direct access is DENIED: refused before, allowed after": 7715,
+  "API: SET_ROLE where the direct access is UNKNOWN: refused before, allowed after": 1684,
+  "API: UNKNOWN to POTENTIAL": 1714,
+  "API: still CONFIRMED": 91174,
+  "API: still DENIED": 212986,
+  "API: still UNKNOWN": 89780,
+  "questions": 404031,
+  "questions: CONFIRMED": 91174,
+  "questions: DENIED": 212986,
+  "questions: POTENTIAL": 10091,
+  "questions: UNKNOWN": 89780,
+  "samples asked as the API asks": 80,
+  "digest of the answers": "8cb740c965c1a5188d2ece3c25b0b7f62dbe722f65f0fea219cc072d833f3a10",
+  "digest of the questions": "28121ec134ea713cf4dbd59c4a25f93bd3ab57375534da7a968db9badf97d8f3"
+ },
+ "latency, alternating": {
+  "21cbe1eb": [
+   [
+    {
+     "analyzed": false,
+     "evaluationSeconds": {
+      "max": 0.038,
+      "p50": 0.01,
+      "p95": 0.023
+     },
+     "heapHeldByLoadMiB": 9,
+     "heapPeakMiB": {
+      "max": 226.426,
+      "p50": 197.908,
+      "p95": 224.795
+     },
+     "httpSeconds": {
+      "max": 0.374,
+      "p50": 0.204,
+      "p95": 0.285
+     },
+     "loadSeconds": {
+      "max": 0.261,
+      "p50": 0.178,
+      "p95": 0.233
+     },
+     "maxHeapMiB": 512,
+     "objects": 2812,
+     "outcomes": {
+      "CONFIRMED": 13,
+      "DENIED": 27
+     },
+     "processors": 4,
+     "questions": 40,
+     "relationships": 5096,
+     "size": "SMALL"
+    },
+    {
+     "analyzed": false,
+     "evaluationSeconds": {
+      "max": 0.168,
+      "p50": 0.12,
+      "p95": 0.153
+     },
+     "heapHeldByLoadMiB": 85,
+     "heapPeakMiB": {
+      "max": 460.901,
+      "p50": 386.901,
+      "p95": 428.401
+     },
+     "httpSeconds": {
+      "max": 2.698,
+      "p50": 2.409,
+      "p95": 2.669
+     },
+     "loadSeconds": {
+      "max": 2.544,
+      "p50": 2.264,
+      "p95": 2.463
+     },
+     "maxHeapMiB": 512,
+     "objects": 27560,
+     "outcomes": {
+      "CONFIRMED": 12,
+      "DENIED": 28
+     },
+     "processors": 4,
+     "questions": 40,
+     "relationships": 49980,
+     "size": "MEDIUM"
+    }
+   ],
+   [
+    {
+     "analyzed": false,
+     "evaluationSeconds": {
+      "max": 0.024,
+      "p50": 0.011,
+      "p95": 0.023
+     },
+     "heapHeldByLoadMiB": 9,
+     "heapPeakMiB": {
+      "max": 149.89,
+      "p50": 127.644,
+      "p95": 145.665
+     },
+     "httpSeconds": {
+      "max": 0.266,
+      "p50": 0.189,
+      "p95": 0.238
+     },
+     "loadSeconds": {
+      "max": 0.233,
+      "p50": 0.167,
+      "p95": 0.186
+     },
+     "maxHeapMiB": 512,
+     "objects": 2812,
+     "outcomes": {
+      "CONFIRMED": 13,
+      "DENIED": 27
+     },
+     "processors": 4,
+     "questions": 40,
+     "relationships": 5096,
+     "size": "SMALL"
+    },
+    {
+     "analyzed": false,
+     "evaluationSeconds": {
+      "max": 0.154,
+      "p50": 0.114,
+      "p95": 0.145
+     },
+     "heapHeldByLoadMiB": 85,
+     "heapPeakMiB": {
+      "max": 441.98,
+      "p50": 393.48,
+      "p95": 440.48
+     },
+     "httpSeconds": {
+      "max": 2.564,
+      "p50": 2.335,
+      "p95": 2.517
+     },
+     "loadSeconds": {
+      "max": 2.421,
+      "p50": 2.21,
+      "p95": 2.372
+     },
+     "maxHeapMiB": 512,
+     "objects": 27560,
+     "outcomes": {
+      "CONFIRMED": 12,
+      "DENIED": 28
+     },
+     "processors": 4,
+     "questions": 40,
+     "relationships": 49980,
+     "size": "MEDIUM"
+    }
+   ]
+  ],
+  "ec68bc44, without M2-11-b": [
+   [
+    {
+     "analyzed": false,
+     "evaluationSeconds": {
+      "max": 0.018,
+      "p50": 0.011,
+      "p95": 0.014
+     },
+     "heapHeldByLoadMiB": 9,
+     "heapPeakMiB": {
+      "max": 141.501,
+      "p50": 128.561,
+      "p95": 139.63
+     },
+     "httpSeconds": {
+      "max": 0.329,
+      "p50": 0.206,
+      "p95": 0.27
+     },
+     "loadSeconds": {
+      "max": 0.261,
+      "p50": 0.179,
+      "p95": 0.227
+     },
+     "maxHeapMiB": 512,
+     "objects": 2812,
+     "outcomes": {
+      "CONFIRMED": 13,
+      "DENIED": 27
+     },
+     "processors": 4,
+     "questions": 40,
+     "relationships": 5096,
+     "size": "SMALL"
+    },
+    {
+     "analyzed": false,
+     "evaluationSeconds": {
+      "max": 0.151,
+      "p50": 0.109,
+      "p95": 0.141
+     },
+     "heapHeldByLoadMiB": 85,
+     "heapPeakMiB": {
+      "max": 488.476,
+      "p50": 410.976,
+      "p95": 469.976
+     },
+     "httpSeconds": {
+      "max": 2.513,
+      "p50": 2.23,
+      "p95": 2.408
+     },
+     "loadSeconds": {
+      "max": 2.299,
+      "p50": 2.121,
+      "p95": 2.246
+     },
+     "maxHeapMiB": 512,
+     "objects": 27560,
+     "outcomes": {
+      "CONFIRMED": 12,
+      "DENIED": 28
+     },
+     "processors": 4,
+     "questions": 40,
+     "relationships": 49980,
+     "size": "MEDIUM"
+    }
+   ],
+   [
+    {
+     "analyzed": false,
+     "evaluationSeconds": {
+      "max": 0.024,
+      "p50": 0.01,
+      "p95": 0.019
+     },
+     "heapHeldByLoadMiB": 9,
+     "heapPeakMiB": {
+      "max": 158.363,
+      "p50": 132.644,
+      "p95": 149.627
+     },
+     "httpSeconds": {
+      "max": 0.282,
+      "p50": 0.2,
+      "p95": 0.258
+     },
+     "loadSeconds": {
+      "max": 0.227,
+      "p50": 0.172,
+      "p95": 0.214
+     },
+     "maxHeapMiB": 512,
+     "objects": 2812,
+     "outcomes": {
+      "CONFIRMED": 13,
+      "DENIED": 27
+     },
+     "processors": 4,
+     "questions": 40,
+     "relationships": 5096,
+     "size": "SMALL"
+    },
+    {
+     "analyzed": false,
+     "evaluationSeconds": {
+      "max": 0.164,
+      "p50": 0.112,
+      "p95": 0.149
+     },
+     "heapHeldByLoadMiB": 85,
+     "heapPeakMiB": {
+      "max": 507.489,
+      "p50": 420.989,
+      "p95": 467.489
+     },
+     "httpSeconds": {
+      "max": 2.595,
+      "p50": 2.396,
+      "p95": 2.555
+     },
+     "loadSeconds": {
+      "max": 2.426,
+      "p50": 2.224,
+      "p95": 2.39
+     },
+     "maxHeapMiB": 512,
+     "objects": 27560,
+     "outcomes": {
+      "CONFIRMED": 12,
+      "DENIED": 28
+     },
+     "processors": 4,
+     "questions": 40,
+     "relationships": 49980,
+     "size": "MEDIUM"
+    }
+   ]
+  ]
+ },
+ "faults": {
+  "kubernetes": {
+   "nothing": 0,
+   "only the direct access is asked": 39,
+   "the declared groups do not reach the search for a step": 376,
+   "the direct access beside a step forgets the declared groups": 16,
+   "another subject is asked about": 1050,
+   "pods created anywhere": 9,
+   "no step by impersonation": 9
+  },
+  "postgresql": {
+   "nothing": 0,
+   "only the direct access is asked": 1744,
+   "another role is asked about": 193809,
+   "SET ROLE by any membership": 6580,
+   "no ADMIN step at all": 240
+  }
+ }
+}

@@ -136,7 +136,8 @@ class ConnectorAuthorizationIT {
     static final String GENERIC = "generic-ci";
 
     static final LocalIssuer ISSUER = new LocalIssuer();
-    static final PlatformTestDatabase DB = PlatformTestDatabase.shared();
+    /** Not the shared one: these cores publish, by their own policies, every received run they find (ADR-047). */
+    static final PlatformTestDatabase DB = PlatformTestDatabase.dedicated();
     static final Path PKI_DIRECTORY;
     static final TestServicePki PKI;
     static final Store SERVER;
@@ -168,6 +169,7 @@ class ConnectorAuthorizationIT {
     @AfterAll
     void stopCores() throws IOException {
         cores.forEach(ConfigurableApplicationContext::close);
+        DB.close();
         ISSUER.close();
         try (Stream<Path> files = Files.walk(PKI_DIRECTORY)) {
             for (Path file : files.sorted(Comparator.reverseOrder()).toList()) {
@@ -188,12 +190,12 @@ class ConnectorAuthorizationIT {
             String source = "k8s-equiv";
             Run first = run(source).observe(ALPHA, "a1", "a2").observe(BETA, "b1").observe(Partition.CLUSTER, "c1")
                     .bind(ALPHA, "a1", "c1");
-            first.deliver(baseline, CLIENT, 201, "PUBLISHED");
+            first.deliver(baseline, CLIENT, 200, "PUBLISHED");
             // Equal boundary, equal cluster. alpha: a2 gone. beta: b1 gone, but beta's roles were read fuzzily.
             // The binding a1 -> c1 is gone, but resolved bindings are always fuzzy.
             Run second = run(source).observe(ALPHA, "a1").observe(Partition.CLUSTER, "c1")
                     .consistency(BETA, ROLE, ConsistencyClass.FUZZY);
-            second.deliver(baseline, CLIENT, 201, "PUBLISHED");
+            second.deliver(baseline, CLIENT, 200, "PUBLISHED");
 
             assertThat(presence(source)).isEqualTo("a1:OBSERVED,a2:NOT_OBSERVED_IN_COMPLETE_RUN,b1:OBSERVED,c1:OBSERVED");
             assertThat(relationships(source)).isEqualTo("a1>c1:OBSERVED");
@@ -211,12 +213,12 @@ class ConnectorAuthorizationIT {
         @DisplayName("Another namespace set, or a missing covered namespace, concludes nothing")
         void namespaceSetsAreNeverEquivalent() throws Exception {
             String source = "k8s-namespaces";
-            run(source).observe(ALPHA, "a1").observe(BETA, "b1").deliver(baseline, CLIENT, 201, "PUBLISHED");
+            run(source).observe(ALPHA, "a1").observe(BETA, "b1").deliver(baseline, CLIENT, 200, "PUBLISHED");
             // A narrower boundary (beta dropped) that sees nothing in alpha: not equivalent.
-            run(source).partitions(Partition.CLUSTER, ALPHA).deliver(baseline, CLIENT, 201, "PUBLISHED");
+            run(source).partitions(Partition.CLUSTER, ALPHA).deliver(baseline, CLIENT, 200, "PUBLISHED");
             assertThat(presence(source)).isEqualTo("a1:OBSERVED,b1:OBSERVED");
             // The original boundary, but alpha was not found (404): failed entry, partial run, no conclusion.
-            run(source).observe(BETA, "b1").fail(ALPHA).deliver(baseline, CLIENT, 201, "PUBLISHED");
+            run(source).observe(BETA, "b1").fail(ALPHA).deliver(baseline, CLIENT, 200, "PUBLISHED");
             assertThat(presence(source)).isEqualTo("a1:OBSERVED,b1:OBSERVED");
             assertThat(sql("SELECT outcome FROM identivyr.observation_run WHERE source_system = '" + source
                     + "' ORDER BY received_at DESC LIMIT 1")).isEqualTo("PARTIAL");
@@ -226,7 +228,7 @@ class ConnectorAuthorizationIT {
         @DisplayName("R02: a source stays bound to its cluster; re-pinning it to another cluster is refused, history kept")
         void aSourceStaysBoundToItsCluster() throws Exception {
             String source = "k8s-identity";
-            run(source).observe(ALPHA, "a1").deliver(baseline, CLIENT, 201, "PUBLISHED");
+            run(source).observe(ALPHA, "a1").deliver(baseline, CLIENT, 200, "PUBLISHED");
             String versions = sql("SELECT count(*) FROM identivyr.source_object_version v JOIN identivyr.source_object o"
                     + " USING (object_id) WHERE o.source_system = '" + source + "'");
             // The policy is changed to pin the same logical source to another cluster.
@@ -258,7 +260,7 @@ class ConnectorAuthorizationIT {
         @DisplayName("R02: an unpinned connector type still cannot move its source to another identity")
         void unpinnedSourcesAreBoundByTheirHistory() throws Exception {
             String source = "generic-unpinned";
-            run(source).connectorType(GENERIC).observe(ALPHA, "g1").deliver(baseline, CLIENT, 201, "PUBLISHED");
+            run(source).connectorType(GENERIC).observe(ALPHA, "g1").deliver(baseline, CLIENT, 200, "PUBLISHED");
             Run changed = run(source).connectorType(GENERIC).observe(ALPHA, "g2").identity(CLUSTER_B);
             changed.deliver(baseline, CLIENT, 403, "source-identity-changed");
             assertThat(rejection(changed)).isEqualTo("REJECTED:SOURCE_IDENTITY_CHANGED:" + CLUSTER_B + ":" + CLUSTER_A + ":none");
@@ -266,17 +268,17 @@ class ConnectorAuthorizationIT {
             Run absent = run(source).connectorType(GENERIC).observe(ALPHA, "g2").identity(null);
             absent.deliver(baseline, CLIENT, 403, "source-identity-changed");
             assertThat(rejection(absent)).isEqualTo("REJECTED:SOURCE_IDENTITY_ABSENT:none:" + CLUSTER_A + ":none");
-            run(source).connectorType(GENERIC).observe(ALPHA, "g1").deliver(baseline, CLIENT, 201, "PUBLISHED");
+            run(source).connectorType(GENERIC).observe(ALPHA, "g1").deliver(baseline, CLIENT, 200, "PUBLISHED");
             assertThat(presence(source)).isEqualTo("g1:OBSERVED");
         }
 
         @Test
         @DisplayName("R02: two independently configured clusters keep separate inventories")
         void independentClustersKeepSeparateInventories() throws Exception {
-            run("k8s-cluster-a").observe(ALPHA, "same-name").deliver(baseline, CLIENT, 201, "PUBLISHED");
-            run("k8s-cluster-b").identity(CLUSTER_B).observe(ALPHA, "same-name", "b-only").deliver(baseline, CLIENT, 201,
+            run("k8s-cluster-a").observe(ALPHA, "same-name").deliver(baseline, CLIENT, 200, "PUBLISHED");
+            run("k8s-cluster-b").identity(CLUSTER_B).observe(ALPHA, "same-name", "b-only").deliver(baseline, CLIENT, 200,
                     "PUBLISHED");
-            run("k8s-cluster-a").deliver(baseline, CLIENT, 201, "PUBLISHED");
+            run("k8s-cluster-a").deliver(baseline, CLIENT, 200, "PUBLISHED");
             assertThat(presence("k8s-cluster-a")).isEqualTo("same-name:NOT_OBSERVED_IN_COMPLETE_RUN");
             assertThat(presence("k8s-cluster-b")).isEqualTo("b-only:OBSERVED,same-name:OBSERVED");
             assertThat(sql("SELECT string_agg(source_system || '=' || source_identity, ',' ORDER BY source_system)"
@@ -298,7 +300,8 @@ class ConnectorAuthorizationIT {
                     + " '0.0.1', '" + READ_PLANE + "', 'FULL', '[{\"kind\":\"object\",\"type\":\"k8s.role\"}]', now(), now(),"
                     + " now(), sha256('x'), 'PUBLISHED', 'COMPLETE', 'POINT_IN_TIME', 0, 1, 0, now(), now(), sha256('y'))");
             String observation = java.util.UUID.randomUUID().toString();
-            DB.superuser("INSERT INTO identivyr.observation_batch VALUES ('" + legacy + "', 0, sha256('b'), 1, 0, now());"
+            // Since V8 a closed run takes no batch: written as if before it, without the triggers.
+            DB.superuser("SET session_replication_role = replica; INSERT INTO identivyr.observation_batch VALUES ('" + legacy + "', 0, sha256('b'), 1, 0, now());"
                     + " INSERT INTO identivyr.object_observation (observation_id, run_id, sequence, source_system, object_type,"
                     + " native_id, facts, facts_digest, locator, observed_at, uncertainties) VALUES ('" + observation + "', '"
                     + legacy + "', 0, '" + source + "', 'k8s.role', 'old', '{}', sha256('{}'), 'k8s:legacy', now(), '{}');"
@@ -308,7 +311,7 @@ class ConnectorAuthorizationIT {
                     + legacy + "', 1);"
                     + " INSERT INTO identivyr.source_object_version SELECT object_id, 1, '{}', sha256('{}'), '" + legacy + "', '"
                     + observation + "', now(), now() FROM identivyr.source_object WHERE source_system = '" + source + "'");
-            run(source).deliver(baseline, CLIENT, 201, "PUBLISHED");
+            run(source).deliver(baseline, CLIENT, 200, "PUBLISHED");
             assertThat(presence(source)).isEqualTo("old:OBSERVED");
             assertThat(sql("SELECT coalesce(boundary::text, 'none') || ' ' || coalesce(partition, 'none') FROM identivyr.observation_run r"
                     + " JOIN identivyr.source_object o ON o.last_run_id = r.run_id WHERE o.native_id = 'old' AND o.source_system = '"
@@ -359,7 +362,7 @@ class ConnectorAuthorizationIT {
         void joinsCannotClaimSnapshotConsistency() throws Exception {
             String source = "k8s-joins";
             run(source).observe(ALPHA, "a1").observe(Partition.CLUSTER, "c1").bind(ALPHA, "a1", "c1")
-                    .deliver(baseline, CLIENT, 201, "PUBLISHED");
+                    .deliver(baseline, CLIENT, 200, "PUBLISHED");
             // Within the instance's grants and authorized classes, but k8s.binds-role joins two lists.
             run(source).observe(ALPHA, "a1").observe(Partition.CLUSTER, "c1")
                     .consistency(ALPHA, BINDS_ROLE, ConsistencyClass.POINT_IN_TIME)
@@ -371,7 +374,7 @@ class ConnectorAuthorizationIT {
             abandon(source);
             assertThat(relationships(source)).isEqualTo("a1>c1:OBSERVED");
             // The same run, honestly fuzzy: published, and the join is not concluded absent.
-            run(source).observe(ALPHA, "a1").observe(Partition.CLUSTER, "c1").deliver(baseline, CLIENT, 201, "PUBLISHED");
+            run(source).observe(ALPHA, "a1").observe(Partition.CLUSTER, "c1").deliver(baseline, CLIENT, 200, "PUBLISHED");
             assertThat(relationships(source)).isEqualTo("a1>c1:OBSERVED");
         }
 
@@ -381,7 +384,7 @@ class ConnectorAuthorizationIT {
             String source = "k8s-pinned";
             run(source).observe(ALPHA, "a1").identity(CLUSTER_B).deliver(baseline, CLIENT, 403, "source-identity-mismatch");
             run(source).observe(ALPHA, "a1").identity(null).deliver(baseline, CLIENT, 403, "source-identity-mismatch");
-            run(source).observe(ALPHA, "a1").deliver(baseline, CLIENT, 201, "PUBLISHED");
+            run(source).observe(ALPHA, "a1").deliver(baseline, CLIENT, 200, "PUBLISHED");
             assertThat(presence(source)).isEqualTo("a1:OBSERVED");
         }
 
@@ -407,7 +410,7 @@ class ConnectorAuthorizationIT {
             assertThat(sql("SELECT outcome FROM identivyr.observation_run WHERE run_id = '" + failed.id + "'")).isEqualTo("FAILED");
             assertThat(presence(source)).isEqualTo(published);
             // The source is not blocked: the next run starts at once.
-            run(source).observe(ALPHA, "a1").deliver(baseline, CLIENT, 201, "PUBLISHED");
+            run(source).observe(ALPHA, "a1").deliver(baseline, CLIENT, 200, "PUBLISHED");
         }
     }
 
@@ -505,8 +508,7 @@ class ConnectorAuthorizationIT {
             }
             assertThat(status(run)).isEqualTo("OPEN");
             // Back under the original policy, the same completion is accepted: nothing was half-published.
-            assertResponse(put(CLIENT, baseline, RUNS + "/" + run.id + "/completion", json(run.completion())), 201,
-                    "{\"status\":\"PUBLISHED\"}");
+            assertResponse(settled(baseline, CLIENT, run), 200, "{\"status\":\"PUBLISHED\"}");
             assertThat(presence(source)).isEqualTo("a1:OBSERVED");
         }
 
@@ -515,7 +517,7 @@ class ConnectorAuthorizationIT {
         void duplicatesAfterRevocation() throws Exception {
             String source = "k8s-dupes";
             Run run = run(source).observe(ALPHA, "a1");
-            run.deliver(baseline, CLIENT, 201, "PUBLISHED");
+            run.deliver(baseline, CLIENT, 200, "PUBLISHED");
             assertResponse(put(CLIENT, baseline, RUNS + "/" + run.id + "/completion", json(run.completion())), 200,
                     "{\"status\":\"PUBLISHED\"}");
             try (Core changed = core(policiesExcept(source), List.of())) {
@@ -581,7 +583,7 @@ class ConnectorAuthorizationIT {
         @DisplayName("An identity mismatch closes the run REJECTED before the 403: recorded, nothing published, source free, binding kept")
         void identityMismatchIsRecordedAsRejected() throws Exception {
             String source = "k8s-rejected";
-            run(source).observe(ALPHA, "a1").deliver(baseline, CLIENT, 201, "PUBLISHED");
+            run(source).observe(ALPHA, "a1").deliver(baseline, CLIENT, 200, "PUBLISHED");
             String versions = versions(source);
             Run rejected = run(source).observe(ALPHA, "a1").observe(BETA, "b1").identity(CLUSTER_B);
             rejected.deliver(baseline, CLIENT, 403, "source-identity-mismatch");
@@ -599,7 +601,7 @@ class ConnectorAuthorizationIT {
             assertThat(sql("SELECT count(*) FROM identivyr.object_observation WHERE run_id = '" + rejected.id + "'")).isEqualTo("2");
             // A rejection never binds the source or changes its identity; the source is free at once.
             assertThat(binding(source)).isEqualTo(CLUSTER_A);
-            run(source).observe(ALPHA, "a1").observe(BETA, "b1").deliver(baseline, CLIENT, 201, "PUBLISHED");
+            run(source).observe(ALPHA, "a1").observe(BETA, "b1").deliver(baseline, CLIENT, 200, "PUBLISHED");
             assertThat(presence(source)).isEqualTo("a1:OBSERVED,b1:OBSERVED");
             assertThat(binding(source)).isEqualTo(CLUSTER_A);
         }
@@ -720,7 +722,7 @@ class ConnectorAuthorizationIT {
             assertResponse(complete(baseline, stale), 409, RUN_CLOSED);
             assertThat(published(stale)).isEqualTo("0:0:0:0");
             assertThat(sql("SELECT count(*) FROM identivyr.object_observation WHERE run_id = '" + stale.id + "'")).isEqualTo("1");
-            assertResponse(complete(baseline, next), 201, "{\"status\":\"PUBLISHED\"}");
+            assertResponse(settled(baseline, CLIENT, next), 200, "{\"status\":\"PUBLISHED\"}");
             assertThat(presence(source)).isEqualTo("a1:OBSERVED");
         }
 
@@ -728,7 +730,7 @@ class ConnectorAuthorizationIT {
         @DisplayName("Explicit abandonment: ABANDONED (EXPLICIT) and its ledger event commit together; nothing published; terminal")
         void explicitAbandonment() throws Exception {
             String source = "k8s-explicit";
-            run(source).observe(ALPHA, "a1").deliver(baseline, CLIENT, 201, "PUBLISHED");
+            run(source).observe(ALPHA, "a1").deliver(baseline, CLIENT, 200, "PUBLISHED");
             Run open = run(source).observe(ALPHA, "a1").observe(BETA, "b1");
             open.openAndSend(baseline, CLIENT);
             long head = ledgerHead();
@@ -762,7 +764,7 @@ class ConnectorAuthorizationIT {
                     .isEqualTo("FAILURE:{\"result\":\"run-closed\",\"status\":\"ABANDONED\"}");
             assertThat(abandonAsAdmin(baseline, RunId.random().toString(), ISSUER.adminToken(), Map.of()).statusCode()).isEqualTo(404);
             assertThat(abandonAsAdmin(baseline, "not-a-run", ISSUER.adminToken(), Map.of()).statusCode()).isEqualTo(400);
-            run(source).observe(ALPHA, "a1").observe(BETA, "b1").deliver(baseline, CLIENT, 201, "PUBLISHED");
+            run(source).observe(ALPHA, "a1").observe(BETA, "b1").deliver(baseline, CLIENT, 200, "PUBLISHED");
         }
 
         @Test
@@ -878,11 +880,11 @@ class ConnectorAuthorizationIT {
                         : "abandon:" + abandonAsAdmin(baseline, run.id.toString(), token, Map.of()).statusCode());
                 String successes = sql("SELECT count(*) FROM identivyr.ledger_event WHERE event_type = 'admin.observation_run.abandon'"
                         + " AND outcome = 'SUCCESS' AND target_id = '" + run.id + "'");
-                if (status(run).equals("PUBLISHED")) {
-                    assertThat(results).containsExactlyInAnyOrder("complete:201", "abandon:409");
+                if (!status(run).equals("ABANDONED")) {
+                    assertThat(results).containsExactlyInAnyOrder("complete:202", "abandon:409");
+                    assertResponse(settled(baseline, CLIENT, run), 200, "{\"status\":\"PUBLISHED\"}");
                     assertThat(successes).isEqualTo("0");
                 } else {
-                    assertThat(status(run)).isEqualTo("ABANDONED");
                     assertThat(results).containsExactlyInAnyOrder("complete:409", "abandon:200");
                     assertThat(successes).isEqualTo("1");
                     assertThat(published(run)).isEqualTo("0:0:0:0");
@@ -894,7 +896,7 @@ class ConnectorAuthorizationIT {
         @DisplayName("Database guards: closed runs never change, every abandonment has a reason, only a published run publishes")
         void databaseGuards() throws Exception {
             String source = "k8s-lifecycle-db";
-            run(source).observe(ALPHA, "a0").deliver(baseline, CLIENT, 201, "PUBLISHED");
+            run(source).observe(ALPHA, "a0").deliver(baseline, CLIENT, 200, "PUBLISHED");
             Run rejected = run(source).observe(ALPHA, "a0").identity(CLUSTER_B);
             rejected.deliver(baseline, CLIENT, 403, "source-identity-mismatch");
             Run open = run(source).observe(ALPHA, "a0");
@@ -962,7 +964,7 @@ class ConnectorAuthorizationIT {
 
             // Refused by the binding: unpinned, bound by a published run, the run reported none.
             String boundSource = "generic-absent-bound";
-            run(boundSource).connectorType(GENERIC).observe(ALPHA, "g1").deliver(baseline, CLIENT, 201, "PUBLISHED");
+            run(boundSource).connectorType(GENERIC).observe(ALPHA, "g1").deliver(baseline, CLIENT, 200, "PUBLISHED");
             Run byBinding = run(boundSource).connectorType(GENERIC).observe(ALPHA, "g2").identity(null);
             byBinding.deliver(baseline, CLIENT, 403, "source-identity-changed");
             assertThat(basis(byBinding)).isEqualTo("SOURCE_BINDING");
@@ -1090,7 +1092,7 @@ class ConnectorAuthorizationIT {
         void publicationGuardsCoverEveryRunReference() throws Exception {
             String source = "k8s-publish-guard";
             Run published = run(source).observe(ALPHA, "a1").observe(Partition.CLUSTER, "uid-1").bind(ALPHA, "a1", "uid-1");
-            published.deliver(baseline, CLIENT, 201, "PUBLISHED");
+            published.deliver(baseline, CLIENT, 200, "PUBLISHED");
             Run rejected = run(source).observe(ALPHA, "a1").identity(CLUSTER_B);
             rejected.deliver(baseline, CLIENT, 403, "source-identity-mismatch");
             Run open = run(source).observe(ALPHA, "a1");
@@ -1165,17 +1167,17 @@ class ConnectorAuthorizationIT {
         void recreatedEndpointsAndUnknownApplicability() throws Exception {
             String source = "k8s-recreated";
             run(source).observe(ALPHA, "a1").observe(Partition.CLUSTER, "uid-1").bind(ALPHA, "a1", "uid-1")
-                    .deliver(baseline, CLIENT, 201, "PUBLISHED");
+                    .deliver(baseline, CLIENT, 200, "PUBLISHED");
             // Same name, new UID: the binding now resolves to uid-2.
             run(source).observe(ALPHA, "a1").observe(Partition.CLUSTER, "uid-2").bind(ALPHA, "a1", "uid-2")
-                    .deliver(baseline, CLIENT, 201, "PUBLISHED");
+                    .deliver(baseline, CLIENT, 200, "PUBLISHED");
             assertThat(presence(source)).isEqualTo("a1:OBSERVED,uid-1:NOT_OBSERVED_IN_COMPLETE_RUN,uid-2:OBSERVED");
             // Presence alone: both links still OBSERVED (a fuzzy join is never retired by absence).
             assertThat(relationships(source)).isEqualTo("a1>uid-1:OBSERVED,a1>uid-2:OBSERVED");
             assertThat(applicability(source)).isEqualTo("a1>uid-1:ENDPOINT_NOT_OBSERVED:false,"
                     + "a1>uid-2:OBSERVED_IN_LATEST_COVERING_RUN:true");
             // The bindings of alpha cannot be read this time: what they resolve to now is unknown.
-            run(source).observe(Partition.CLUSTER, "uid-2").fail(ALPHA).deliver(baseline, CLIENT, 201, "PUBLISHED");
+            run(source).observe(Partition.CLUSTER, "uid-2").fail(ALPHA).deliver(baseline, CLIENT, 200, "PUBLISHED");
             assertThat(applicability(source)).isEqualTo("a1>uid-1:ENDPOINT_NOT_OBSERVED:false,"
                     + "a1>uid-2:APPLICABILITY_UNKNOWN:false");
             // Nothing was deleted: every positive observation of both links is kept.
@@ -1460,7 +1462,7 @@ class ConnectorAuthorizationIT {
         /** Delivers the whole run; the completion must answer {@code status} with this status or error code. */
         void deliver(Core core, Store peer, int status, String code) throws Exception {
             openAndSend(core, peer);
-            var response = put(peer, core, RUNS + "/" + id + "/completion", json(completion()));
+            var response = settled(core, peer, this);
             assertResponse(response, status, status < 300 ? "{\"status\":\"" + code + "\"}" : "{\"error\":\"" + code + "\"}");
         }
     }
@@ -1501,7 +1503,7 @@ class ConnectorAuthorizationIT {
         void refusedRequestsLeaveTheProjectionUnchanged() throws Exception {
             String source = "k8s-projection";
             run(source).observe(ALPHA, "a1").observe(BETA, "b1").bind(ALPHA, "a1", "admin")
-                    .deliver(baseline, CLIENT, 201, "PUBLISHED");
+                    .deliver(baseline, CLIENT, 200, "PUBLISHED");
             JdbcCurrentStateProjection projection = baseline.context().getBean(JdbcCurrentStateProjection.class);
             Instant at = Instant.now();
             String before = projectionOf(projection, source, at);
@@ -1566,6 +1568,7 @@ class ConnectorAuthorizationIT {
         Map<String, Object> p = new LinkedHashMap<>();
         p.put("spring.datasource.url", DB.jdbcUrl());
         p.put("spring.datasource.password", DB.appPassword());
+        p.put("spring.datasource.hikari.data-source-properties.sslrootcert", PlatformTestDatabase.CERTIFICATE.file().toString());
         p.put("identivyr.security.admin-oidc.issuer-uri", ISSUER.issuer());
         p.put("identivyr.security.admin-oidc.jwk-set-uri", ISSUER.jwkSetUri());
         p.put("server.port", "0");
@@ -1580,6 +1583,9 @@ class ConnectorAuthorizationIT {
         p.put(i + "truststore", PKI.truststore().path().toString());
         p.put(i + "truststore-password", PKI.truststore().passwordText());
         p.put(i + "abandon-open-runs-after", "1h");
+        // Several cores with different policies share this database, which a deployment must not have (ADR-047):
+        // each publishes what it received, woken by its own receipts, and does not look for the others' runs.
+        p.put("identivyr.observation-publication.poll-interval", "1m");
         int client = 0;
         for (var entry : List.of(Map.entry(READ_PLANE, readPlane), Map.entry(OTHER_READ_PLANE, other))) {
             if (entry.getValue().isEmpty()) {
@@ -1664,6 +1670,18 @@ class ConnectorAuthorizationIT {
 
     static long ledgerHead() {
         return Long.parseLong(sql("SELECT last_sequence FROM identivyr.ledger_head"));
+    }
+
+    /** Sends the completion, and again while the answer is "received", as the read plane does. */
+    HttpResponse<String> settled(Core core, Store peer, Run run) throws IOException, InterruptedException {
+        for (int i = 0; i < 400; i++) {
+            HttpResponse<String> response = put(peer, core, RUNS + "/" + run.id + "/completion", json(run.completion()));
+            if (response.statusCode() != 202) {
+                return response;
+            }
+            Thread.sleep(50);
+        }
+        throw new AssertionError("run " + run.id + " stays received");
     }
 
     HttpResponse<String> complete(Core core, Run run) throws IOException, InterruptedException {

@@ -28,6 +28,7 @@ import datetime as dt
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -44,10 +45,10 @@ TRIVY = os.environ.get("TRIVY_BIN")
 TRIVY_ENV = {**os.environ, "TRIVY_DISABLE_VEX_NOTICE": "true"}
 FINDINGS = 3  # exit code of scan-images.sh's gate scan and of reconcile for uncovered findings
 
-# The deployed PostgreSQL image, and another official image of the same release that is never deployed
-# here. The second one is a fixed digest that Trivy reports OS and Go findings for, so the live cases always
+# The deployed PostgreSQL image, built from infra/postgresql-image (the live cases need it built: in CI
+# scan-images.sh has just done it), and an official image of the same release that is never deployed here. The second one is a fixed digest that Trivy reports OS and Go findings for, so the live cases always
 # have both kinds of finding to work on, also when the deployed image has none.
-POSTGRES = re.search(r"image:\s*(postgres:\S+@sha256:[0-9a-f]{64})", COMPOSE.read_text(encoding="utf-8")).group(1)
+POSTGRES = re.search(r"^POSTGRESQL_IMAGE=(\S+)$", (ADMIN_PLANE / "built-images.env").read_text(encoding="utf-8"), re.MULTILINE).group(1)
 OTHER_IMAGE = os.environ.get(
     "IDV_NEW_IMAGE",
     "postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328")
@@ -163,9 +164,9 @@ def metadata(image, os_name="linux", architecture="amd64", variant=None):
     """As Trivy writes it. The image id is the index digest, as for an image in a local Docker engine: the
     same for every platform."""
     config = {"os": os_name, "architecture": architecture, **({"variant": variant} if variant else {})}
-    digest = image.split("@")[1]
-    return {"ImageID": digest, "DiffIDs": ["sha256:" + ("1" if architecture == "amd64" else "2") * 64],
-            "RepoDigests": [image.split(":")[0] + "@" + digest], "ImageConfig": config}
+    digest = image.partition("@")[2]  # empty for an image built here, which no registry has
+    return {"ImageID": digest or "sha256:" + "5" * 64, "DiffIDs": ["sha256:" + ("1" if architecture == "amd64" else "2") * 64],
+            "RepoDigests": [image.split(":")[0] + "@" + digest] if digest else [], "ImageConfig": config}
 
 
 def arm64(findings):
@@ -473,6 +474,12 @@ class RepositoryRegisterTest(Workspace):
             self.skipTest("the register has expired: nothing can be generated from it")
         return document
 
+    def test_the_built_postgresql_image_can_have_no_exception(self):
+        self.assertIn(POSTGRES, IMAGES)
+        result = tool("validate", *self.files(register(POSTGRES, {TOOL1}), IMAGES))
+        self.assertEqual(1, result.returncode)
+        self.assertIn("must be a full reference pinned by digest", result.stderr)
+
     def test_every_postgresql_exception_is_bound_to_the_approved_platform(self):
         groups = [g for g in repository_register()["groups"] if g["image"].startswith("postgres:")]
         self.assertEqual(["linux/amd64"] * len(groups), [g.get("platform") for g in groups])
@@ -508,15 +515,20 @@ class RepositoryRegisterTest(Workspace):
                     self.assertNotIn("only]", text)
 
     def test_a_digest_change_without_reassessment_fails_validation(self):
-        document, compose_text = repository_register(), COMPOSE.read_text(encoding="utf-8")
-        images = {g["image"] for g in document["groups"]}
-        self.assertTrue(images)
-        for image in sorted(images):
+        # On every image compose.yaml pins, with a test register: the repository's own may be empty.
+        compose_text = COMPOSE.read_text(encoding="utf-8")
+        pinned = {image for image in IMAGES if "@sha256:" in image}
+        self.assertTrue(pinned)
+        self.assertLessEqual({g["image"] for g in repository_register()["groups"]}, pinned)
+        for image in sorted(pinned):
             with self.subTest(image=image):
-                self.assertIn(image, compose_text)
+                exceptions = self.dir / "exceptions.json"
+                exceptions.write_text(json.dumps(register(image, {TOOL1})), encoding="utf-8")
+                result = tool("validate", "--file", exceptions)
+                self.assertEqual(0, result.returncode, result.stderr)
                 compose = self.dir / "compose-new-digest.yaml"
                 compose.write_text(compose_text.replace(image, image[:-64] + "c" * 64), encoding="utf-8")
-                result = tool("validate", "--compose", compose, "--allow-proposed")
+                result = tool("validate", "--file", exceptions, "--compose", compose)
                 self.assertEqual(1, result.returncode)
                 self.assertIn(f"{image} is not an image of compose.yaml", result.stderr)
 
@@ -688,11 +700,19 @@ class LivePlatformTest(Workspace):
         (self.dir / EVIDENCE).write_text("# Test\n", encoding="utf-8")
         (plane / "image-exceptions.json").write_text(json.dumps(self.document), encoding="utf-8")
         (plane / "compose.yaml").write_text(f"services:\n  db:\n    image: {OTHER_IMAGE}\n", encoding="utf-8")
+        # The exceptions above were made from the database that is there now: a newer one could have other findings. The
+        # script's own download is tested in test_scan_gate.py.
+        trivy = self.dir / "trivy"
+        trivy.write_text(f"""#!/usr/bin/env bash
+if [[ "$1" == clean || " $* " == *" --download-db-only "* ]]; then exit 0; fi
+exec {shlex.quote(TRIVY)} "$@"
+""", encoding="utf-8", newline="\n")
+        trivy.chmod(0o755)
         for platform, failing in zip(self.PLATFORMS, (0, 1)):
             with self.subTest(platform=platform):
-                env = {**TRIVY_ENV, "TRIVY_PLATFORM": platform, "TRIVY_IMAGE_SRC": "remote", "TRIVY_SKIP_DB_UPDATE": "true",
+                env = {**TRIVY_ENV, "TRIVY_PLATFORM": platform, "TRIVY_IMAGE_SRC": "remote",
                        "TRIVY_SKIP_JAVA_DB_UPDATE": "true", "IDV_EXCEPTIONS_MODE": "accepted-only"}
-                result = subprocess.run(["bash", str(plane / "scan-images.sh"), TRIVY, str(self.dir / "reports")],
+                result = subprocess.run(["bash", str(plane / "scan-images.sh"), str(trivy), str(self.dir / "reports")],
                                         capture_output=True, text=True, env=env)
                 self.assertEqual(failing, result.returncode, result.stdout + result.stderr)
                 self.assertIn(f"Scan result: 0 operational failure(s); {failing} image(s) failing the gate on findings", result.stdout)

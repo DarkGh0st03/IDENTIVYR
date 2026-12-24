@@ -1,0 +1,946 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:identivyr:access-evaluation:1",
+  "title": "access-evaluation/1",
+  "description": "The answer to one access question (M2-11, ADR-056). A refusal is another document, access-refusal/1.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "question",
+    "layer",
+    "outcome",
+    "currency",
+    "definitive",
+    "conditionalOn",
+    "reasons",
+    "provenance",
+    "digests",
+    "limits"
+  ],
+  "properties": {
+    "format": {
+      "const": "access-evaluation/1"
+    },
+    "question": {
+      "$ref": "#/$defs/question"
+    },
+    "association": {
+      "$ref": "#/$defs/association",
+      "description": "Only for a question about a person: the outcome speaks of this account, by this association."
+    },
+    "layer": {
+      "enum": [
+        "L1",
+        "L2",
+        "L3",
+        "L4"
+      ]
+    },
+    "outcome": {
+      "enum": [
+        "CONFIRMED",
+        "DENIED",
+        "POTENTIAL",
+        "UNKNOWN"
+      ]
+    },
+    "currency": {
+      "enum": [
+        "CONTEMPORARY",
+        "UNCERTAIN",
+        null
+      ]
+    },
+    "definitive": {
+      "type": "boolean",
+      "description": "The only field that allows using the outcome as an established fact, together with the layer."
+    },
+    "conditionalOn": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "Hypotheses of the question the outcome depends on; their values are in provenance.assumptions."
+    },
+    "reasons": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/reason"
+      },
+      "description": "Why a decided outcome is not contemporary, or why nothing was decided."
+    },
+    "path": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/step"
+      }
+    },
+    "coverage": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/coverageEntry"
+      }
+    },
+    "residualConditions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/reason"
+      },
+      "description": "UNKNOWN: what would decide, if known. POTENTIAL: what must still hold."
+    },
+    "directAccess": {
+      "$ref": "#/$defs/directAccess",
+      "description": "Only for a POTENTIAL: what is known of the access without the step. DENIED: it does not exist now, as far as that answer goes. UNKNOWN: it may exist already."
+    },
+    "provenance": {
+      "$ref": "#/$defs/provenance"
+    },
+    "digests": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "question",
+        "semantic",
+        "content",
+        "context"
+      ],
+      "properties": {
+        "question": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "semantic": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "content": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "context": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "limits": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    }
+  },
+  "oneOf": [
+    {
+      "required": [
+        "path"
+      ],
+      "properties": {
+        "outcome": {
+          "const": "CONFIRMED"
+        },
+        "currency": {
+          "enum": [
+            "CONTEMPORARY",
+            "UNCERTAIN"
+          ]
+        },
+        "coverage": false,
+        "residualConditions": false,
+        "directAccess": false
+      }
+    },
+    {
+      "required": [
+        "coverage"
+      ],
+      "properties": {
+        "outcome": {
+          "const": "DENIED"
+        },
+        "currency": {
+          "enum": [
+            "CONTEMPORARY",
+            "UNCERTAIN"
+          ]
+        },
+        "path": false,
+        "residualConditions": false,
+        "directAccess": false
+      }
+    },
+    {
+      "required": [
+        "path",
+        "residualConditions",
+        "directAccess"
+      ],
+      "properties": {
+        "outcome": {
+          "const": "POTENTIAL"
+        },
+        "currency": {
+          "enum": [
+            "CONTEMPORARY",
+            "UNCERTAIN"
+          ]
+        },
+        "coverage": false,
+        "definitive": {
+          "const": false
+        },
+        "residualConditions": {
+          "minItems": 1
+        }
+      }
+    },
+    {
+      "required": [
+        "residualConditions"
+      ],
+      "properties": {
+        "outcome": {
+          "const": "UNKNOWN"
+        },
+        "currency": {
+          "const": null
+        },
+        "path": false,
+        "coverage": false,
+        "definitive": {
+          "const": false
+        },
+        "reasons": {
+          "minItems": 1
+        },
+        "conditionalOn": {
+          "maxItems": 0
+        },
+        "directAccess": false
+      }
+    }
+  ],
+  "$defs": {
+    "question": {
+      "description": "The question as it was understood, by domain.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/kubernetesQuestion"
+        },
+        {
+          "$ref": "#/$defs/postgresqlQuestion"
+        },
+        {
+          "$ref": "#/$defs/directoryQuestion"
+        }
+      ]
+    },
+    "kubernetesQuestion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "format",
+        "domain",
+        "source",
+        "subject",
+        "request",
+        "hypotheses"
+      ],
+      "properties": {
+        "format": {
+          "const": "access-question/1"
+        },
+        "domain": {
+          "const": "kubernetes-rbac"
+        },
+        "source": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,62}$"
+        },
+        "subject": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "name"
+          ],
+          "properties": {
+            "kind": {
+              "const": "user"
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "request": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "verb",
+            "apiGroup",
+            "resource",
+            "subresource",
+            "namespace",
+            "name",
+            "url"
+          ],
+          "properties": {
+            "verb": {
+              "type": "string",
+              "minLength": 1
+            },
+            "apiGroup": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "resource": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "subresource": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "namespace": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "url": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        },
+        "hypotheses": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "declaredGroups"
+          ],
+          "properties": {
+            "declaredGroups": {
+              "type": [
+                "array",
+                "null"
+              ],
+              "maxItems": 200,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        }
+      },
+      "description": "The question as it was understood. null means not given; no declaredGroups and an empty list differ."
+    },
+    "postgresqlQuestion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "format",
+        "domain",
+        "source",
+        "subject",
+        "request",
+        "hypotheses"
+      ],
+      "properties": {
+        "format": {
+          "const": "access-question/1"
+        },
+        "domain": {
+          "const": "postgresql-privileges"
+        },
+        "source": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,62}$"
+        },
+        "subject": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "nativeId"
+          ],
+          "properties": {
+            "kind": {
+              "const": "role"
+            },
+            "nativeId": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "request": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "privilege",
+            "type",
+            "nativeId"
+          ],
+          "properties": {
+            "privilege": {
+              "type": "string",
+              "minLength": 1
+            },
+            "type": {
+              "enum": [
+                "pg.role",
+                "pg.database",
+                "pg.schema",
+                "pg.relation",
+                "pg.column"
+              ]
+            },
+            "nativeId": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "hypotheses": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [],
+          "properties": {}
+        }
+      },
+      "description": "Objects and roles are named by OID, as the projection gives them. The domain has no hypotheses."
+    },
+    "directoryQuestion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "format",
+        "domain",
+        "source",
+        "subject",
+        "request",
+        "hypotheses"
+      ],
+      "properties": {
+        "format": {
+          "const": "access-question/1"
+        },
+        "domain": {
+          "const": "active-directory-membership"
+        },
+        "source": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,62}$"
+        },
+        "subject": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "kind",
+                "type",
+                "nativeId"
+              ],
+              "properties": {
+                "kind": {
+                  "const": "account"
+                },
+                "type": {
+                  "enum": [
+                    "ad.user",
+                    "ad.computer",
+                    "ad.group",
+                    "ad.foreign-security-principal",
+                    "ad.contact"
+                  ]
+                },
+                "nativeId": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "kind",
+                "identityId"
+              ],
+              "properties": {
+                "kind": {
+                  "const": "person"
+                },
+                "identityId": {
+                  "type": "string",
+                  "pattern": "^idv-identity:v1:[a-z2-7]{32}$"
+                }
+              }
+            }
+          ]
+        },
+        "request": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "action",
+            "type",
+            "nativeId"
+          ],
+          "properties": {
+            "action": {
+              "const": "member"
+            },
+            "type": {
+              "const": "ad.group"
+            },
+            "nativeId": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+            }
+          }
+        },
+        "hypotheses": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [],
+          "properties": {}
+        }
+      },
+      "description": "Accounts and groups are named by objectGUID, a person by the identityId of the identity API. The domain has no hypotheses."
+    },
+    "reason": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "detail"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+        },
+        "detail": {
+          "type": "string"
+        }
+      }
+    },
+    "reference": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source",
+        "type",
+        "nativeId"
+      ],
+      "properties": {
+        "source": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "type": "string",
+          "minLength": 1
+        },
+        "nativeId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "description": "A native reference. The model has no display name."
+    },
+    "step": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "name",
+        "from",
+        "to",
+        "applicability",
+        "findings",
+        "run",
+        "observation"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "DECLARATION",
+            "MEMBERSHIP",
+            "IDENTITY_SWITCH",
+            "RULE",
+            "ASSUMPTION"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "from": {
+          "$ref": "#/$defs/reference"
+        },
+        "to": {
+          "$ref": "#/$defs/reference"
+        },
+        "applicability": {
+          "enum": [
+            "CONTEMPORARY",
+            "UNCERTAIN",
+            null
+          ]
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "run": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+        },
+        "observation": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+        }
+      },
+      "description": "An observed step names its run and observation; a rule and an assumption have none."
+    },
+    "coverageEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source",
+        "partition",
+        "kind",
+        "type",
+        "latestResult",
+        "freshness"
+      ],
+      "properties": {
+        "source": {
+          "type": "string",
+          "minLength": 1
+        },
+        "partition": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "enum": [
+            "OBJECT",
+            "RELATIONSHIP"
+          ]
+        },
+        "type": {
+          "type": "string",
+          "minLength": 1
+        },
+        "latestResult": {
+          "type": "string",
+          "minLength": 1
+        },
+        "freshness": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "evaluatedAt",
+        "configurationDigest",
+        "epochs",
+        "evaluator",
+        "evaluatorVersion",
+        "domain",
+        "assumptions"
+      ],
+      "properties": {
+        "evaluatedAt": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z$"
+        },
+        "configurationDigest": {
+          "type": "string",
+          "minLength": 1
+        },
+        "epochs": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "evaluator": {
+          "type": "string",
+          "minLength": 1
+        },
+        "evaluatorVersion": {
+          "type": "string",
+          "minLength": 1
+        },
+        "domain": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "assumptions": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "association": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "identityId",
+        "account",
+        "outcome",
+        "currency",
+        "basis",
+        "qualifications",
+        "contextDigest"
+      ],
+      "properties": {
+        "identityId": {
+          "type": "string",
+          "pattern": "^idv-identity:v1:[a-z2-7]{32}$"
+        },
+        "account": {
+          "$ref": "#/$defs/reference"
+        },
+        "outcome": {
+          "const": "CONFIRMED"
+        },
+        "currency": {
+          "const": "CONTEMPORARY"
+        },
+        "basis": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "qualifications": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "contextDigest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "directAccess": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "outcome",
+        "currency",
+        "definitive",
+        "conditionalOn",
+        "reasons",
+        "evaluator",
+        "evaluatorVersion",
+        "contentDigest"
+      ],
+      "properties": {
+        "outcome": {
+          "enum": [
+            "DENIED",
+            "UNKNOWN"
+          ]
+        },
+        "currency": {
+          "enum": [
+            "CONTEMPORARY",
+            "UNCERTAIN",
+            null
+          ]
+        },
+        "definitive": {
+          "type": "boolean"
+        },
+        "conditionalOn": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/reason"
+          }
+        },
+        "evaluator": {
+          "type": "string",
+          "minLength": 1
+        },
+        "evaluatorVersion": {
+          "type": "string",
+          "minLength": 1
+        },
+        "contentDigest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "outcome": {
+              "const": "DENIED"
+            },
+            "currency": {
+              "const": "CONTEMPORARY"
+            }
+          }
+        },
+        {
+          "properties": {
+            "outcome": {
+              "const": "DENIED"
+            },
+            "currency": {
+              "const": "UNCERTAIN"
+            },
+            "definitive": {
+              "const": false
+            },
+            "reasons": {
+              "minItems": 1
+            }
+          }
+        },
+        {
+          "properties": {
+            "outcome": {
+              "const": "UNKNOWN"
+            },
+            "currency": {
+              "const": null
+            },
+            "definitive": {
+              "const": false
+            },
+            "reasons": {
+              "minItems": 1
+            },
+            "conditionalOn": {
+              "maxItems": 0
+            }
+          }
+        }
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "anyOf": [
+        {
+          "properties": {
+            "definitive": {
+              "const": false
+            }
+          }
+        },
+        {
+          "properties": {
+            "currency": {
+              "const": "CONTEMPORARY"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "anyOf": [
+        {
+          "required": [
+            "association"
+          ],
+          "properties": {
+            "question": {
+              "properties": {
+                "subject": {
+                  "properties": {
+                    "kind": {
+                      "const": "person"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "properties": {
+            "association": false,
+            "question": {
+              "properties": {
+                "subject": {
+                  "properties": {
+                    "kind": {
+                      "enum": [
+                        "user",
+                        "role",
+                        "account"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,59 @@
+# Written by privileges.sh golden from golden-questions.tsv and the answers of PostgreSQL 18. Do not edit.
+# id	topic	role	target	partition	database	object	column	privilege	answer	what
+P01	acl	16556	RELATION	schema:idv_diff_golden.s	16610	16610.16615	0	SELECT	true	a direct grant
+P02	acl	16555	RELATION	schema:idv_diff_golden.s	16610	16610.16615	0	SELECT	false	no grant
+P03	acl	16556	RELATION	schema:idv_diff_golden.s	16610	16610.16615	0	INSERT	false	another privilege of the same table
+P04	acl	16556	RELATION	schema:idv_diff_golden.s	16610	16610.16618	0	SELECT	false	another table
+P05	public	16555	RELATION	schema:idv_diff_golden.s	16610	16610.16621	0	SELECT	true	PUBLIC
+P06	membership	16557	RELATION	schema:idv_diff_golden.s	16610	16610.16615	0	SELECT	true	one inherited membership
+P07	membership	16562	RELATION	schema:idv_diff_golden.s	16610	16610.16615	0	SELECT	true	two inherited memberships
+P08	inheritance	16558	RELATION	schema:idv_diff_golden.s	16610	16610.16615	0	SELECT	false	a membership with INHERIT FALSE gives nothing by itself
+P09	inheritance	16559	RELATION	schema:idv_diff_golden.s	16610	16610.16615	0	SELECT	false	NOINHERIT when the membership was granted
+P10	inheritance	16560	RELATION	schema:idv_diff_golden.s	16610	16610.16615	0	SELECT	true	INHERIT TRUE of the grant wins over the attribute of the role
+P11	inheritance	16561	RELATION	schema:idv_diff_golden.s	16610	16610.16615	0	SELECT	false	ADMIN OPTION is not the privilege
+P12	inheritance	16563	RELATION	schema:idv_diff_golden.s	16610	16610.16615	0	SELECT	false	the second step does not inherit
+P13	inheritance	16564	RELATION	schema:idv_diff_golden.s	16610	16610.16615	0	SELECT	true	two grants of one membership: one that inherits is enough
+P14	set-role	16558	ROLE	cluster	null	16547	0	SET	true	may switch
+P15	set-role	16561	ROLE	cluster	null	16547	0	SET	false	may not switch, but may grant it to itself
+P16	set-role	16561	ROLE	cluster	null	16547	0	MEMBER	true	a member all the same
+P17	set-role	16563	ROLE	cluster	null	16547	0	SET	true	SET works through both steps
+P18	ownership	16566	RELATION	schema:idv_diff_golden.s	16610	16610.16618	0	SELECT	true	NULL ACL: the owner has everything, and its members
+P19	ownership	16565	RELATION	schema:idv_diff_golden.s	16610	16610.16666	0	SELECT	false	an owner that revoked its own privilege
+P20	ownership	16565	RELATION	schema:idv_diff_golden.s	16610	16610.16669	0	INSERT	false	an empty ACL is not a NULL one
+P21	ownership	16546	RELATION	schema:idv_diff_golden.s	16610	16610.16618	0	MAINTAIN	true	the default of the owner includes MAINTAIN
+P22	ownership	16546	RELATION	schema:idv_diff_golden.s	16610	16610.16615	0	DELETE	true	an explicit ACL still contains the owner's entry
+P23	database-owner	16567	RELATION	schema:idv_diff_golden.s	16610	16610.16672	0	SELECT	true	pg_database_owner: the owner is a member, and u_dbo inherits from it
+P24	database-owner	16551	RELATION	schema:idv_diff_golden.s	16610	16610.16672	0	SELECT	true	pg_database_owner: the owner itself
+P25	database-owner	16568	RELATION	schema:idv_diff_golden.s	16610	16610.16672	0	SELECT	false	not through a membership that does not inherit
+P26	database-owner	16546	RELATION	schema:idv_diff_golden.s	16610	16610.16672	0	SELECT	false	the owner of another database
+P27	database-owner	16567	SCHEMA	database:idv_diff_golden	16610	16610.2200	0	CREATE	true	the schema public belongs to pg_database_owner
+P28	database-owner	16555	SCHEMA	database:idv_diff_golden	16610	16610.2200	0	CREATE	false	since PostgreSQL 15 not for PUBLIC
+P29	superuser	16569	RELATION	schema:idv_diff_golden.s	16610	16610.16618	0	DELETE	true	a superuser
+P30	superuser	16570	RELATION	schema:idv_diff_golden.s	16610	16610.16618	0	SELECT	false	the SUPERUSER attribute is not inherited
+P31	predefined	16571	RELATION	schema:idv_diff_golden.s	16610	16610.16618	0	SELECT	true	pg_read_all_data
+P32	predefined	16571	SCHEMA	database:idv_diff_golden	16610	16610.16614	0	USAGE	true	pg_read_all_data includes USAGE
+P33	predefined	16571	RELATION	schema:idv_diff_golden.s	16610	16610.16618	0	INSERT	false	but does not write
+P34	predefined	16572	RELATION	schema:idv_diff_golden.s	16610	16610.16618	0	UPDATE	true	pg_write_all_data
+P35	predefined	16572	RELATION	schema:idv_diff_golden.s	16610	16610.16618	0	SELECT	false	but does not read
+P36	predefined	16572	RELATION	schema:idv_diff_golden.s	16610	16610.16618	0	TRUNCATE	false	and does not truncate
+P37	predefined	16573	RELATION	schema:idv_diff_golden.s	16610	16610.16618	0	MAINTAIN	true	pg_maintain
+P38	columns	16576	COLUMN	schema:idv_diff_golden.s	16610	16610.16624	2	SELECT	true	a column grant
+P39	columns	16576	RELATION	schema:idv_diff_golden.s	16610	16610.16624	0	SELECT	false	a column grant is not a table grant
+P40	columns	16555	COLUMN	schema:idv_diff_golden.s	16610	16610.16624	2	SELECT	false	another column
+P41	columns	16555	COLUMN	schema:idv_diff_golden.s	16610	16610.16624	3	SELECT	true	a column granted to PUBLIC
+P42	columns	16556	COLUMN	schema:idv_diff_golden.s	16610	16610.16615	2	SELECT	true	a table grant covers the columns
+P43	schema	16555	RELATION	schema:idv_diff_golden.h	16610	16610.16627	0	SELECT	true	V2 answers for the table alone, without its schema
+P44	schema	16555	SCHEMA	database:idv_diff_golden	16610	16610.16614	0	USAGE	false	NULL or explicit, a schema gives nothing to PUBLIC by default
+P45	database	16555	DATABASE	cluster	16610	16610	0	CONNECT	true	NULL ACL of a database: CONNECT for PUBLIC
+P46	database	16555	DATABASE	cluster	16610	16610	0	CREATE	false	but not CREATE
+P47	database	16555	DATABASE	cluster	16611	16611	0	CONNECT	false	revoked from PUBLIC
+P48	database	16557	DATABASE	cluster	16611	16611	0	CONNECT	true	granted to a role that is inherited
+P49	database	16565	DATABASE	cluster	16612	16612	0	CONNECT	false	an owner without CONNECT
+P50	defaults	16555	RELATION	schema:idv_diff_golden.s	16610	16610.16663	0	SELECT	true	default privileges were applied when the table was created
+P51	defaults	16555	RELATION	schema:idv_diff_golden.s	16610	16610.16666	0	SELECT	false	not to a table that another role created
+P52	partition	16556	RELATION	schema:idv_diff_golden.s	16610	16610.16650	0	SELECT	false	the grant on a partitioned table is not one on its partitions
+P53	privilege	16556	RELATION	schema:idv_diff_golden.s	16610	16610.16675	0	TRIGGER	true	a privilege other than reading and writing
+P54	privilege	16557	RELATION	schema:idv_diff_golden.s	16610	16610.16675	0	MAINTAIN	true	MAINTAIN as an explicit grant
+P55	sequence	16556	RELATION	schema:idv_diff_golden.s	16610	16610.16661	0	USAGE	true	a sequence
+P56	sequence	16556	RELATION	schema:idv_diff_golden.s	16610	16610.16661	0	UPDATE	false	USAGE of a sequence is not UPDATE
+P57	createrole	16583	RELATION	schema:idv_diff_golden.s	16610	16610.16615	0	SELECT	false	CREATEROLE alone gives nothing on data

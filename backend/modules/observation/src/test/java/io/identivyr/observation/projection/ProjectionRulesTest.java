@@ -75,7 +75,7 @@ class ProjectionRulesTest {
         return new Source("k8s-x", Optional.of(c), runs.subList(0, Math.min(window, runs.size())), window < runs.size(), open,
                 closed, published, published, confirmation, binding,
                 new ProjectionEvidence.IdentityEvidence(conflict, since.size(),
-                        runs.stream().anyMatch(r -> r.status().equals("REJECTED"))),
+                        runs.stream().anyMatch(Run::identityRejected)),
                 unsuccessful, false, entries, c);
     }
 
@@ -125,6 +125,27 @@ class ProjectionRulesTest {
                 T.plusSeconds(90), "e");
         assertThat(f.identityConfidence()).isEqualTo(IdentityConfidence.CONFIRMED);
         assertThat(f.health()).isEqualTo(DiscoveryHealth.FAILING);
+    }
+
+    @Test
+    @DisplayName("Identity: a run refused after its receipt did not reconfirm the identity; it neither conflicts nor lacks a target")
+    void refusedAfterTheReceiptSaysNothingOfTheIdentity() {
+        Run published = run("PUBLISHED", T, "uid-a", null, null);
+        for (String reason : List.of("PUBLICATION_FAILED", "AUTHORIZATION_REVOKED")) {
+            Run refused = run("REJECTED", T.plusSeconds(60), null, reason, null);
+            SourceState s = ProjectionRules.source(source(Optional.of("uid-a"), List.of(refused, published)), T.plusSeconds(90), "e");
+            assertThat(s.identityConfidence()).isEqualTo(IdentityConfidence.NOT_RECENTLY_CONFIRMED);
+            assertThat(s.identityFindings()).containsExactly(
+                    new Finding(Reason.LATER_ATTEMPTS_DID_NOT_RECONFIRM, refused.runId(), reason));
+            assertThat(s.healthFindings()).containsExactly(new Finding(Reason.LATEST_ATTEMPT_REJECTED, refused.runId(), reason));
+            SourceState never = ProjectionRules.source(source(Optional.of("uid-a"), List.of(refused)), T.plusSeconds(90), "e");
+            assertThat(never.identityConfidence()).as("an identity is required and none was ever accepted")
+                    .isEqualTo(IdentityConfidence.UNIDENTIFIED);
+        }
+        Run absent = run("REJECTED", T.plusSeconds(60), null, "SOURCE_IDENTITY_ABSENT", "POLICY_PIN");
+        assertThat(ProjectionRules.source(source(Optional.of("uid-a"), List.of(absent, published)), T.plusSeconds(90), "e")
+                .identityFindings()).containsExactly(
+                        new Finding(Reason.TARGET_NOT_IDENTIFIED_SINCE, absent.runId(), "SOURCE_IDENTITY_ABSENT/POLICY_PIN"));
     }
 
     @Test
@@ -244,7 +265,7 @@ class ProjectionRulesTest {
                 "OBSERVED", a.runId(), a.runId(), a.runId(), T, T, 1, a.runId(), UUID.randomUUID(), T, Map.of(),
                 UUID.randomUUID(), Set.of(), "k8s-1", "kubernetes",
                 new ProjectionEvidence.ItemRuns(a.receivedAt(), a.closedAt(), "COMPLETE", "POINT_IN_TIME", a.receivedAt(),
-                        a.closedAt()));
+                        a.closedAt(), "1.2.3"));
         Projection.ObjectState o = ProjectionRules.object(src, state, coverage, old, at);
         assertThat(o.applicability()).isEqualTo(Projection.Applicability.UNKNOWN);
         assertThat(o.evidence().positiveFreshness().state()).isEqualTo(FreshnessState.STALE);
@@ -259,7 +280,7 @@ class ProjectionRulesTest {
                 "namespace:alpha", "NOT_OBSERVED_IN_COMPLETE_RUN", a.runId(), a.runId(), a.runId(), T, T, 1, a.runId(),
                 UUID.randomUUID(), T, Map.of(), UUID.randomUUID(), Set.of(), "k8s-1", "kubernetes",
                 new ProjectionEvidence.ItemRuns(a.receivedAt(), a.closedAt(), "COMPLETE", "POINT_IN_TIME", a.receivedAt(),
-                        a.closedAt()));
+                        a.closedAt(), "1.2.3"));
         Projection.ObjectState n = ProjectionRules.object(src, state, coverage, negative, at);
         assertThat(n.applicability()).isEqualTo(Projection.Applicability.NOT_OBSERVED_IN_COMPLETE_RUN);
         assertThat(n.evidence().negativeObservationRun()).isEqualTo(a.runId());
@@ -294,7 +315,7 @@ class ProjectionRulesTest {
             ProjectionEvidence.ObjectRecord role = new ProjectionEvidence.ObjectRecord(1, "k8s.role", "uid-r1",
                     "namespace:alpha", "OBSERVED", a.runId(), a.runId(), a.runId(), T, T, 1, a.runId(), UUID.randomUUID(), T,
                     Map.of(), UUID.randomUUID(), Set.of(), "k8s-1", "kubernetes",
-                    new ProjectionEvidence.ItemRuns(a.receivedAt(), a.closedAt(), "COMPLETE", "POINT_IN_TIME", null, null));
+                    new ProjectionEvidence.ItemRuns(a.receivedAt(), a.closedAt(), "COMPLETE", "POINT_IN_TIME", null, null, "1.2.3"));
             Projection.ObjectState o = ProjectionRules.object(src, state, coverage, role, at);
             assertThat(o.applicability()).as("observing run sorts first: %s", observingRunSortsFirst)
                     .isEqualTo(Projection.Applicability.UNCERTAIN);
@@ -312,7 +333,7 @@ class ProjectionRulesTest {
                 ProjectionRules.coverage(src, at), new ProjectionEvidence.ObjectRecord(1, "k8s.role", "uid-r1",
                         "namespace:alpha", "OBSERVED", a.runId(), a.runId(), a.runId(), T, T, 1, a.runId(), UUID.randomUUID(),
                         T, Map.of(), UUID.randomUUID(), Set.of(), "k8s-1", "kubernetes",
-                        new ProjectionEvidence.ItemRuns(a.receivedAt(), a.closedAt(), "COMPLETE", "POINT_IN_TIME", null, null)),
+                        new ProjectionEvidence.ItemRuns(a.receivedAt(), a.closedAt(), "COMPLETE", "POINT_IN_TIME", null, null, "1.2.3")),
                 at);
         assertThat(o.applicability()).isEqualTo(Projection.Applicability.CONTEMPORARY);
     }

@@ -1,0 +1,24 @@
+# kind-config.yaml for a host that has cgroup v1 only and withholds CAP_SYS_RESOURCE, as a Claude Code cloud
+# container does (observed 2026-12-23). Selected with IDV_K8S_KIND_CONFIG; never by default. It changes how
+# the node starts its processes, not the API server, its RBAC or the lab's checks:
+#   - failCgroupV1: false      the kubelet of Kubernetes 1.35+ otherwise refuses a cgroup v1 host;
+#   - restrict_oom_score_adj   containerd otherwise fails to give the control plane a negative OOM score.
+#
+# The IDENTIVYR lab cluster: one node, API server published on loopback only, no other port mapping,
+# no ingress. The node image is pinned by digest in versions.env (kubernetes-lab.sh passes --image).
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: identivyr
+networking:
+  apiServerAddress: "127.0.0.1"
+  apiServerPort: 0
+nodes:
+  - role: control-plane
+kubeadmConfigPatches:
+  - |
+    kind: KubeletConfiguration
+    failCgroupV1: false
+containerdConfigPatches:
+  - |-
+    [plugins."io.containerd.cri.v1.runtime"]
+      restrict_oom_score_adj = true

@@ -1,0 +1,92 @@
+#id	class	expected	oracle	groups_known	user	groups	verb	api_group	resource	subresource	namespace	name	url	what
+K01	IN_DOMAIN	CONFIRMED	ALLOWED	true	alice	system:authenticated	get	core	pods	-	idv-m2-a	-	-	explicit Role via RoleBinding
+K02	IN_DOMAIN	DENIED	NOT_ALLOWED	true	alice	system:authenticated	get	core	pods	-	idv-m2-b	-	-	same verb, other namespace (namespaced grant)
+K03	IN_DOMAIN	DENIED	NOT_ALLOWED	true	alice	system:authenticated	delete	core	pods	-	idv-m2-a	-	-	verb not granted
+K04	IN_DOMAIN	CONFIRMED	ALLOWED	true	bob	system:authenticated	get	core	secrets	-	idv-m2-a	db-cred	-	resourceNames: named get
+K05	IN_DOMAIN	DENIED	NOT_ALLOWED	true	bob	system:authenticated	get	core	secrets	-	idv-m2-a	other	-	resourceNames: other name
+K06	IN_DOMAIN	DENIED	NOT_ALLOWED	true	bob	system:authenticated	list	core	secrets	-	idv-m2-a	-	-	resourceNames: list without name
+K07	IN_DOMAIN	CONFIRMED	ALLOWED	true	zoe	system:authenticated,team-x	deletecollection	core	configmaps	-	idv-m2-a	-	-	wildcard verb via Group
+K08	IN_DOMAIN	DENIED	NOT_ALLOWED	true	zoe	system:authenticated	delete	core	configmaps	-	idv-m2-a	-	-	wildcard verb, group not held
+K09	IN_DOMAIN	CONFIRMED	ALLOWED	true	carol	system:authenticated	list	apps	deployments	-	idv-m2-b	-	-	ClusterRoleBinding: cluster-wide namespaced resource
+K10	IN_DOMAIN	CONFIRMED	ALLOWED	true	carol	system:authenticated	list	apps	deployments	-	-	-	-	ClusterRoleBinding: all namespaces (list across)
+K11	IN_DOMAIN	CONFIRMED	ALLOWED	true	dave	system:authenticated	get	apps	deployments	-	idv-m2-b	-	-	RoleBinding to ClusterRole: only its namespace
+K12	IN_DOMAIN	DENIED	NOT_ALLOWED	true	dave	system:authenticated	get	apps	deployments	-	idv-m2-a	-	-	RoleBinding to ClusterRole: other namespace
+K13	IN_DOMAIN	DENIED	NOT_ALLOWED	true	dave	system:authenticated	list	apps	deployments	-	-	-	-	RoleBinding to ClusterRole: cluster scope
+K14	IN_DOMAIN	CONFIRMED	ALLOWED	true	erin	system:authenticated	get	core	secrets	-	idv-m2-b	x	-	wildcard group+resource get, secrets
+K15	IN_DOMAIN	CONFIRMED	ALLOWED	true	erin	system:authenticated	get	core	pods	log	idv-m2-b	p	-	wildcard resource includes subresources?
+K16	IN_DOMAIN	CONFIRMED	ALLOWED	true	frank	system:authenticated	list	core	services	-	idv-m2-a	-	-	aggregated ClusterRole
+K17	IN_DOMAIN	CONFIRMED	ALLOWED	true	system:serviceaccount:idv-m2-a:sa-app	system:authenticated,system:serviceaccounts,system:serviceaccounts:idv-m2-a	list	core	pods	-	idv-m2-a	-	-	ServiceAccount subject
+K18	IN_DOMAIN	CONFIRMED	ALLOWED	true	system:serviceaccount:idv-m2-b:sa-other	system:authenticated,system:serviceaccounts,system:serviceaccounts:idv-m2-b	get	core	pods	-	idv-m2-a	-	-	SA via namespace group
+K19	ORACLE_ARTEFACT	CONFIRMED	NOT_ALLOWED	true	system:serviceaccount:idv-m2-b:sa-other	-	get	core	pods	-	idv-m2-a	-	-	SA user name without its groups (context incomplete)
+K20	IN_DOMAIN	CONFIRMED	ALLOWED	true	gina	system:authenticated	create	core	pods	exec	idv-m2-a	p	-	subresource exec granted
+K21	IN_DOMAIN	DENIED	NOT_ALLOWED	true	gina	system:authenticated	get	core	pods	-	idv-m2-a	p	-	subresource grant does not give the resource
+K22	IN_DOMAIN	UNKNOWN	NOT_ALLOWED	true	hank	system:authenticated	create	core	configmaps	-	idv-m2-a	-	-	resourceNames cannot restrict create (no name at authz)
+K23	ORACLE_ARTEFACT	UNKNOWN	ALLOWED	true	hank	system:authenticated	create	core	configmaps	-	idv-m2-a	only-this	-	resourceNames create with name supplied in SAR
+K24	IN_DOMAIN	CONFIRMED	ALLOWED	true	ivan	system:authenticated	get	-	-	-	-	-	/idv-health/live	nonResourceURL wildcard suffix
+K25	IN_DOMAIN	DENIED	NOT_ALLOWED	true	ivan	system:authenticated	get	-	-	-	-	-	/idv-other	nonResourceURL other path
+K26	IN_DOMAIN	CONFIRMED	ALLOWED	true	jack	system:authenticated	impersonate	core	users	-	-	alice	-	impersonate verb (escalation capability)
+K27	IN_DOMAIN	CONFIRMED	ALLOWED	true	kate	system:authenticated	create	core	pods	-	idv-m2-a	-	-	pod creation (escalation capability)
+K28	IN_DOMAIN	CONFIRMED	ALLOWED	true	zed	system:authenticated,corp:devs	get	core	pods	-	idv-m2-a	-	-	external group, groups supplied
+K29	IN_DOMAIN	UNKNOWN	NOT_ALLOWED	false	zed	system:authenticated	get	core	pods	-	idv-m2-a	-	-	external group, groups NOT observed
+K30	IN_DOMAIN	DENIED	NOT_ALLOWED	true	lena	system:authenticated	get	core	pods	-	idv-m2-a	-	-	dangling roleRef
+K31	IN_DOMAIN	CONFIRMED	ALLOWED	true	nobody	system:authenticated	get	coordination.k8s.io	leases	-	idv-m2-b	-	-	system:authenticated binding, groups supplied
+K32	ORACLE_ARTEFACT	CONFIRMED	NOT_ALLOWED	true	nobody	-	get	coordination.k8s.io	leases	-	idv-m2-b	-	-	system:authenticated binding, SAR without groups
+K33	IN_DOMAIN	CONFIRMED	ALLOWED	true	mike	system:authenticated	bind	rbac.authorization.k8s.io	clusterroles	-	idv-m2-b	idv-get-everything	-	bind verb on a ClusterRole (escalation capability)
+K34	IN_DOMAIN	CONFIRMED	ALLOWED	true	nobody	system:authenticated	create	authorization.k8s.io	selfsubjectaccessreviews	-	-	-	-	built-in: self SAR allowed to all authenticated
+K35	OUT_OF_DOMAIN	UNKNOWN	NOT_ALLOWED	true	system:node:idv-m2spike-control-plane	system:nodes,system:authenticated	get	core	secrets	-	idv-m2-a	x	-	node identity (outside the supported domain)
+E01	IN_DOMAIN	CONFIRMED	ALLOWED	true	nina	system:authenticated	get	core	pods	log	idv-m2-a	p	-	*/log matches the subresource of any resource
+E02	IN_DOMAIN	DENIED	NOT_ALLOWED	true	nina	system:authenticated	get	core	pods	-	idv-m2-a	p	-	*/log does not match the resource itself
+E03	IN_DOMAIN	DENIED	NOT_ALLOWED	true	oscar	system:authenticated	get	core	pods	log	idv-m2-a	p	-	pods/* is not a wildcard
+E04	IN_DOMAIN	DENIED	NOT_ALLOWED	true	carol	system:authenticated	get	extensions	deployments	-	idv-m2-a	-	-	another API group
+E05	IN_DOMAIN	DENIED	NOT_ALLOWED	true	paula	system:authenticated	get	apps	pods	-	idv-m2-a	-	-	the core group is not a wildcard
+E06	IN_DOMAIN	DENIED	NOT_ALLOWED	true	paula	system:authenticated	list	core	pods	-	idv-m2-a	-	-	two rules are not combined
+E07	IN_DOMAIN	CONFIRMED	ALLOWED	true	paula	system:authenticated	list	apps	deployments	-	idv-m2-a	-	-	the second rule of a role
+E08	IN_DOMAIN	DENIED	NOT_ALLOWED	true	quinn	system:authenticated	get	-	-	-	-	-	/idv-health/live	a RoleBinding never grants a URL
+E09	IN_DOMAIN	CONFIRMED	ALLOWED	true	rosa	system:authenticated	get	-	-	-	-	-	/idv-exact	an exact URL
+E10	IN_DOMAIN	DENIED	NOT_ALLOWED	true	rosa	system:authenticated	get	-	-	-	-	-	/idv-exact/sub	an exact URL is not a prefix
+E11	IN_DOMAIN	DENIED	NOT_ALLOWED	true	ivan	system:authenticated	get	-	-	-	-	-	/idv-health	/x/* does not include /x
+E12	IN_DOMAIN	DENIED	NOT_ALLOWED	true	sam	system:authenticated	get	-	-	-	-	-	/idv-other	every resource is not every URL
+E13	IN_DOMAIN	CONFIRMED	ALLOWED	true	sam	system:authenticated	get	core	nodes	-	-	n	-	a cluster-scoped resource through a ClusterRoleBinding
+E14	IN_DOMAIN	DENIED	NOT_ALLOWED	true	erin	system:authenticated	get	core	nodes	-	-	n	-	a cluster-scoped resource through a RoleBinding
+E15	IN_DOMAIN	DENIED	NOT_ALLOWED	true	someone	system:authenticated,corp:devs	delete	core	configmaps	-	idv-m2-a	-	-	a group is not a user of the same name
+E16	IN_DOMAIN	DENIED	NOT_ALLOWED	true	team-x	system:authenticated	delete	core	configmaps	-	idv-m2-a	-	-	a user is not a group of the same name
+E17	IN_DOMAIN	CONFIRMED	ALLOWED	true	system:serviceaccount:idv-m2-b:sa-other	system:authenticated,system:serviceaccounts,system:serviceaccounts:idv-m2-b	get	core	secrets	-	idv-m2-a	db-cred	-	a ServiceAccount bound by its user name
+E18	ORACLE_ARTEFACT	CONFIRMED	NOT_ALLOWED	true	system:serviceaccount:idv-m2-b:sa-app	system:authenticated	list	core	pods	-	idv-m2-a	-	-	a ServiceAccount of the same name in another namespace
+E19	IN_DOMAIN	CONFIRMED	ALLOWED	true	bob	system:authenticated	list	core	secrets	-	idv-m2-a	db-cred	-	list restricted to a name by a field selector
+E20	IN_DOMAIN	DENIED	NOT_ALLOWED	true	tess	system:authenticated	get	core	secrets	-	idv-m2-a	x	-	roleRef to a Role, not to the ClusterRole of the same name
+E21	IN_DOMAIN	DENIED	NOT_ALLOWED	true	tess	system:authenticated	get	core	endpoints	-	idv-m2-a	x	-	roleRef to a Role, not to the Role of the same name elsewhere
+E22	IN_DOMAIN	DENIED	NOT_ALLOWED	true	uma	system:authenticated	get	core	services	-	idv-m2-a	x	-	roleRef to a ClusterRole, not to the Role of the same name
+E23	ORACLE_ARTEFACT	CONFIRMED	ALLOWED	true	system:serviceaccount:idv-m2-a:sa-missing	system:authenticated,system:serviceaccounts,system:serviceaccounts:idv-m2-a	create	core	pods	exec	idv-m2-a	p	-	a binding to a ServiceAccount that does not exist: the oracle answers for the name alone
+E24	IN_DOMAIN	UNKNOWN	NOT_ALLOWED	false	zed	system:authenticated	get	-	-	-	-	-	/idv-exact	groups unknown, but no grant of the request names a group
+E25	IN_DOMAIN	CONFIRMED	ALLOWED	false	alice	system:authenticated	get	core	pods	-	idv-m2-a	-	-	groups unknown, granted to the user by name
+E27	IN_DOMAIN	DENIED	NOT_ALLOWED	true	gina	system:authenticated	create	core	pods	-	idv-m2-a	-	-	a subresource does not give the resource, same verb
+E28	IN_DOMAIN	DENIED	NOT_ALLOWED	true	alice	system:authenticated	get	core	pods	log	idv-m2-a	p	-	a resource does not give its subresources, same verb
+E29	IN_DOMAIN	DENIED	NOT_ALLOWED	true	system:serviceaccount:idv-m2-b:sa-missing	system:authenticated,system:serviceaccounts,system:serviceaccounts:idv-m2-b	create	core	pods	exec	idv-m2-a	p	-	a ServiceAccount of the same name in another namespace, with the groups it really has
+E30	IN_DOMAIN	CONFIRMED	ALLOWED	true	system:anonymous	system:unauthenticated	get	-	-	-	-	-	/healthz	an anonymous request has the group of anonymous requests
+E31	IN_DOMAIN	DENIED	NOT_ALLOWED	true	system:anonymous	system:unauthenticated	get	-	-	-	-	-	/api	an anonymous request is not authenticated
+E32	IN_DOMAIN	CONFIRMED	ALLOWED	true	kate	system:authenticated	create	core	pods	-	idv-m2-a	p	-	create with a name, granted without a restriction to names
+E33	IN_DOMAIN	CONFIRMED	ALLOWED	true	vera	system:authenticated	get	core	namespaces	-	idv-m2-a	idv-m2-a	-	a namespace is requested in itself: a RoleBinding can grant it
+E34	IN_DOMAIN	DENIED	NOT_ALLOWED	true	vera	system:authenticated	get	core	namespaces	-	idv-m2-b	idv-m2-b	-	a RoleBinding does not grant another namespace
+E35	IN_DOMAIN	DENIED	NOT_ALLOWED	true	zed	system:authenticated	get	-	-	-	-	-	/openid/v1/jwks	a user is not in the groups of ServiceAccounts
+E36	IN_DOMAIN	CONFIRMED	ALLOWED	true	wes	system:authenticated	list	core	secrets	-	idv-m2-a	-	-	a rule for the empty name covers a request without a name
+E37	IN_DOMAIN	CONFIRMED	ALLOWED	true	wes	system:authenticated	create	core	configmaps	-	idv-m2-a	-	-	a rule for the empty name covers what is created with POST
+E38	IN_DOMAIN	DENIED	NOT_ALLOWED	true	wes	system:authenticated	get	core	secrets	-	idv-m2-a	x	-	a rule for the empty name covers no object
+E39	IN_DOMAIN	UNKNOWN	NOT_ALLOWED	true	bob	system:authenticated	get	core	secrets	-	idv-m2-a	-	-	get without a name, granted for one name: the oracle says no, the request for that name is allowed
+E40	IN_DOMAIN	CONFIRMED	ALLOWED	true	xena	system:authenticated	watch	core	namespaces	-	idv-m2-a	idv-m2-a	-	one namespace is watched in itself
+E41	IN_DOMAIN	DENIED	NOT_ALLOWED	true	xena	system:authenticated	watch	core	namespaces	-	-	-	-	namespaces are watched together in no namespace
+E42	IN_DOMAIN	CONFIRMED	ALLOWED	true	yuri	system:authenticated	list	-	-	-	-	-	/idv-exact	an unusual HTTP method is the verb of a URL
+E43	IN_DOMAIN	DENIED	NOT_ALLOWED	true	yuri	system:authenticated	get	-	-	-	-	-	/idv-exact	and it is not get
+E44	IN_DOMAIN	CONFIRMED	ALLOWED	true	erin	system:authenticated	get	example.org	widgets	-	idv-m2-b	x	-	a custom resource through a RoleBinding
+E45	IN_DOMAIN	UNKNOWN	NOT_ALLOWED	true	erin	system:authenticated	get	example.org	widgets	-	-	x	-	a custom resource asked without a namespace: it could need one
+E46	IN_DOMAIN	DENIED	NOT_ALLOWED	true	erin	system:authenticated	list	example.org	widgets	-	-	-	-	a custom resource listed in all namespaces
+E47	IN_DOMAIN	UNKNOWN	NOT_ALLOWED	true	wes	system:authenticated	create	core	configmaps	-	idv-m2-a	c	-	create with a name under a rule for the empty name: a POST is allowed, an apply is not
+E48	IN_DOMAIN	DENIED	NOT_ALLOWED	true	wes	system:authenticated	list	core	secrets	-	idv-m2-a	x	-	list with a field selector for a name, under a rule for the empty name
+E49	IN_DOMAIN	UNKNOWN	NOT_ALLOWED	true	abel	system:authenticated	escalate	rbac.authorization.k8s.io	roles	-	idv-m2-a	y	-	escalate with a name under a rule for the empty name: a new role is allowed, a change is not
+E50	IN_DOMAIN	CONFIRMED	ALLOWED	true	abel	system:authenticated	escalate	rbac.authorization.k8s.io	roles	-	idv-m2-a	-	-	escalate while a role is created with POST
+E51	IN_DOMAIN	UNKNOWN	NOT_ALLOWED	true	abel	system:authenticated	deletecollection	core	configmaps	-	idv-m2-a	c	-	deletecollection never tells a name
+E52	ORACLE_ARTEFACT	UNKNOWN	ALLOWED	true	abel	system:authenticated	bind	rbac.authorization.k8s.io	roles	-	idv-m2-a	-	-	bind is always asked for a role: no real request has the empty name
+E53	IN_DOMAIN	DENIED	NOT_ALLOWED	true	abel	system:authenticated	bind	rbac.authorization.k8s.io	roles	-	idv-m2-a	y	-	bind of one role under a rule for the empty name
+E54	IN_DOMAIN	UNKNOWN	NOT_ALLOWED	true	abel	system:authenticated	impersonate-on:user-info:create	core	configmaps	-	idv-m2-a	c	-	constrained impersonation asks for the request itself, with or without its name
+E55	ORACLE_ARTEFACT	CONFIRMED	NOT_ALLOWED	true	beth	system:authenticated	approve	certificates.k8s.io	signers	-	-	example.com/a	-	the server asks for the signer, then for its domain with /*
+E56	IN_DOMAIN	DENIED	NOT_ALLOWED	true	beth	system:authenticated	approve	certificates.k8s.io	signers	-	-	example.org/a	-	a signer of another domain
+E26	OUT_OF_DOMAIN	UNKNOWN	ALLOWED	true	root	system:authenticated,system:masters	delete	core	secrets	-	idv-m2-b	x	-	system:masters with the cluster-admin binding removed: allowed by no RBAC object

@@ -42,6 +42,7 @@ import javax.naming.directory.Attribute;
 import javax.naming.directory.Attributes;
 import javax.naming.directory.SearchControls;
 import javax.naming.directory.SearchResult;
+import javax.naming.ldap.BasicControl;
 import javax.naming.ldap.Control;
 import javax.naming.ldap.InitialLdapContext;
 import javax.naming.ldap.LdapContext;
@@ -70,7 +71,11 @@ public final class JndiDirectory implements Directory {
 
     /** The discovery identity's password, a file of the read plane's credential directory. */
     public static final String PASSWORD_FILE = "active_directory_password";
-    static final List<String> BINARY = List.of("objectGUID", "objectSid", "invocationId", "tokenGroups");
+    static final List<String> BINARY = List.of("objectGUID", "objectSid", "invocationId", "tokenGroups", "nTSecurityDescriptor",
+            "schemaIDGUID", "attributeSecurityGUID");
+    /** LDAP_SERVER_SD_FLAGS_OID with OWNER (1) and DACL (4), BER: SEQUENCE { INTEGER 5 } (MS-ADTS 3.1.1.3.4.1.11). */
+    private static final Control OWNER_AND_DACL = new BasicControl("1.2.840.113556.1.4.801", Control.CRITICAL,
+            new byte[] {0x30, 0x03, 0x02, 0x01, 0x05});
     private static final Pattern HOST = Pattern.compile("[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?");
     private static final Pattern UPN = Pattern.compile("[A-Za-z0-9._-]{1,64}@[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?");
     private static final ThreadLocal<SSLContext> CONNECTING = new ThreadLocal<>();
@@ -226,7 +231,9 @@ public final class JndiDirectory implements Directory {
         byte[] cookie = null;
         try {
             do {
-                context.setRequestControls(new Control[] {new PagedResultsControl(pageSize, cookie, Control.CRITICAL)});
+                Control page = new PagedResultsControl(pageSize, cookie, Control.CRITICAL);
+                context.setRequestControls(attributes.contains("nTSecurityDescriptor") ? new Control[] {page, OWNER_AND_DACL}
+                        : new Control[] {page});
                 NamingEnumeration<SearchResult> results = context.search(new javax.naming.ldap.LdapName(base), filter, controls);
                 try {
                     while (results.hasMore()) {

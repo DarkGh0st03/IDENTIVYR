@@ -1,0 +1,36 @@
+# id, principal, group, run, entries that are not COMPLETE, expected answer, why. Expected answers were written before the evaluator.
+D01	nested	a	BRACKETED	-	MEMBER	direct
+D02	nested	c	BRACKETED	-	MEMBER	three levels, through three group scopes
+D03	nested	lonely	BRACKETED	-	NOT_MEMBER	no path, everything covered
+D04	loop	cy2	BRACKETED	-	MEMBER	through a cycle
+D05	loop	a	BRACKETED	-	NOT_MEMBER	a cycle that does not lead there ends
+D06	special	prim	BRACKETED	-	MEMBER	primary group, not in `member`
+D07	special	primup	BRACKETED	-	MEMBER	nesting that starts at the primary group
+D08	special	users	BRACKETED	-	NOT_MEMBER	another primary group: not in Domain Users
+D09	plain	everyone	BRACKETED	-	MEMBER	Domain Users nested in a group
+D10	maildist	dist	BRACKETED	-	MEMBER	a distribution group has members
+D11	maildist	afterdist	BRACKETED	-	MEMBER	membership passes through a distribution group; the token does not
+D12	a	c	BRACKETED	-	MEMBER	a group as the subject
+D13	c	a	BRACKETED	-	NOT_MEMBER	membership has a direction
+D14	pc	computers	BRACKETED	-	MEMBER	the primary group of a computer
+D15	pc	itonly	BRACKETED	-	MEMBER	a computer in a group
+D16	off	b	BRACKETED	-	MEMBER	a disabled account keeps its memberships
+D17	plain	overlegacy	BRACKETED	-	MEMBER	through a group of another subtree
+D18	foreign	fspgroup	BRACKETED	-	UNDETERMINABLE	a foreign principal cannot be represented
+D19	foreign	lonely	BRACKETED	-	UNDETERMINABLE	nor denied
+D20	nested	a	BRACKETED	ou=legacy:NOT_COVERED	MEMBER	a path needs only its own evidence
+D21	plain	overlegacy	BRACKETED	ou=legacy:NOT_COVERED	UNDETERMINABLE	the path passes where nobody looked
+D22	nested	lonely	BRACKETED	ou=legacy:NOT_COVERED	NOT_MEMBER	the uncovered groups are not members of the target, nor of anything in it
+D23	nested	overlegacy	BRACKETED	ou=legacy:NOT_COVERED	UNDETERMINABLE	an uncovered group is a member of the target, and may contain anybody
+D24	nested	legacy	BRACKETED	ou=legacy:NOT_COVERED	UNDETERMINABLE	the target itself is not covered
+D25	old	c	BRACKETED	ou=legacy:NOT_COVERED	MEMBER	a member outside the covered subtrees, named by a covered group
+D26	oldspecial	primup	BRACKETED	ou=legacy:NOT_COVERED	UNDETERMINABLE	its primary group was not read, and may lead there
+D27	oldspecial	fspgroup	BRACKETED	ou=legacy:NOT_COVERED	NOT_MEMBER	whatever its primary group is, no global group leads there
+D28	nested	lonely	BRACKETED	ou=corp:PARTIAL	UNDETERMINABLE	OD-09: PARTIAL never supports an absence
+D29	nested	a	BRACKETED	ou=corp:PARTIAL	MEMBER	but a path stays a path
+D30	nested	itonly	BRACKETED	ou=corp:PARTIAL	NOT_MEMBER	the partial entry is another one, and no group of it leads to the target
+D31	nested	primup	BRACKETED	ou=corp:PARTIAL	UNDETERMINABLE	prim leads to the target, and its members are partly unknown
+D32	nested	lonely	BRACKETED	ou=corp:FAILED	UNDETERMINABLE	a failed entry
+D33	nested	lonely	FUZZY	-	UNDETERMINABLE	a directory that changed while it was read
+D34	nested	a	FUZZY	-	MEMBER	a path in a fuzzy run: MEMBER, UNCERTAIN
+D35	nested	itonly	BRACKETED	ou=it:FAILED	UNDETERMINABLE	a failed entry, with everything about the principal read

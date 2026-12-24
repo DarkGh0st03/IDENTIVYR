@@ -1,6 +1,6 @@
 # identivyr-read-plane configuration.
 # No secrets belong in this file. Override values with environment variables (see
-# docs/08-engineering/configuration.md); Spring Boot relaxed binding maps, for example,
+# docs/configuration.md); Spring Boot relaxed binding maps, for example,
 # SERVER_PORT to server.port.
 spring:
   application:

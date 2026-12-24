@@ -11,6 +11,8 @@
 #                                 CONNECT on the covered databases only; certificate login only)
 #   postgresql-lab.sh credential  copy the discovery identity's client certificate and key into the read
 #                                 plane's PostgreSQL credential directory, and write the connector's settings
+#   postgresql-lab.sh rotate      give the read plane a new client certificate and make the target refuse the
+#                                 old one (revocation list; the target restarts); repeat it if it was interrupted
 #   postgresql-lab.sh denials     check, from a probe container on the lab network with the discovery
 #                                 identity's certificate, that the target refuses every write, data read,
 #                                 credential or file read, escalation and login it must refuse
@@ -81,7 +83,17 @@ python_cmd() {
 }
 
 image() {
-  sed -n 's/^ *image: *\(postgres:[^ ]*@sha256:[0-9a-f]\{64\}\) *$/\1/p' "$HERE/compose.yaml" | head -n 1
+  sed -n 's/^ *image: *\(identivyr-[a-z0-9-]*:[a-z0-9.-]*\) *$/\1/p' "$HERE/compose.yaml" | head -n 1
+}
+
+# The same image as the admin plane's databases (admin-plane.sh, build_postgresql_image).
+build_image() {
+  grep -qxF "POSTGRESQL_IMAGE=$(image)" "$HERE/../admin-plane/built-images.env" || fail "compose.yaml and built-images.env name different PostgreSQL images"
+  if [[ "${IDV_LAB_PREBUILT_IMAGES:-}" == 1 ]]; then
+    docker image inspect "$(image)" >/dev/null 2>&1 || fail "IDV_LAB_PREBUILT_IMAGES is set, but $(image) does not exist"
+    return
+  fi
+  docker build -q -t "$(image)" "$(native_path "$HERE/../postgresql-image")" >/dev/null || fail "could not build the PostgreSQL image $(image)"
 }
 
 compose() {
@@ -108,6 +120,10 @@ ossl() {
   MSYS_NO_PATHCONV=1 openssl "$@" 2>/dev/null || { MSYS_NO_PATHCONV=1 openssl "$@" >&2 || true; fail "openssl $1 failed"; }
 }
 
+ossl_quiet() {
+  MSYS_NO_PATHCONV=1 openssl "$@" >/dev/null 2>&1
+}
+
 # The target's PKI: a lab CA for this target only (EC P-256, 30 days), the server certificate with the
 # name idv-pg-target only, and the discovery identity's client certificate (CN = role name, clientAuth).
 create_pki() {
@@ -116,7 +132,7 @@ create_pki() {
     return
   fi
   command -v openssl >/dev/null 2>&1 || fail "openssl is required"
-  rm -rf "$CA_DIR" "$TARGET_SECRETS" "$PROBE_DIR"
+  rm -rf "$CA_DIR" "$TARGET_SECRETS" "$PROBE_DIR" "$SECRETS/old" "$SECRETS/next"
   mkdir -p "$CA_DIR" "$TARGET_SECRETS" "$PROBE_DIR" "$CONF_DIR"
   chmod 700 "$SECRETS" "$CA_DIR" "$TARGET_SECRETS" "$PROBE_DIR"
   local ext="$CA_DIR/ext.cnf"
@@ -153,7 +169,142 @@ EOF
   )
   rm -f "$TARGET_SECRETS/server.ec" "$PROBE_DIR/client.ec" "$CA_DIR"/*.csr "$CA_DIR"/*.srl "$ext"
   cp "$CA_DIR/ca.pem" "$CONF_DIR/ca.pem"
+  # A target that is running would go on with the certificates that it read at its start.
+  compose stop target >/dev/null 2>&1 || true
   pass "target PKI created: lab CA (this target only), server certificate for $TARGET_HOST, client certificate CN=$DISCOVERY_ROLE"
+}
+
+# --- The discovery identity's certificates and their revocation ---------------------------------------
+# $CA_DIR/issued holds the serial number of every client certificate that was ever used here. The target
+# refuses all of them except the one in use: PostgreSQL reads the revocation list at start.
+serial_of() { # certificate
+  ossl x509 -in "$(native_path "$1")" -noout -serial | sed 's/^serial=//'
+}
+
+record_serial() { # certificate
+  local serial
+  serial="$(serial_of "$1")"
+  grep -qxF "$serial" "$CA_DIR/issued" 2>/dev/null || echo "$serial" >> "$CA_DIR/issued"
+}
+
+write_crl() {
+  local certificate serial in_use=" " now
+  for certificate in "$PROBE_DIR/client.pem" "$READ_PLANE_SECRETS_DIR/postgresql_client.pem"; do
+    [[ -s "$certificate" ]] || continue
+    # The read plane can still hold the certificate of a target that was removed.
+    ossl_quiet verify -CAfile "$(native_path "$CA_DIR/ca.pem")" "$(native_path "$certificate")" || continue
+    record_serial "$certificate"
+    serial="$(serial_of "$certificate")"
+    in_use+="$serial "
+  done
+  now="$(date -u +%y%m%d%H%M%SZ)"
+  while IFS= read -r serial; do
+    [[ "$in_use" == *" $serial "* ]] || printf 'R\t%s\t%s\t%s\tunknown\t/CN=%s\n' 491231235959Z "$now" "$serial" "$DISCOVERY_ROLE"
+  done < "$CA_DIR/issued" > "$CA_DIR/index.txt"
+  printf '[ca]\ndefault_ca=lab\n[lab]\ndatabase=%s\ndefault_md=sha256\n' "$(mixed_path "$CA_DIR/index.txt")" > "$CA_DIR/crl.cnf"
+  # 30 days, as the longest certificate: once the list has expired the target refuses every certificate.
+  ossl ca -gencrl -config "$(native_path "$CA_DIR/crl.cnf")" -cert "$(native_path "$CA_DIR/ca.pem")" \
+    -keyfile "$(native_path "$CA_DIR/ca.key")" -crldays 30 -out "$(native_path "$CA_DIR/client.crl")"
+  cp "$CA_DIR/client.crl" "$CONF_DIR/client.crl.new"
+  chmod 644 "$CONF_DIR/client.crl.new"
+  mv -f "$CONF_DIR/client.crl.new" "$CONF_DIR/client.crl"
+}
+
+# A new key and certificate of the discovery identity, as create_pki makes the first one.
+issue_client() { # directory
+  local dir="$1" serial
+  rm -rf "$dir"
+  mkdir -p "$dir"
+  chmod 700 "$dir"
+  serial="$(ossl rand -hex 15 | tr 'a-f' 'A-F')"
+  serial="5A$serial"
+  # Recorded before it exists: whatever is interrupted later, the next rotation revokes it.
+  echo "$serial" >> "$CA_DIR/issued"
+  (
+    umask 077
+    printf '[client]\nbasicConstraints=critical,CA:false\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=clientAuth\n' > "$dir/ext.cnf"
+    ossl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:prime256v1 -out "$(native_path "$dir/client.key")"
+    ossl req -new -key "$(native_path "$dir/client.key")" -subj "/O=IDENTIVYR lab/CN=$DISCOVERY_ROLE" -out "$(native_path "$dir/client.csr")"
+    ossl x509 -req -in "$(native_path "$dir/client.csr")" -CA "$(native_path "$CA_DIR/ca.pem")" -CAkey "$(native_path "$CA_DIR/ca.key")" \
+      -set_serial "0x$serial" -days 30 -sha256 -extfile "$(native_path "$dir/ext.cnf")" -extensions client -out "$(native_path "$dir/client.pem")"
+    ossl pkcs8 -topk8 -nocrypt -in "$(native_path "$dir/client.key")" -outform DER -out "$(native_path "$dir/client.pk8")"
+  )
+  rm -f "$dir/client.csr" "$dir/ext.cnf"
+}
+
+# What the target answers to a login with the certificate in a directory: accepted, revoked or the error.
+login_with() { # directory
+  local out
+  out="$(PROBE_DIR="$1" run_probe 2>&1 <<<'psql --no-psqlrc -X -qtA -d finance -c "select 1"' || true)"
+  case "$out" in
+    1) echo accepted ;;
+    *"certificate revoked"*) echo revoked ;;
+    *) tr '\n' ' ' <<<"$out" | cut -c1-200 ;;
+  esac
+}
+
+replace_file() { # source destination: whole or not at all, readable by its owner only
+  install -m 600 "$1" "$2.new"
+  mv -f "$2.new" "$2"
+}
+
+# In one step, so that an interruption never leaves half of the old credential.
+forget_old() {
+  rm -rf "$SECRETS/gone"
+  mv "$SECRETS/old" "$SECRETS/gone"
+  rm -rf "$SECRETS/gone"
+}
+
+cmd_accepts() { # directory: what the target answers to a copy of a credential, for example a kept old one
+  require_target
+  [[ -d "${1:-}" ]] || fail "usage: $0 accepts <directory with a copy of client.pem and client.key>"
+  login_with "$1"
+}
+
+cmd_rotate() {
+  # An interruption can leave the target in the middle of its restart.
+  [[ ! -d "$SECRETS/old" ]] || compose up -d --wait --wait-timeout 180 >/dev/null 2>&1 || fail "the target of the interrupted rotation does not start"
+  require_target
+  [[ -s "$READ_PLANE_SECRETS_DIR/postgresql_client.pem" ]] || fail "the read plane has no certificate yet: run '$0 credential'"
+  [[ "$(superuser_psql postgres -c 'show ssl_crl_file')" == /etc/idv/client.crl ]] || fail "this target was started without a revocation list: run '$0 bootstrap' first"
+  local next="$SECRETS/next" old="$SECRETS/old" answer
+  echo "rotate: if this stops before its last line, discovery can be refused: run '$0 rotate' again"
+  record_serial "$PROBE_DIR/client.pem"
+  if [[ -d "$old" ]]; then
+    echo "rotate: a rotation was interrupted; it starts again, and what it had issued is revoked too"
+  else
+    rm -rf "$old.new"
+    cp -Rp "$PROBE_DIR" "$old.new"
+    mv "$old.new" "$old"
+    answer="$(login_with "$old")"
+    [[ "$answer" == accepted ]] || { forget_old; fail "the certificate in use is not accepted before the rotation: $answer"; }
+    pass "control: the target accepts the certificate in use"
+  fi
+  issue_client "$next"
+  answer="$(login_with "$next")"
+  [[ "$answer" == accepted ]] || fail "the target does not accept the new certificate, nothing was replaced: $answer"
+  replace_file "$next/client.key" "$PROBE_DIR/client.key"
+  replace_file "$next/client.pk8" "$PROBE_DIR/client.pk8"
+  replace_file "$next/client.pem" "$PROBE_DIR/client.pem"
+  replace_file "$next/client.pk8" "$READ_PLANE_SECRETS_DIR/postgresql_client.pk8"
+  replace_file "$next/client.pem" "$READ_PLANE_SECRETS_DIR/postgresql_client.pem"
+  pass "new certificate given to the read plane"
+  write_crl
+  # A restart, not a reload with the sessions closed: a connection that was opened before and has not signed in
+  # yet keeps the old list, and pg_stat_activity does not show it (rotation_sessions.py).
+  compose restart target >/dev/null 2>&1 || fail "the target did not restart"
+  compose up -d --wait --wait-timeout 180 >/dev/null 2>&1 || fail "the target is not ready after its restart"
+  answer="$(login_with "$old")"
+  [[ "$answer" == revoked ]] || fail "the target does not refuse the old certificate as revoked: $answer"
+  pass "the target refuses the old certificate (revoked), and its restart closed every connection"
+  # What the read plane holds, not this lab's own copy.
+  replace_file "$READ_PLANE_SECRETS_DIR/postgresql_client.pem" "$next/client.pem"
+  ossl pkcs8 -inform DER -nocrypt -in "$(native_path "$READ_PLANE_SECRETS_DIR/postgresql_client.pk8")" -out "$(native_path "$next/client.key")"
+  answer="$(login_with "$next")"
+  [[ "$answer" == accepted ]] || fail "the target does not accept what the read plane holds: $answer"
+  rm -rf "$next"
+  forget_old
+  pass "certificate of $DISCOVERY_ROLE rotated: the read plane uses the new one at its next run"
 }
 
 write_hba() {
@@ -169,15 +320,17 @@ EOF
   # Public material only (server and CA certificates, pg_hba.conf), mounted read-only at /etc/idv: readable
   # by the server's own user (uid 70), whatever umask created it. The keys stay in .secrets.
   chmod 755 "$CONF_DIR"
-  chmod 644 "$CONF_DIR/server.pem" "$CONF_DIR/ca.pem" "$CONF_DIR/pg_hba.conf"
+  chmod 644 "$CONF_DIR/server.pem" "$CONF_DIR/ca.pem" "$CONF_DIR/client.crl" "$CONF_DIR/pg_hba.conf"
 }
 
 cmd_bootstrap() {
+  build_image
   create_pki
+  write_crl
   write_hba
   compose up -d --wait --wait-timeout 180 >/dev/null
   cmd_check_exposure
-  pass "PostgreSQL target running on network $NETWORK as $TARGET_HOST ($(image | cut -d@ -f1))"
+  pass "PostgreSQL target running on network $NETWORK as $TARGET_HOST ($(image))"
 }
 
 cmd_check_exposure() {
@@ -256,7 +409,7 @@ source_identity() {
   echo "$(system_identifier):$oids"
 }
 
-# The denial probe: psql in a throwaway container on the lab network (same pinned image), with the
+# The denial probe: psql in a throwaway container on the lab network (same image), with the
 # discovery identity's certificate, no capabilities, read-only root file system. It prints, for every
 # statement, the SQLSTATE the target answered with.
 run_probe() { # script on standard input
@@ -409,6 +562,8 @@ case "${1:-}" in
   fixtures) cmd_fixtures ;;
   identity) cmd_identity ;;
   credential) cmd_credential ;;
+  rotate) cmd_rotate ;;
+  accepts) cmd_accepts "${2:-}" ;;
   denials) cmd_denials ;;
   recreate-table) cmd_recreate_table ;;
   recreate-database) cmd_recreate_database ;;

@@ -1,17 +1,20 @@
 package io.identivyr.app.core.projection;
 
 import io.identivyr.app.core.observation.ConnectorAuthorization;
+import io.identivyr.app.core.observation.JdbcObservationStore.Attempt;
+import io.identivyr.app.core.observation.JdbcObservationStore.Attempted;
 import io.identivyr.app.core.observation.JdbcObservationStore;
-import io.identivyr.app.core.observation.ObservationIngestProperties;
 import io.identivyr.app.core.observation.ObservationIngestProperties.Client;
 import io.identivyr.app.core.observation.ObservationIngestProperties.Grant;
 import io.identivyr.app.core.observation.ObservationIngestProperties.Instance;
+import io.identivyr.app.core.observation.ObservationIngestProperties;
 import io.identivyr.app.core.persistence.PlatformTestDatabase;
+import io.identivyr.observation.CanonicalJson;
 import io.identivyr.observation.ConnectorInstanceId;
 import io.identivyr.observation.ConsistencyClass;
 import io.identivyr.observation.Coverage;
-import io.identivyr.observation.CoverageBoundary;
 import io.identivyr.observation.CoverageBoundary.PartitionScope;
+import io.identivyr.observation.CoverageBoundary;
 import io.identivyr.observation.CoverageStatus;
 import io.identivyr.observation.Cursor;
 import io.identivyr.observation.DiscoveryMode;
@@ -20,6 +23,7 @@ import io.identivyr.observation.ObjectObservation;
 import io.identivyr.observation.ObjectType;
 import io.identivyr.observation.ObservationBatch;
 import io.identivyr.observation.ObservationId;
+import io.identivyr.observation.ObservationWireFormat;
 import io.identivyr.observation.ObservedType;
 import io.identivyr.observation.Partition;
 import io.identivyr.observation.RelationshipObservation;
@@ -51,6 +55,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import java.util.logging.Logger;
@@ -73,6 +78,8 @@ final class ProjectionLab {
     final DataSource dataSource;
     final JdbcObservationStore store;
     private final Map<String, Instance> instances = new LinkedHashMap<>();
+    /** How many observations each delivered batch holds. */
+    int batchItems = 1000;
     Instant now = T0;
 
     ProjectionLab(PlatformTestDatabase db) {
@@ -81,9 +88,14 @@ final class ProjectionLab {
 
     /** With the store writing through {@code storeDataSource} (the projection always reads as the runtime role). */
     ProjectionLab(PlatformTestDatabase db, DataSource storeDataSource) {
+        this(db, new JdbcObservationStore(storeDataSource));
+    }
+
+    /** With another store (a publication slice other than the default, R-1). */
+    ProjectionLab(PlatformTestDatabase db, JdbcObservationStore store) {
         this.db = db;
         this.dataSource = new AppDataSource(db);
-        this.store = new JdbcObservationStore(storeDataSource);
+        this.store = store;
     }
 
     /** A source key unique in the shared test database. */
@@ -94,9 +106,22 @@ final class ProjectionLab {
     // --- Configuration ---------------------------------------------------------------------------
 
     ProjectionLab configure(String source, String instance, String type, String identity, Grant... grants) {
+        boolean kubernetes = type.equals("kubernetes");
         instances.put(source, new Instance(instance, source, type, List.of("FULL", "INCREMENTAL"), List.of(grants),
-                List.of(), List.of("FULL_DISCOVERY", "INCREMENTAL_DISCOVERY"), identity));
+                kubernetes ? List.of("POINT_IN_TIME") : List.of(), List.copyOf(capabilities(type, DiscoveryMode.INCREMENTAL)), identity));
         return this;
+    }
+
+    /** What the lab's connectors declare, and what the policy allows them to: a completion is authorized again before it is published. */
+    private static Set<String> capabilities(String type, DiscoveryMode mode) {
+        Set<String> out = new TreeSet<>(Set.of("FULL_DISCOVERY"));
+        if (mode == DiscoveryMode.INCREMENTAL) {
+            out.add("INCREMENTAL_DISCOVERY");
+        }
+        if (type.equals("kubernetes")) {
+            out.add("POINT_IN_TIME_READ");
+        }
+        return out;
     }
 
     ProjectionLab unconfigure(String source) {
@@ -187,12 +212,16 @@ final class ProjectionLab {
         return relationship ? new RelationshipType(type) : new ObjectType(type);
     }
 
+    record Closed(String status, boolean duplicate, Optional<JdbcObservationStore.Publication> publication) {
+    }
+
     final class Run {
 
         final RunId id = RunId.random();
         final String source;
         String instance;
         String type;
+        String version = "0.1.0";
         DiscoveryMode mode = DiscoveryMode.FULL;
         String identity;
         Optional<String> pinned;
@@ -236,6 +265,12 @@ final class ProjectionLab {
 
         Run connectorType(String value) {
             type = value;
+            return this;
+        }
+
+        /** The version the connector gives for itself. */
+        Run connectorVersion(String value) {
+            version = value;
             return this;
         }
 
@@ -301,10 +336,15 @@ final class ProjectionLab {
         }
 
         RunStart start() {
-            return new RunStart(id, new SourceSystemKey(source), new ConnectorInstanceId(instance), type, "0.1.0", mode,
+            return new RunStart(id, new SourceSystemKey(source), new ConnectorInstanceId(instance), type, version, mode,
                     mode == DiscoveryMode.INCREMENTAL ? Optional.of(new Cursor("c=1")) : Optional.empty(), coverageBoundary(),
-                    mode == DiscoveryMode.INCREMENTAL ? Set.of("FULL_DISCOVERY", "INCREMENTAL_DISCOVERY") : Set.of("FULL_DISCOVERY"),
-                    now);
+                    capabilities(type, mode), now.plus(clockError));
+        }
+
+        /** How far the read plane's clock is from the core's. */
+        Run clockError(Duration value) {
+            clockError = value;
+            return this;
         }
 
         List<Coverage> coverage(boolean failAll) {
@@ -326,6 +366,8 @@ final class ProjectionLab {
         }
 
         /** Opens the run; it stays open. */
+        private Duration clockError = Duration.ZERO;
+
         Run open() {
             store.start(start(), PEER, digest(), now, Duration.ofMinutes(15), pinned);
             return this;
@@ -346,18 +388,79 @@ final class ProjectionLab {
             return deliver(true, Duration.ZERO);
         }
 
+        private RunCompletion completion;
+
         private String deliver(boolean failAll, Duration delay) {
             open();
             advance(delay);
+            deliverBatches(failAll);
+            try {
+                return complete().status();
+            } catch (RuntimeException e) {
+                throw new IllegalStateException("the completion of run " + id + " failed: " + e.getMessage(), e);
+            }
+        }
+
+        /** Opens the run and delivers its batches, without completing it. */
+        Run delivered() {
+            open();
+            deliverBatches(false);
+            return this;
+        }
+
+        /** Sends the completion of a delivered run, as often as wanted; nothing is published by it. */
+        JdbcObservationStore.Completed receive() {
+            return receive(store);
+        }
+
+        JdbcObservationStore.Completed receive(JdbcObservationStore receiver) {
+            return receiver.complete(completion, PEER, sha256(document()), document(), now, run -> pinned);
+        }
+
+        RunCompletion completion() {
+            return completion;
+        }
+
+        private String document() {
+            return CanonicalJson.write(ObservationWireFormat.encode(completion));
+        }
+
+        /**
+         * Sends the completion and, if it is received, makes one attempt to publish it, as the core's publisher
+         * does; calling it again repeats the same completion. An attempt that fails throws and leaves the run
+         * {@code COMPLETING}, due again at once. No other received run may be due.
+         */
+        Closed complete() {
+            return complete(store);
+        }
+
+        /** The same through another store: a run that continues in another database. */
+        Closed complete(JdbcObservationStore target) {
+            JdbcObservationStore.Completed received = receive(target);
+            if (!received.pending()) {
+                return new Closed(received.status(), received.duplicate(), Optional.empty());
+            }
+            Attempt attempt = target.beginAttempt(now, Duration.ZERO, 100).orElseThrow();
+            if (!attempt.run().equals(id)) {
+                throw new IllegalStateException("another received run was due: " + attempt.run());
+            }
+            return switch (target.publish(attempt, Clock.fixed(now, ZoneOffset.UTC), (peer, run, c) -> pinned)) {
+                case Attempted.Published p -> new Closed("PUBLISHED", false, Optional.of(p.publication()));
+                case Attempted.Rejected r -> new Closed("REJECTED", false, Optional.empty());
+                case Attempted.Superseded s -> new Closed("COMPLETING", true, Optional.empty());
+            };
+        }
+
+        private void deliverBatches(boolean failAll) {
             List<ObservationBatch> batches = new ArrayList<>();
             if (!failAll) {
                 List<Object> items = new ArrayList<>();
                 items.addAll(objects);
                 items.addAll(relationships);
-                for (int i = 0; i < items.size(); i += 1000) {
+                for (int i = 0; i < items.size(); i += batchItems) {
                     List<ObjectObservation> os = new ArrayList<>();
                     List<RelationshipObservation> rs = new ArrayList<>();
-                    for (Object item : items.subList(i, Math.min(items.size(), i + 1000))) {
+                    for (Object item : items.subList(i, Math.min(items.size(), i + batchItems))) {
                         if (item instanceof ObjectObservation o) {
                             os.add(o);
                         } else {
@@ -373,14 +476,9 @@ final class ProjectionLab {
             List<Coverage> coverage = coverage(failAll);
             long oc = batches.stream().mapToLong(b -> b.objects().size()).sum();
             long rc = batches.stream().mapToLong(b -> b.relationships().size()).sum();
-            RunCompletion completion = new RunCompletion(id, RunOutcome.of(coverage), RunCompletion.consistencyOf(coverage),
+            completion = new RunCompletion(id, RunOutcome.of(coverage), RunCompletion.consistencyOf(coverage),
                     batches.size(), oc, rc, coverage, List.of(), Optional.empty(), Optional.empty(),
                     Optional.ofNullable(identity), now.plusSeconds(1));
-            try {
-                return store.complete(completion, PEER, digest(), now, run -> pinned).status();
-            } catch (RuntimeException e) {
-                throw new IllegalStateException("the completion of run " + id + " failed: " + e.getMessage(), e);
-            }
         }
     }
 
@@ -410,6 +508,14 @@ final class ProjectionLab {
         db.superuser("SET session_replication_role = replica; SET search_path = identivyr; UPDATE observation_run SET status = 'ABANDONED', "
                 + "close_reason = 'EXPLICIT', closed_by = 'admin-it', close_event_id = gen_random_uuid(), closed_at = '"
                 + now + "' WHERE run_id = '" + run.value() + "' AND status = 'OPEN';");
+    }
+
+    static byte[] sha256(String text) {
+        try {
+            return java.security.MessageDigest.getInstance("SHA-256").digest(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     static byte[] digest() {

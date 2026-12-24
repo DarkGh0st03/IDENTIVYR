@@ -17,6 +17,8 @@ a:focus-visible,
 button:focus-visible,
 input:focus-visible,
 select:focus-visible,
+textarea:focus-visible,
+summary:focus-visible,
 .table-scroll:focus-visible {
   outline: 3px solid #1d4ed8;
   outline-offset: 2px;
@@ -146,6 +148,12 @@ button.link {
 
 .table-scroll {
   overflow-x: auto;
+  position: relative; /* what is hidden for the eye inside it stays inside it */
+}
+
+/* Many long values in one row: the table scrolls instead of breaking each value into letters. */
+table.many-columns {
+  min-width: 56rem;
 }
 
 table {
@@ -229,9 +237,124 @@ thead th {
   margin: 0.25rem 0 0.75rem;
 }
 
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.filters input,
+.filters select {
+  box-sizing: border-box;
+}
+
+.filters input.wide {
+  width: 28rem;
+  max-width: 100%;
+}
+
+.question-form fieldset {
+  margin: 0.75rem 0;
+  border: 1px solid #d0d5dd;
+  border-radius: 4px;
+}
+
+.question-form legend {
+  font-weight: 600;
+}
+
+.question-form textarea {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 40rem;
+  font: inherit;
+  font-weight: 400;
+}
+
+.choice {
+  display: inline-block;
+  margin-right: 1.25rem;
+}
+
+.stacked {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.2rem;
+  margin: 0.5rem 0;
+  font-weight: 600;
+}
+
+/* An outcome is told by its words and symbol; the border style repeats it without relying on the colour. */
+.verdict {
+  display: flex;
+  gap: 1rem;
+  padding: 0.75rem 1rem;
+  border: 3px solid #475467;
+  border-radius: 6px;
+  background: #fff;
+}
+
+.verdict p {
+  margin: 0.2rem 0;
+}
+
+.verdict-symbol {
+  min-width: 2.5rem;
+  font-size: 1.75rem;
+  font-weight: 700;
+  line-height: 1.2;
+  text-align: center;
+}
+
+.verdict .verdict-title {
+  font-size: 1.25rem;
+  font-weight: 700;
+}
+
+.verdict-confirmed {
+  border-color: #067647;
+}
+
+.verdict-denied {
+  border-style: double;
+  border-width: 6px;
+  border-color: #b42318;
+}
+
+.verdict-potential {
+  border-style: dashed;
+  border-color: #6941c6;
+}
+
+.verdict-unknown,
+.verdict-unrecognised {
+  border-style: dotted;
+  border-color: #b54708;
+  background: #fffaeb;
+}
+
+.path > li {
+  margin-bottom: 0.6rem;
+}
+
+.coded .code,
+li > .code,
+.path .code,
+.path .tag,
+.verdict .code,
+.notice .code,
+.alert .code {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 @media (max-width: 40rem) {
   .facts {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .facts dt {
@@ -243,4 +366,50 @@ thead th {
   .filters select {
     width: 100%;
   }
+}
+
+.tag-severity-high {
+  border-color: #b42318;
+  background: #fef3f2;
+  font-weight: 600;
+}
+
+/* Outside a table nothing scrolls: a long tag wraps instead of widening the page. */
+.facts .tag {
+  white-space: normal;
+}
+
+/* Two links on lines next to each other: the space keeps each one a target of 24 pixels. */
+.related {
+  margin-top: 0.5rem;
+}
+
+td .coded,
+dd .coded,
+dd > ul {
+  margin: 0;
+  padding-left: 1.1rem;
+}
+
+/* Text of a source can be one long word: it wraps instead of widening the page. */
+main {
+  overflow-wrap: break-word;
+}
+
+.verdict > div {
+  min-width: 0;
+}
+
+.filters label {
+  min-width: 0;
+}
+
+.filters select {
+  max-width: 100%;
+}
+
+/* A document shown exactly as it is approved: it wraps instead of widening the page. */
+pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }

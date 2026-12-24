@@ -6,7 +6,6 @@ import io.identivyr.app.readplane.connector.activedirectory.ActiveDirectoryConne
 import io.identivyr.app.readplane.connector.activedirectory.JndiDirectory;
 import io.identivyr.app.readplane.connector.postgresql.PostgresqlConnector;
 import io.identivyr.app.readplane.delivery.CoreDelivery;
-import io.identivyr.app.readplane.delivery.ServiceTls;
 import io.identivyr.connector.spi.Connector;
 import io.identivyr.connector.spi.ConnectorConfiguration;
 import io.identivyr.connector.spi.ConnectorContractException;
@@ -17,6 +16,7 @@ import io.identivyr.observation.ConnectorInstanceId;
 import io.identivyr.observation.Coverage;
 import io.identivyr.observation.RunCompletion;
 import io.identivyr.observation.SourceSystemKey;
+import io.identivyr.platform.security.ServiceTls;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.PrintStream;
@@ -30,6 +30,8 @@ import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
+import java.util.TreeSet;
 import javax.net.ssl.SSLContext;
 
 /**
@@ -46,6 +48,7 @@ import javax.net.ssl.SSLContext;
  * core.endpoint=https://127.0.0.1:18443 core.identity=spiffe://identivyr.lab/core
  * tls.keystore=/abs/read-plane.p12      tls.truststore=/abs/service-truststore.p12
  * delivery.batch-size=500  delivery.timeout=PT30S  discovery.timeout=PT10M   (optional)
+ * delivery.completion-timeout=PT10M  (optional; how long to wait for the core to publish, at most PT1H)
  * </pre>
  *
  * <p>The key store and trust store passwords are files {@value #KEYSTORE_PASSWORD} and
@@ -65,9 +68,14 @@ import javax.net.ssl.SSLContext;
  * {@code connect-timeout} and {@code timeout}.
  *
  * <p>Exit status: 0 complete, 3 partial, 4 failed (published or recorded as such by the core), 5
- * delivery failed (nothing is published at the core: the run stays open, unless the core closed it
- * {@code REJECTED} for its source identity), 6 connector contract violation
- * (not published), 2 configuration error.
+ * delivery failed or refused (the core confirmed no publication), 6 connector contract violation
+ * (not published), 7 the core received the whole run and had not decided it when the wait ended (it is
+ * published or rejected later, without this command; ADR-047), 2 configuration error. Only 0 and 3 mean that
+ * the core confirmed the publication.
+ *
+ * <p>A property that this command or the connector type does not read is a configuration error, before the
+ * source or the core is contacted: a misspelt {@code cluster-uid}, {@code system-identifier} or
+ * {@code domain-sid} would otherwise leave the identity of the source to the core's check alone, and nobody would know.
  */
 public final class DiscoverCommand {
 
@@ -76,6 +84,21 @@ public final class DiscoverCommand {
     /** The Kubernetes connector's short-lived service-account token, minted per run (never a setting). */
     static final String KUBERNETES_TOKEN = "kubernetes_token";
     static final String DEFAULT_SECRETS_DIR = "/run/secrets/identivyr-read-plane";
+
+    private static final String SETTING = "connector.setting.";
+    /** Every property of the file that this command reads, beside the settings of the connector. */
+    private static final Set<String> PROPERTIES = Set.of("connector.instance", "connector.type", "connector.source",
+            "core.endpoint", "core.identity", "tls.keystore", "tls.truststore",
+            "delivery.batch-size", "delivery.timeout", "delivery.completion-timeout", "discovery.timeout");
+    /** Every setting that each connector type reads. */
+    private static final Map<String, Set<String>> SETTINGS = Map.of(
+            HrCsvConnector.TYPE, Set.of("directory"),
+            KubernetesConnector.TYPE, Set.of("api-server", "ca-file", "namespaces", "cluster-uid", "page-size", "max-items",
+                    "request-timeout"),
+            PostgresqlConnector.TYPE, Set.of("host", "port", "user", "ca-file", "databases", "schemas", "system-identifier",
+                    "max-objects", "connect-timeout", "statement-timeout"),
+            ActiveDirectoryConnector.TYPE, Set.of("host", "port", "user", "ca-file", "base-dns", "domain-sid", "max-objects",
+                    "page-size", "member-range", "max-lookups", "connect-timeout", "timeout"));
 
     private DiscoverCommand() {
     }
@@ -98,12 +121,13 @@ public final class DiscoverCommand {
             source = new SourceSystemKey(required(config, "connector.source"));
             Map<String, String> settings = new LinkedHashMap<>();
             for (String name : config.stringPropertyNames()) {
-                if (name.startsWith("connector.setting.")) {
-                    settings.put(name.substring("connector.setting.".length()), config.getProperty(name));
+                if (name.startsWith(SETTING)) {
+                    settings.put(name.substring(SETTING.length()), config.getProperty(name));
                 }
             }
             ConnectorConfiguration configuration = new ConnectorConfiguration(instance, source, settings);
             String type = required(config, "connector.type");
+            refuseUnknown(config, type);
             connector = switch (type) {
                 case HrCsvConnector.TYPE -> new HrCsvConnector(configuration, Clock.systemUTC());
                 case KubernetesConnector.TYPE -> new KubernetesConnector(configuration, Clock.systemUTC(),
@@ -120,7 +144,8 @@ public final class DiscoverCommand {
                     Path.of(required(config, "tls.truststore")), secret(secrets, TRUSTSTORE_PASSWORD),
                     required(config, "core.identity"));
             Duration deliveryTimeout = Duration.parse(config.getProperty("delivery.timeout", "PT30S"));
-            delivery = new CoreDelivery(URI.create(required(config, "core.endpoint")), tls, deliveryTimeout, Duration.ofSeconds(1));
+            delivery = new CoreDelivery(URI.create(required(config, "core.endpoint")), tls, deliveryTimeout, Duration.ofSeconds(1),
+                    CoreDelivery.CompletionWait.upTo(Duration.parse(config.getProperty("delivery.completion-timeout", "PT10M"))));
             runner = new DiscoveryRunner(Clock.systemUTC(), Integer.parseInt(config.getProperty("delivery.batch-size", "500")),
                     Duration.parse(config.getProperty("discovery.timeout", "PT10M")));
         } catch (IllegalArgumentException | IOException | GeneralSecurityException | ConnectorException e) {
@@ -148,11 +173,29 @@ public final class DiscoverCommand {
                 case FAILED -> 4;
             };
         } catch (DeliveryException e) {
-            err.println("discover: delivery failed: " + e.code() + "; nothing is published at the core (the run stays open unless the core closed it REJECTED)");
+            if (e.code().equals("delivery.completion-pending")) {
+                err.println("discover: " + e.code() + ": the core received the run and has not published it yet; it decides without this command");
+                return 7;
+            }
+            err.println("discover: delivery failed: " + e.code() + "; the core confirmed no publication");
             return 5;
         } catch (ConnectorContractException e) {
             err.println("discover: connector contract violation in run " + e.run() + "; the run is not published");
             return 6;
+        }
+    }
+
+    private static void refuseUnknown(Properties config, String type) {
+        Set<String> settings = SETTINGS.get(type);
+        if (settings == null) {
+            return; // an unknown type has its own error
+        }
+        for (String name : new TreeSet<>(config.stringPropertyNames())) {
+            boolean known = name.startsWith(SETTING) ? settings.contains(name.substring(SETTING.length())) : PROPERTIES.contains(name);
+            if (!known) {
+                throw new IllegalArgumentException("unknown configuration property " + name + " (the settings of a " + type
+                        + " connector are " + SETTING + new TreeSet<>(settings) + ")");
+            }
         }
     }
 

@@ -1,0 +1,20 @@
+-- One relation of every kind, for the role $ROLE to try. The schema is its to use, and "mine" its own.
+CREATE EXTENSION postgres_fdw;
+CREATE SERVER lo FOREIGN DATA WRAPPER postgres_fdw OPTIONS (host '/var/run/postgresql', dbname '$DATABASE');
+CREATE USER MAPPING FOR $ROLE SERVER lo OPTIONS (user 'postgres', password_required 'false');
+CREATE USER MAPPING FOR postgres SERVER lo OPTIONS (user 'postgres');
+CREATE SCHEMA s;
+GRANT USAGE ON SCHEMA s TO $ROLE;
+CREATE SCHEMA mine AUTHORIZATION $ROLE;
+CREATE TABLE s.base (id int PRIMARY KEY, a int);
+INSERT INTO s.base VALUES (1, 1);
+CREATE TABLE s.table (id int PRIMARY KEY, a int);
+INSERT INTO s.table VALUES (1, 1);
+CREATE TABLE s.partitioned_table (id int PRIMARY KEY, a int) PARTITION BY LIST (id);
+CREATE TABLE s.part PARTITION OF s.partitioned_table DEFAULT;
+INSERT INTO s.partitioned_table VALUES (1, 1);
+CREATE VIEW s.view AS SELECT id, a FROM s.base;
+CREATE MATERIALIZED VIEW s.materialized_view AS SELECT id, a FROM s.base;
+CREATE FOREIGN TABLE s.foreign_table (id int, a int) SERVER lo OPTIONS (schema_name 's', table_name 'base');
+CREATE SEQUENCE s.sequence;
+CREATE FUNCTION s.t() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NULL; END';

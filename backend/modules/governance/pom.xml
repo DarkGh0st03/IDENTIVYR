@@ -20,6 +20,22 @@
       <groupId>io.identivyr</groupId>
       <artifactId>access</artifactId>
     </dependency>
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.assertj</groupId>
+      <artifactId>assertj-core</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <!-- Tests only: reads the declaration example and the synthetic scenario. The module itself parses no file. -->
+      <groupId>tools.jackson.core</groupId>
+      <artifactId>jackson-databind</artifactId>
+      <scope>test</scope>
+    </dependency>
   </dependencies>
 
   <build>
@@ -37,6 +53,8 @@
                   <includes>
                     <include>io.identivyr:model</include>
                     <include>io.identivyr:access</include>
+                    <!-- Received through access only (ADR-046). A direct use still fails the architecture tests. -->
+                    <include>io.identivyr:observation</include>
                   </includes>
                 </bannedDependencies>
               </rules>

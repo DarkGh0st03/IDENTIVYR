@@ -48,6 +48,7 @@
     <module>apps/read-plane-app</module>
     <module>apps/executor-app</module>
     <module>apps/approval-authority-app</module>
+    <module>apps/access-verifier-app</module>
     <!-- Boundary verification. -->
     <module>architecture-tests</module>
   </modules>
@@ -135,6 +136,11 @@
         <version>${project.version}</version>
       </dependency>
       <dependency>
+        <groupId>io.identivyr</groupId>
+        <artifactId>access-verifier-app</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
         <groupId>com.tngtech.archunit</groupId>
         <artifactId>archunit-junit5</artifactId>
         <version>${archunit.version}</version>
@@ -206,7 +212,7 @@
                     <exclude>org.springframework.boot:spring-boot-security-oauth2*</exclude>
                     <exclude>com.nimbusds:*</exclude>
                   </excludes>
-                  <message>OAuth 2.0 / JOSE libraries are allowed in the core runtime only (ADR-034).</message>
+                  <message>OAuth 2.0 / JOSE libraries are allowed in the core runtime and, as a client, in the Approval Authority only (ADR-034, ADR-052).</message>
                 </bannedDependencies>
               </rules>
             </configuration>
@@ -235,7 +241,7 @@
                     <exclude>org.springframework.boot:spring-boot-jdbc</exclude>
                     <exclude>org.springframework.boot:spring-boot-flyway</exclude>
                   </excludes>
-                  <message>JDBC, connection pools and Flyway are allowed in the core runtime only (ADR-035).</message>
+                  <message>JDBC, connection pools and Flyway are allowed in the core runtime and in the Approval Authority only (ADR-035, ADR-052).</message>
                 </bannedDependencies>
               </rules>
             </configuration>

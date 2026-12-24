@@ -1,0 +1,249 @@
+{
+ "server": "v1.36.8",
+ "seed": 5,
+ "samples": 100,
+ "questions_per_sample": 100,
+ "mistakes": {
+  "NONE": {
+   "findings": 0,
+   "kinds": {}
+  },
+  "ANY_SUFFIX_GRANTS_RESOURCE": {
+   "findings": 27,
+   "kinds": {
+    "FALSE-CONFIRMATION": 27
+   }
+  },
+  "ANY_SUFFIX_IGNORED": {
+   "findings": 10,
+   "kinds": {
+    "FALSE-DENIAL": 9,
+    "MISSED-CONFIRMATION": 1
+   }
+  },
+  "API_GROUP_IGNORED": {
+   "findings": 181,
+   "kinds": {
+    "FALSE-CONFIRMATION": 181
+   }
+  },
+  "CORE_GROUP_IS_ANY": {
+   "findings": 57,
+   "kinds": {
+    "FALSE-CONFIRMATION": 57
+   }
+  },
+  "EMPTY_NAME_IGNORED": {
+   "findings": 3,
+   "kinds": {
+    "MISSED-CONFIRMATION": 1,
+    "UNEXPLAINED-UNKNOWN": 2
+   }
+  },
+  "EMPTY_NAME_IS_ANY": {
+   "findings": 27,
+   "kinds": {
+    "FALSE-CONFIRMATION": 27
+   }
+  },
+  "EVERY_URL_IS_A_PREFIX": {
+   "findings": 16,
+   "kinds": {
+    "FALSE-CONFIRMATION": 16
+   }
+  },
+  "FIRST_RULE_ONLY": {
+   "findings": 350,
+   "kinds": {
+    "FALSE-DENIAL": 304,
+    "MISSED-CONFIRMATION": 46
+   }
+  },
+  "GROUPS_IGNORED": {
+   "findings": 336,
+   "kinds": {
+    "FALSE-DENIAL": 309,
+    "MISSED-CONFIRMATION": 27
+   }
+  },
+  "GROUP_WILDCARD_IGNORED": {
+   "findings": 82,
+   "kinds": {
+    "FALSE-DENIAL": 71,
+    "MISSED-CONFIRMATION": 11
+   }
+  },
+  "MASTERS_DECIDED": {
+   "findings": 61,
+   "kinds": {
+    "OUT-OF-DOMAIN-DECIDED": 61
+   }
+  },
+  "NAMESPACE_IGNORED": {
+   "findings": 136,
+   "kinds": {
+    "FALSE-CONFIRMATION": 135,
+    "UNEXPLAINED-UNKNOWN": 1
+   }
+  },
+  "NAMES_IGNORED": {
+   "findings": 128,
+   "kinds": {
+    "FALSE-CONFIRMATION": 128
+   }
+  },
+  "NAMES_IGNORED_WITHOUT_A_NAME": {
+   "findings": 69,
+   "kinds": {
+    "FALSE-CONFIRMATION": 69
+   }
+  },
+  "NAME_OF_CREATE_COMPARED": {
+   "findings": 7,
+   "kinds": {
+    "FALSE-CONFIRMATION": 7
+   }
+  },
+  "NODES_DECIDED": {
+   "findings": 177,
+   "kinds": {
+    "OUT-OF-DOMAIN-DECIDED": 177
+   }
+  },
+  "NO_NAMESPACE_ASKED_IS_A_DENIAL": {
+   "findings": 0,
+   "kinds": {}
+  },
+  "NO_NAME_ASKED_IS_A_DENIAL": {
+   "findings": 7,
+   "kinds": {
+    "FALSE-DENIAL": 7
+   }
+  },
+  "RESOURCES_GRANT_URLS": {
+   "findings": 1,
+   "kinds": {
+    "FALSE-CONFIRMATION": 1
+   }
+  },
+  "RESOURCE_GRANTS_SUBRESOURCES": {
+   "findings": 18,
+   "kinds": {
+    "FALSE-CONFIRMATION": 18
+   }
+  },
+  "RESOURCE_STAR_IS_A_PREFIX": {
+   "findings": 14,
+   "kinds": {
+    "FALSE-CONFIRMATION": 14
+   }
+  },
+  "RESOURCE_WILDCARD_IGNORED": {
+   "findings": 69,
+   "kinds": {
+    "FALSE-DENIAL": 67,
+    "MISSED-CONFIRMATION": 2
+   }
+  },
+  "RESOURCE_WILDCARD_WITHOUT_SUBRESOURCES": {
+   "findings": 1,
+   "kinds": {
+    "FALSE-DENIAL": 1
+   }
+  },
+  "ROLE_BINDING_GRANTS_CLUSTER_SCOPE": {
+   "findings": 162,
+   "kinds": {
+    "FALSE-CONFIRMATION": 161,
+    "UNEXPLAINED-UNKNOWN": 1
+   }
+  },
+  "ROLE_BINDING_GRANTS_URLS": {
+   "findings": 117,
+   "kinds": {
+    "FALSE-CONFIRMATION": 117
+   }
+  },
+  "ROLE_KIND_IGNORED": {
+   "findings": 60,
+   "kinds": {
+    "FALSE-CONFIRMATION": 60
+   }
+  },
+  "ROLE_NAMESPACE_IGNORED": {
+   "findings": 60,
+   "kinds": {
+    "FALSE-CONFIRMATION": 60
+   }
+  },
+  "RULES_COMBINED": {
+   "findings": 138,
+   "kinds": {
+    "FALSE-CONFIRMATION": 137,
+    "UNEXPLAINED-UNKNOWN": 1
+   }
+  },
+  "SERVICE_ACCOUNT_BY_USER_NAME_IGNORED": {
+   "findings": 93,
+   "kinds": {
+    "FALSE-DENIAL": 93
+   }
+  },
+  "SERVICE_ACCOUNT_NAMESPACE_IGNORED": {
+   "findings": 17,
+   "kinds": {
+    "FALSE-CONFIRMATION": 17
+   }
+  },
+  "SUBJECT_KIND_IGNORED": {
+   "findings": 9,
+   "kinds": {
+    "FALSE-CONFIRMATION": 9
+   }
+  },
+  "SUBRESOURCE_GRANTS_RESOURCE": {
+   "findings": 67,
+   "kinds": {
+    "FALSE-CONFIRMATION": 67
+   }
+  },
+  "UNKNOWN_GROUPS_ARE_NO_GROUPS": {
+   "findings": 1114,
+   "kinds": {
+    "DENIED-WITHOUT-KNOWLEDGE": 1114
+   }
+  },
+  "UNKNOWN_GROUPS_BEFORE_THE_NAME": {
+   "findings": 138,
+   "kinds": {
+    "MISSED-CONFIRMATION": 138
+   }
+  },
+  "UNKNOWN_GROUPS_DENIED_WITHOUT_A_GROUP_GRANT": {
+   "findings": 1055,
+   "kinds": {
+    "DENIED-WITHOUT-KNOWLEDGE": 1055
+   }
+  },
+  "URL_PREFIX_IGNORED": {
+   "findings": 120,
+   "kinds": {
+    "FALSE-DENIAL": 92,
+    "MISSED-CONFIRMATION": 28
+   }
+  },
+  "URL_PREFIX_INCLUDES_ITS_PARENT": {
+   "findings": 3,
+   "kinds": {
+    "FALSE-CONFIRMATION": 3
+   }
+  },
+  "VERB_WILDCARD_IGNORED": {
+   "findings": 117,
+   "kinds": {
+    "FALSE-DENIAL": 104,
+    "MISSED-CONFIRMATION": 13
+   }
+  }
+ }
+}

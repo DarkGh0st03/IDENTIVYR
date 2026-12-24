@@ -167,7 +167,7 @@ public final class ProjectionRules {
     private static Finding unsuccessfulFinding(Run r) {
         return switch (r.status()) {
             case "FAILED" -> Finding.of(Reason.LATEST_ATTEMPT_FAILED, r.runId());
-            case "REJECTED" -> new Finding(Reason.LATEST_ATTEMPT_REJECTED, r.runId(), r.closeReason() + "/" + r.rejectionBasis());
+            case "REJECTED" -> new Finding(Reason.LATEST_ATTEMPT_REJECTED, r.runId(), r.rejectionDetail());
             default -> {
                 if ("EXPLICIT".equals(r.closeReason())) {
                     yield Finding.of(Reason.LATEST_ATTEMPT_ABANDONED_EXPLICIT, r.runId());
@@ -188,10 +188,11 @@ public final class ProjectionRules {
      * completion (published or failed) that reported the bound identity. A failed run is identity evidence
      * only: the store compared its identity with the pin and the binding before accepting it, but it
      * refreshes no object, relationship or coverage (D5). Rejections before the confirmation are superseded
-     * by it; rejections after it are evidence against it, by their stored reason and basis, never by the
-     * policy in force now. A later accepted run of the same identity restores confidence by becoming the
+     * by it; refusals of the identity after it are evidence against it, by their stored reason and basis,
+     * never by the policy in force now. A run refused for another reason (V8) is an attempt that did not
+     * confirm the identity again, like an abandoned one. A later accepted run of the same identity restores confidence by becoming the
      * confirmation. The decisive evidence (the latest conflicting rejection since the confirmation, the
-     * number of closed runs since it, whether any rejection exists) is selected from the whole history;
+     * number of closed runs since it, whether any identity was ever refused) is selected from the whole history;
      * the recent runs only add findings for the runs they list (M1.4b review, R02).
      */
     private static IdentityAssessment identity(Source s, Instant at) {
@@ -202,7 +203,7 @@ public final class ProjectionRules {
         ProjectionEvidence.IdentityEvidence evidence = s.identityEvidence();
         TreeSet<Finding> findings = new TreeSet<>(Finding.ORDER);
         if (!config.identityRequired() && pin.isEmpty() && bound.isEmpty() && confirmation == null
-                && !evidence.rejectionsRecorded()) {
+                && !evidence.identityRejectionsRecorded()) {
             return new IdentityAssessment(IdentityConfidence.NOT_APPLICABLE, List.of(Finding.of(Reason.IDENTITY_NOT_REQUIRED)));
         }
         int listed = 0;
@@ -254,7 +255,10 @@ public final class ProjectionRules {
         if (!r.status().equals("REJECTED")) {
             return Finding.of(Reason.LATER_ATTEMPTS_DID_NOT_RECONFIRM, r.runId());
         }
-        String detail = r.closeReason() + "/" + r.rejectionBasis();
+        String detail = r.rejectionDetail();
+        if (!r.identityRejected()) {
+            return new Finding(Reason.LATER_ATTEMPTS_DID_NOT_RECONFIRM, r.runId(), detail);
+        }
         return switch (r.closeReason()) {
             case "SOURCE_IDENTITY_MISMATCH" -> new Finding(Reason.IDENTITY_MISMATCH_WITH_CONFIGURATION, r.runId(), detail);
             case "SOURCE_IDENTITY_CHANGED" -> new Finding(Reason.IDENTITY_CHANGED_FROM_BINDING, r.runId(), detail);
@@ -359,7 +363,8 @@ public final class ProjectionRules {
 
         return new CoverageEntryState(key, inScope, requestedByLatest, result, ref(attempt),
                 entryCoverage(covering), entryCoverage(positive), entryCoverage(eligible), positiveEligibility, freshness,
-                List.copyOf(findings));
+                List.copyOf(findings), covering == null ? null : new Projection.EvidenceScope(covering.run().runId(),
+                        scopeKey(config.consistencyScope(), key.partition(), key.kind(), key.type())));
     }
 
     private static boolean unsuccessful(EntryResult result) {
@@ -417,7 +422,7 @@ public final class ProjectionRules {
         FactVersion version = o.currentVersion() == 0 ? null
                 : new FactVersion(o.currentVersion(), o.versionRunId(), o.versionObservationId(), o.versionRecordedAt(), o.facts());
         LatestObservation latest = new LatestObservation(o.lastRunId(), o.lastObservationId(), o.lastRunReceivedAt(),
-                o.lastObservedAtClaim(), sortedNames(o.lastUncertainties()));
+                o.lastObservedAtClaim(), sortedNames(o.lastUncertainties()), o.runs().lastRunConnectorVersion());
         return new ObjectState(s.source(), o.type(), o.nativeId(), o.partition(), a.applicability, a.findings, o.presence(),
                 version, latest, o.firstRunId(), o.firstObservedAtClaim(), item.evidence, item.covering,
                 source.identityConfidence());
@@ -472,7 +477,7 @@ public final class ProjectionRules {
             applicability = unknown ? Applicability.UNKNOWN : uncertain ? Applicability.UNCERTAIN : Applicability.CONTEMPORARY;
         }
         LatestObservation latest = new LatestObservation(r.lastRunId(), r.lastObservationId(), r.lastRunReceivedAt(),
-                r.lastObservedAtClaim(), sortedNames(r.lastUncertainties()));
+                r.lastObservedAtClaim(), sortedNames(r.lastUncertainties()), r.runs().lastRunConnectorVersion());
         return new RelationshipState(s.source(), r.type(), from, to, r.partition(), applicability, List.copyOf(findings),
                 r.presence(), latest, r.firstRunId(), r.firstObservedAtClaim(), item.evidence, item.covering, snapshot,
                 source.identityConfidence());

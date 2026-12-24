@@ -61,6 +61,16 @@
           "name": "platform-admin",
           "description": "IDENTIVYR administrative plane. M0.2 grants read access to the caller's own admin session only."
         }
+      ],
+      "identivyr-approval-authority": [
+        {
+          "name": "remediation-requester",
+          "description": "May confirm, on the authority's pages, the remediations proposed in this person's name."
+        },
+        {
+          "name": "remediation-approver",
+          "description": "May approve or reject the remediations requested by someone else."
+        }
       ]
     }
   },
@@ -136,6 +146,59 @@
           "consentRequired": false,
           "config": {
             "usermodel.clientRoleMapping.clientId": "identivyr-core-api",
+            "claim.name": "resource_access.${client_id}.roles",
+            "jsonType.label": "String",
+            "multivalued": "true",
+            "id.token.claim": "false",
+            "access.token.claim": "false",
+            "introspection.token.claim": "false",
+            "userinfo.token.claim": "true",
+            "lightweight.claim": "false"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "identivyr-approval-authority",
+      "name": "IDENTIVYR Approval Authority",
+      "description": "Pages of the Approval Authority (ADR-052). Confidential client: Authorization Code with PKCE (S256), no refresh token.",
+      "enabled": true,
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${IDV_APPROVAL_CLIENT_SECRET}",
+      "bearerOnly": false,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "frontchannelLogout": false,
+      "consentRequired": false,
+      "fullScopeAllowed": false,
+      "protocol": "openid-connect",
+      "rootUrl": "http://approval.localhost:8083",
+      "baseUrl": "/approval",
+      "redirectUris": ["http://approval.localhost:8083/approval/callback"],
+      "webOrigins": [],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "minimum.acr.value": "mfa",
+        "default.acr.values": "mfa",
+        "use.refresh.tokens": "false",
+        "oauth2.device.authorization.grant.enabled": "false",
+        "oidc.ciba.grant.enabled": "false",
+        "backchannel.logout.session.required": "true",
+        "exclude.session.state.from.auth.response": "false"
+      },
+      "defaultClientScopes": ["basic", "acr", "profile"],
+      "optionalClientScopes": [],
+      "protocolMappers": [
+        {
+          "name": "current approval roles in userinfo",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-client-role-mapper",
+          "consentRequired": false,
+          "config": {
+            "usermodel.clientRoleMapping.clientId": "identivyr-approval-authority",
             "claim.name": "resource_access.${client_id}.roles",
             "jsonType.label": "String",
             "multivalued": "true",
@@ -286,7 +349,27 @@
       ],
       "requiredActions": ["UPDATE_PASSWORD", "CONFIGURE_TOTP"],
       "clientRoles": {
-        "identivyr-core-api": ["platform-admin"]
+        "identivyr-core-api": ["platform-admin"],
+        "identivyr-approval-authority": ["remediation-requester"]
+      }
+    },
+    {
+      "username": "idv-approver",
+      "enabled": true,
+      "email": "idv-approver@identivyr.invalid",
+      "emailVerified": true,
+      "firstName": "Initial",
+      "lastName": "Approver",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${IDV_INITIAL_APPROVER_PASSWORD}",
+          "temporary": true
+        }
+      ],
+      "requiredActions": ["UPDATE_PASSWORD", "CONFIGURE_TOTP"],
+      "clientRoles": {
+        "identivyr-approval-authority": ["remediation-approver"]
       }
     }
   ]

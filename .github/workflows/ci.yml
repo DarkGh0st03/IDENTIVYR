@@ -195,7 +195,7 @@ jobs:
         run: python3 -m unittest discover -s tools/synthetic-org/tests -v
       - name: Build the core and read plane jars (used by migrate, smoke and discover)
         working-directory: backend
-        run: ./mvnw -B -ntp -pl apps/core-app,apps/read-plane-app -am package -DskipTests
+        run: ./mvnw -B -ntp -pl apps/core-app,apps/read-plane-app,apps/approval-authority-app,apps/executor-app,apps/access-verifier-app -am package -DskipTests
       - name: Lab lifecycle (M0 admin plane, M1.1 HR discovery over mTLS)
         run: infra/admin-plane/admin-plane.sh lifecycle
       - name: Service state on failure
@@ -252,7 +252,7 @@ jobs:
           python3 --version
       - name: Build the core and read plane jars
         working-directory: backend
-        run: ./mvnw -B -ntp -pl apps/core-app,apps/read-plane-app -am package -DskipTests
+        run: ./mvnw -B -ntp -pl apps/core-app,apps/read-plane-app,apps/approval-authority-app,apps/executor-app,apps/access-verifier-app -am package -DskipTests
       - name: Kubernetes lab lifecycle (admin plane, Kind cluster, discovery, denials, comparison, teardown)
         env:
           IDV_KIND: ${{ runner.temp }}/kind
@@ -342,7 +342,7 @@ jobs:
           python3 --version
       - name: Build the core and read plane jars
         working-directory: backend
-        run: ./mvnw -B -ntp -pl apps/core-app,apps/read-plane-app -am package -DskipTests
+        run: ./mvnw -B -ntp -pl apps/core-app,apps/read-plane-app,apps/approval-authority-app,apps/executor-app,apps/access-verifier-app -am package -DskipTests
       - name: PostgreSQL lab lifecycle (admin plane, target, denials, discoveries, comparison, teardown)
         run: infra/admin-plane/admin-plane.sh postgresql-lifecycle
       - name: Target and service state on failure
@@ -394,7 +394,7 @@ jobs:
           python3 --version
       - name: Build the core and read plane jars
         working-directory: backend
-        run: ./mvnw -B -ntp -pl apps/core-app,apps/read-plane-app -am package -DskipTests
+        run: ./mvnw -B -ntp -pl apps/core-app,apps/read-plane-app,apps/approval-authority-app,apps/executor-app,apps/access-verifier-app -am package -DskipTests
       - name: Active Directory lab lifecycle (admin plane, DC, denials, discoveries, comparison, teardown)
         run: infra/admin-plane/admin-plane.sh active-directory-lifecycle
       - name: DC and service state on failure
@@ -431,7 +431,7 @@ jobs:
           echo "${TRIVY_SHA256}  ${archive}" | sha256sum --check --strict
           tar -xzf "$archive" trivy
           ./trivy --version
-      - name: Scan the digest-pinned images in the admin-plane Compose file
+      - name: Scan the images in the admin-plane Compose file
         env:
           # Proposed exceptions are applied for review only; on main only accepted ones apply.
           IDV_EXCEPTIONS_MODE: ${{ github.ref == 'refs/heads/main' && 'accepted-only' || 'review' }}

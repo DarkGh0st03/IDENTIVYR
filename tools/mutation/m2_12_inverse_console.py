@@ -1,0 +1,86 @@
+#!/usr/bin/env python3
+"""Deliberate faults in "who has this access?" (M2-12), run by the runner of the access page.
+
+    tools/mutation/m2_12_inverse_console.py [TEXT ...]    only the faults whose name contains one of the texts
+"""
+import sys
+
+import m2_12_access_console as runner
+
+API, TEXT, ANSWER, PAGE = "access-api.ts", "access-text.ts", "inverse-answer.ts", "access.page.ts"
+KUBERNETES, POSTGRESQL, DIRECTORY = "kubernetes-question.ts", "postgresql-question.ts", "directory-question.ts"
+runner.FAULTS = [
+    ("missing subjects unsaid", ANSWER, "@if (a.subjectSet.enumerable) {", "@if (true) {"),
+    ("complete answer called incomplete", ANSWER, "@if (a.subjectSet.enumerable) {", "@if (false) {"),
+    ("why somebody is missing hidden", ANSWER, '[items]="a.subjectSet.reasons"', '[items]="[]"'),
+    ("missing subjects not announced", PAGE, "who.subjectSet.enumerable ? ''", "true ? ''"),
+    ("unknown not announced", PAGE, "${who.counts.UNKNOWN} not determinable", "${0} not determinable"),
+    ("unknown hidden", ANSWER, "@if (n.UNKNOWN > 0) {", "@if (n.UNKNOWN > 999) {"),
+    ("unknown as without the access", ANSWER, "These are not without the access.", "These are without the access."),
+    ("not evaluated hidden", ANSWER, "@if (n.NOT_EVALUATED > 0) {", "@if (n.NOT_EVALUATED > 999) {"),
+    ("not evaluated as without the access", ANSWER, "Nothing is known about these.", "These do not have the access."),
+    ("not evaluated not announced", PAGE, "who.counts.NOT_EVALUATED > 0", "who.counts.NOT_EVALUATED < 0"),
+    ("not evaluated list disagreeing with its number", API, "(value['notEvaluated'] as unknown[]).length === counts['NOT_EVALUATED']", "isCount(counts['NOT_EVALUATED'])"),
+    ("complete although cut short", API, "!(subjectSet['enumerable'] === true && counts['NOT_EVALUATED'] > 0) && ", ""),
+    ("PUBLIC unexplained", ANSWER, "@if (l.subject.type === 'pg.public') {", "@if (false) {"),
+    ("potential hidden", ANSWER, "@if (n.POTENTIAL > 0) {", "@if (n.POTENTIAL > 999) {"),
+    ("open preconditions hidden", ANSWER, "@if (l.residualConditions.length > 0) {", "@if (l.residualConditions.length > 999) {"),
+    ("uncertain line as established", ANSWER, "line.definitive ? 'Established fact'", "line.currency ? 'Established fact'"),
+    ("reservations of a line hidden", ANSWER, "@if (why.length > 0) {", "@if (why.length > 999) {"),
+    ("notes and reasons mixed up", ANSWER, "[...line.notes, ...line.reasons]", "[...line.notes]"),
+    ("hypothesis of a line hidden", ANSWER, "@if (l.conditionalOn.length > 0) {", "@if (l.conditionalOn.length > 999) {"),
+    ("invented member hidden", ANSWER, "@if (l.askedAs; as other) {", "@if (null; as other) {"),
+    ("what the denials leave open hidden", ANSWER, "@if (denied().length > 0) {", "@if (denied().length > 999) {"),
+    ("membership worded as an access", ANSWER, "=== 'active-directory-membership'", "=== 'x'"),
+    ("limits hidden", ANSWER, "@for (l of a.limits; track $index) {", "@for (l of []; track $index) {"),
+    ("paths not modelled hidden", PAGE, "(this.answer() ?? this.inverseAnswer())?.question", "this.answer()?.question"),
+    ("raw name of a source", ANSWER, "<bdi>{{ show(a.question.source) }}</bdi>", "<bdi>{{ a.question.source }}</bdi>"),
+    ("list shorter than its number accepted", API, "(value[list] as unknown[]).length === counts[count]", "true"),
+    ("numbers that do not add up accepted", API, " === counts['candidates'] &&", " >= 0 &&"),
+    ("unknown number accepted", API, "Object.keys(counts).length === COUNTS.length + 1 &&", ""),
+    ("complete set with reasons accepted", API, "(subjectSet['reasons'] as unknown[]).length === 0", "true"),
+    ("established on uncertain evidence accepted", API, "list === 'confirmed' && value['currency'] === 'CONTEMPORARY'", "true"),
+    ("other format accepted", API, "|| value['format'] !== 'inverse-access-evaluation/1'", ""),
+    ("bound as an unknown refusal", API, "'inverse-max-candidates',", ""),
+    ("sent to the forward path", API, "? INVERSE_EVALUATIONS_URL :", "? ACCESS_EVALUATIONS_URL :"),
+    ("answer to the other question accepted", PAGE, "!this.askedWho() && isEvaluation(value)", "isEvaluation(value)"),
+    ("offered although not answered", PAGE, "(this.domain()?.questions.includes('inverse') ?? false)", "true"),
+    ("offered in an unknown question format", PAGE, "c?.inverseQuestionFormat === 'inverse-access-question/1' && c.", "c?."),
+    ("offered in an unknown answer format", PAGE, "&& c.inverseEvaluationFormat === 'inverse-access-evaluation/1'", ""),
+    ("bound of the subjects unsaid", PAGE, "@if (most(); as m) {", "@if (null; as m) {"),
+    ("change of the question unsaid", PAGE, '<fieldset (change)="edited.set(true)">', "<fieldset>"),
+    ("user kept in the form", KUBERNETES, "@if (!inverse()) {\n          <label", "@if (true) {\n          <label"),
+    ("hypothesis kept in the form", KUBERNETES, "@if (!inverse() && domain()", "@if (domain()"),
+    ("space of an unsent name reported", KUBERNETES, "if (!this.inverse()) {\n      sent.push", "if (true) {\n      sent.push"),
+    ("role kept in the form", POSTGRESQL, "@if (!inverse()) {\n          <label", "@if (true) {\n          <label"),
+    ("account kept in the form", DIRECTORY, "@if (!inverse()) {\n        <div", "@if (true) {\n        <div"),
+    ("PostgreSQL asked about one role", POSTGRESQL, "this.inverse()\n        ?", "false\n        ?"),
+    ("directory asked about one account", DIRECTORY, "this.inverse()\n        ?", "false\n        ?"),
+    ("unlisted subjects unexplained", TEXT, "'access-of-unlisted-subjects':", "'access-of-listed-subjects':"),
+    ("negative count accepted", API, " && (value as number) >= 0", ""),
+    ("unknown line with currency", API, "list === 'unknown' ? value['currency'] === null : ", "list === 'unknown' ? true : "),
+    ("line without currency accepted", API, "value['currency'] === 'CONTEMPORARY' || value['currency'] === 'UNCERTAIN') &&", "value['currency'] !== undefined) &&"),
+    ("line askedAs malformed", API, "(value['askedAs'] === null || isRef(value['askedAs']))", "true"),
+    ("line notes malformed", API, "['notes', 'reasons', 'residualConditions'].every", "['reasons', 'residualConditions'].every"),
+    ("line residual malformed", API, "['notes', 'reasons', 'residualConditions'].every", "['notes', 'reasons'].every"),
+    ("notEvaluated malformed", API, "isListOf(value['notEvaluated'], isRef)", "Array.isArray(value['notEvaluated'])"),
+    ("not enumerable not boolean", API, ": subjectSet['enumerable'] === false) &&", ": true) &&"),
+    ("set reasons malformed", API, "isListOf(subjectSet['reasons'], isCoded)", "Array.isArray(subjectSet['reasons'])"),
+    ("denied reasons malformed", API, "isObject(deniedReasons) && Object.values(deniedReasons).every(isCount)", "isObject(deniedReasons)"),
+    ("inverse provenance unchecked", API, "isObject(provenance) && isText(provenance['evaluatedAt']) && ", "isObject(provenance) && "),
+    ("inverse question unchecked", API, "['question', 'digests'].every((key) => isObject(value[key])) &&\n    isObject(provenance)", "isObject(provenance)"),
+    ("complete without limits", ANSWER, " That holds within the limits below.", ""),
+    ("set reason items", ANSWER, "because:</p>", "</p>"),
+    ("potential says none now", ANSWER, "This answer does not say whether they have it already.", "They do not have it now."),
+    ("tag style definitive", ANSWER, "[class.tag-candidate]=\"!l.definitive\"", "[class.tag-candidate]=\"false\""),
+    ("steps of the chosen domain", PAGE, "this.answeredDomain()?.steps", "this.domain()?.steps"),
+    ("inverse survives another core", PAGE, "computation: () => false", "computation: (_, previous) => previous?.value === true"),
+    ("inverse hint lost", PAGE, "answers nobody else meanwhile", "answers"),
+    ("forward answer for inverse", PAGE, "this.askedWho() && isInverseEvaluation(value)", "isInverseEvaluation(value)"),
+    ("intro who can", PAGE, "invertible() ? ', or who can,' : ','", "', or who can,'"),
+    ("k8s inverse groups spaced", KUBERNETES, "if (!this.inverse() && this.supposing())", "if (this.supposing())"),
+    ("ways not covered hidden", ANSWER, "{{ show(unmodelled(p)) }}", ""),
+]
+
+if __name__ == "__main__":
+    sys.exit(runner.main(sys.argv[1:]))

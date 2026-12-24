@@ -32,6 +32,7 @@ import io.identivyr.observation.SourceLocator;
 import io.identivyr.observation.SourceObjectRef;
 import io.identivyr.observation.SourceSystemKey;
 import io.identivyr.observation.Uncertainty;
+import io.identivyr.testsupport.TestPorts;
 import io.identivyr.testsupport.TestServicePki;
 import io.identivyr.testsupport.TestServicePki.Store;
 import io.identivyr.testsupport.TestServicePki.Usage;
@@ -84,6 +85,7 @@ import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Observation ingestion through the core's real mutual-TLS listener and a real platform database
@@ -119,7 +121,8 @@ class ObservationIngestIT {
             "POINT_IN_TIME_READ");
 
     private static final LocalIssuer ISSUER = new LocalIssuer();
-    private static final PlatformTestDatabase DB = PlatformTestDatabase.shared();
+    /** Not the shared one: this core publishes, by its own policy, every received run it finds (ADR-047). Reaped at the end. */
+    private static final PlatformTestDatabase DB = PlatformTestDatabase.dedicated();
     private static final Path PKI_DIRECTORY;
     private static final TestServicePki PKI;
     private static final Store SERVER;
@@ -138,6 +141,8 @@ class ObservationIngestIT {
         }
     }
 
+    private static final int METRICS_PORT = TestPorts.reserve();
+
     private final Map<Store, HttpClient> clients = new HashMap<>();
 
     @Autowired
@@ -153,6 +158,7 @@ class ObservationIngestIT {
         registry.add("identivyr.security.admin-oidc.jwk-set-uri", ISSUER::jwkSetUri);
         String p = "identivyr.observation-ingest.";
         registry.add(p + "enabled", () -> "true");
+        registry.add("identivyr.metrics.port", () -> METRICS_PORT);
         registry.add(p + "port", () -> "0");
         registry.add(p + "keystore", () -> SERVER.path().toString());
         registry.add(p + "keystore-password", SERVER::passwordText);
@@ -160,6 +166,7 @@ class ObservationIngestIT {
         registry.add(p + "truststore-password", () -> PKI.truststore().passwordText());
         registry.add(p + "max-request-bytes", () -> Integer.toString(MAX_REQUEST_BYTES));
         registry.add(p + "abandon-open-runs-after", () -> "3s");
+        registry.add("identivyr.observation-publication.retry-pause", () -> "1s");
         registry.add(p + "clients[0].identity", () -> READ_PLANE);
         for (int i = 0; i < SOURCES.size(); i++) {
             String source = SOURCES.get(i);
@@ -201,14 +208,21 @@ class ObservationIngestIT {
     void runIsPublishedAsVersionedObservations() throws Exception {
         String source = "hr-happy";
         RunId first = RunId.random();
-        var ada = employee(source, "E1", "Ada Example");
+        // Each has a time and a place of its own, so that no other value can pass for them.
+        Instant adaAt = T0.plusMillis(1_001);
+        Instant relationshipAt = T0.plusMillis(2_002);
+        var ada = new ObjectObservation(ObservationId.random(), SourceObjectRef.of(source, EMPLOYEE.value(), "E1"),
+                Facts.of(Map.of("display_name", "Ada Example", "employment_status", "active")),
+                new SourceLocator("employees.csv:line-2"), adaAt, Set.of());
         var bob = employee(source, "E2", "Bob Example");
+        var reportsTo = new RelationshipObservation(ObservationId.random(), REPORTS_TO, SourceObjectRef.of(source, EMPLOYEE.value(), "E2"),
+                SourceObjectRef.of(source, EMPLOYEE.value(), "E1"), new SourceLocator("employees.csv:line-3"), relationshipAt, Set.of());
         deliver(source, first, List.of(batch(first, 0, List.of(ada, bob), List.of()),
-                batch(first, 1, List.of(), List.of(reportsTo(source, "E2", "E1")))), CoverageStatus.COMPLETE, 0);
+                batch(first, 1, List.of(), List.of(reportsTo))), CoverageStatus.COMPLETE, 0);
 
         assertThat(sql("SELECT status || ' ' || outcome || ' ' || consistency || ' ' || delivered_by || ' ' || connector_instance"
-                + " FROM identivyr.observation_run WHERE run_id = '" + first + "'"))
-                .isEqualTo("PUBLISHED COMPLETE BRACKETED " + READ_PLANE + " " + instance(source));
+                + " || ' ' || connector_type || ' ' || connector_version FROM identivyr.observation_run WHERE run_id = '" + first + "'"))
+                .isEqualTo("PUBLISHED COMPLETE BRACKETED " + READ_PLANE + " " + instance(source) + " hr-csv 0.1.0");
         assertThat(sql("SELECT string_agg(native_id || ':' || presence || ':' || current_version, ',' ORDER BY native_id)"
                 + " FROM identivyr.source_object WHERE source_system = '" + source + "'"))
                 .isEqualTo("E1:OBSERVED:1,E2:OBSERVED:1");
@@ -217,6 +231,20 @@ class ObservationIngestIT {
         assertThat(sql("SELECT v.observation_id FROM identivyr.source_object_version v JOIN identivyr.source_object o"
                 + " USING (object_id) WHERE o.source_system = '" + source + "' AND o.native_id = 'E1'"))
                 .isEqualTo(ada.id().value().toString());
+        // DR-004, DR-005, FR-011: where in the source it was read, and when, as the connector said it.
+        assertThat(sql("SELECT locator FROM identivyr.object_observation WHERE observation_id = '" + ada.id().value() + "'"))
+                .isEqualTo("employees.csv:line-2");
+        assertThat(sql("SELECT locator FROM identivyr.relationship_observation WHERE observation_id = '" + reportsTo.id().value() + "'"))
+                .isEqualTo("employees.csv:line-3");
+        assertThat(sql("SELECT count(*) FROM identivyr.object_observation WHERE observation_id = '" + ada.id().value()
+                + "' AND observed_at = '" + adaAt + "'")).as("time of the object's observation").isEqualTo("1");
+        assertThat(sql("SELECT count(*) FROM identivyr.relationship_observation WHERE observation_id = '" + reportsTo.id().value()
+                + "' AND observed_at = '" + relationshipAt + "'")).as("time of the relationship's observation").isEqualTo("1");
+        assertThat(sql("SELECT count(*) FROM identivyr.source_object o JOIN identivyr.source_object_version v USING (object_id)"
+                + " WHERE o.source_system = '" + source + "' AND o.native_id = 'E1' AND o.first_observed_at = '" + adaAt
+                + "' AND o.last_observed_at = '" + adaAt + "' AND v.observed_at = '" + adaAt + "'")).as("time of the published object").isEqualTo("1");
+        assertThat(sql("SELECT count(*) FROM identivyr.source_relationship WHERE source_system = '" + source + "' AND first_observed_at = '"
+                + relationshipAt + "' AND last_observed_at = '" + relationshipAt + "'")).as("time of the published relationship").isEqualTo("1");
 
         RunId second = RunId.random();
         var bobRenamed = employee(source, "E2", "Bob Renamed");
@@ -250,7 +278,8 @@ class ObservationIngestIT {
         assertResponse(put(CLIENT, RUNS + "/" + run + "/batches/0", batch), 201, "{\"status\":\"created\"}");
         // Same content, different formatting: recognised by the digest of its canonical form.
         assertResponse(put(CLIENT, RUNS + "/" + run + "/batches/0", " " + batch + "\n"), 200, "{\"status\":\"duplicate\"}");
-        assertResponse(put(CLIENT, RUNS + "/" + run + "/completion", completion), 201, "{\"status\":\"PUBLISHED\"}");
+        assertResponse(put(CLIENT, RUNS + "/" + run + "/completion", completion), 202, "{\"status\":\"COMPLETING\"}");
+        assertResponse(settled(run, completion), 200, "{\"status\":\"PUBLISHED\"}");
         assertResponse(put(CLIENT, RUNS + "/" + run + "/completion", completion), 200, "{\"status\":\"PUBLISHED\"}");
         assertResponse(put(CLIENT, RUNS + "/" + run + "/batches/0", batch), 200, "{\"status\":\"duplicate\"}");
 
@@ -294,8 +323,8 @@ class ObservationIngestIT {
 
         assertThat(sql("SELECT status FROM identivyr.observation_run WHERE run_id = '" + run + "'")).isEqualTo("OPEN");
         assertThat(published(source)).isEqualTo("0");
-        assertResponse(put(CLIENT, RUNS + "/" + run + "/completion", json(completion(run, 2, 2, 0, CoverageStatus.COMPLETE, 0))),
-                201, "{\"status\":\"PUBLISHED\"}");
+        assertResponse(settled(run, json(completion(run, 2, 2, 0, CoverageStatus.COMPLETE, 0))),
+                200, "{\"status\":\"PUBLISHED\"}");
         assertThat(published(source)).isEqualTo("2");
     }
 
@@ -326,8 +355,8 @@ class ObservationIngestIT {
     }
 
     @Test
-    @DisplayName("SR-016: a publication that fails part-way is rolled back entirely and can be retried")
-    void failedPublicationRollsBack() throws Exception {
+    @DisplayName("SR-016: a publication that fails part-way is rolled back entirely and tried again by the core")
+    void failedPublicationRollsBack(CapturedOutput output) throws Exception {
         String source = "hr-rollback";
         RunId run = RunId.random();
         put(CLIENT, RUNS + "/" + run, json(start(run, source)));
@@ -337,15 +366,19 @@ class ObservationIngestIT {
 
         DB.superuser("REVOKE INSERT ON identivyr.source_object_version FROM identivyr_app");
         try {
-            assertResponse(put(CLIENT, RUNS + "/" + run + "/completion", completion), 503, "{\"error\":\"store-unavailable\"}");
+            assertResponse(put(CLIENT, RUNS + "/" + run + "/completion", completion), 202, "{\"status\":\"COMPLETING\"}");
+            for (int i = 0; i < 100 && !output.getAll().contains("Observation run " + run + " was not published by attempt 1 of 3"); i++) {
+                Thread.sleep(50);
+            }
+            assertThat(output.getAll()).contains("Observation run " + run + " was not published by attempt 1 of 3");
+            assertThat(published(source)).isEqualTo("0");
+            assertThat(sql("SELECT status FROM identivyr.observation_run WHERE run_id = '" + run + "'")).isEqualTo("COMPLETING");
+            assertThat(sql("SELECT count(*) FROM identivyr.observation_coverage WHERE run_id = '" + run + "'")).isEqualTo("0");
         } finally {
             DB.superuser("GRANT INSERT ON identivyr.source_object_version TO identivyr_app");
         }
-        assertThat(sql("SELECT status FROM identivyr.observation_run WHERE run_id = '" + run + "'")).isEqualTo("OPEN");
-        assertThat(published(source)).isEqualTo("0");
-        assertThat(sql("SELECT count(*) FROM identivyr.observation_coverage WHERE run_id = '" + run + "'")).isEqualTo("0");
-
-        assertResponse(put(CLIENT, RUNS + "/" + run + "/completion", completion), 201, "{\"status\":\"PUBLISHED\"}");
+        // The core tries again by itself; the read plane only asks.
+        assertResponse(settled(run, completion), 200, "{\"status\":\"PUBLISHED\"}");
         assertThat(published(source)).isEqualTo("2");
     }
 
@@ -730,6 +763,16 @@ class ObservationIngestIT {
         for (String secret : List.of(SERVER.passwordText(), CLIENT.passwordText(), PKI.truststore().passwordText())) {
             assertThat(output.getAll()).doesNotContain(secret);
         }
+        // NFR-021: one JSON object per line, whatever the message holds.
+        String line = output.getOut().lines().filter(l -> l.contains(run.toString())).findFirst().orElseThrow();
+        assertThat(JsonMapper.shared().readTree(line).get("message").asString()).contains(run.toString());
+        assertThat(JsonMapper.shared().readTree(line).get("log").get("level").asString()).isNotEmpty();
+        // NFR-022: counted, without saying what or whose.
+        String metrics = HttpClient.newHttpClient().send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + METRICS_PORT + "/metrics")).build(),
+                HttpResponse.BodyHandlers.ofString()).body();
+        assertThat(metrics).contains("identivyr_publication_seconds_count{result=\"published\"}", "identivyr_observation_runs{status=\"COMPLETING\"} ",
+                "identivyr_http_requests_seconds_count{route=\"" + RUNS + "/{run}/completion\",method=\"PUT\",status=\"202\"}")
+                .doesNotContain("Zelda", run.toString(), source, READ_PLANE);
     }
 
     // --- Database privileges ----------------------------------------------------------------------
@@ -855,8 +898,7 @@ class ObservationIngestIT {
             objects += batch.objects().size();
             relationships += batch.relationships().size();
         }
-        assertResponse(put(CLIENT, RUNS + "/" + run + "/completion",
-                json(completion(run, batches.size(), objects, relationships, employees, rejected))), 201, "{\"status\":\"PUBLISHED\"}");
+        assertResponse(settled(run, json(completion(run, batches.size(), objects, relationships, employees, rejected))), 200, "{\"status\":\"PUBLISHED\"}");
     }
 
     /** Delivers a whole run, with any start and completion, and checks that it is published. */
@@ -866,7 +908,19 @@ class ObservationIngestIT {
             assertResponse(put(CLIENT, RUNS + "/" + start.run() + "/batches/" + batch.sequence(), json(batch)), 201,
                     "{\"status\":\"created\"}");
         }
-        assertResponse(put(CLIENT, RUNS + "/" + start.run() + "/completion", json(completion)), 201, "{\"status\":\"PUBLISHED\"}");
+        assertResponse(settled(start.run(), json(completion)), 200, "{\"status\":\"PUBLISHED\"}");
+    }
+
+    /** Sends a completion, and again while the answer is "received", as the read plane does. */
+    private HttpResponse<String> settled(RunId run, String completion) throws Exception {
+        for (int i = 0; i < 400; i++) {
+            HttpResponse<String> response = put(CLIENT, RUNS + "/" + run + "/completion", completion);
+            if (response.statusCode() != 202) {
+                return response;
+            }
+            Thread.sleep(50);
+        }
+        throw new AssertionError("run " + run + " stays received");
     }
 
     private static String runSummary(RunId run) {

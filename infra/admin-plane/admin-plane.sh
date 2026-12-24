@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
-# IDENTIVYR M0 lab: admin plane (admin PostgreSQL, admin Keycloak), platform database, synthetic data.
+# IDENTIVYR M0 lab: admin plane (admin PostgreSQL, admin Keycloak), platform database, database of the
+# Approval Authority, synthetic data.
 #
 #   admin-plane.sh bootstrap   create local secrets in .secrets/ (once; existing files are kept)
 #   admin-plane.sh up          start the services and wait until all are healthy
-#   admin-plane.sh migrate     apply the platform database migrations (migration role; core jar)
+#   admin-plane.sh migrate     apply the migrations of the platform database and of the authority's database
+#                              (each with its migration role; core and authority jars)
 #   admin-plane.sh seed        generate the synthetic organization dataset (fixed seed) and validate it
 #   admin-plane.sh verify      check health, exposure, issuer, database roles and isolation, schema,
 #                              dataset and secret hygiene
 #   admin-plane.sh smoke       start the core against the platform database, check readiness and that
-#                              the admin API rejects unauthenticated requests, stop it
+#                              the admin API rejects unauthenticated requests, stop it; then the same for
+#                              the Approval Authority: its own host name only, sign-in at Keycloak
 #   admin-plane.sh service-pki create the lab's service CA and the core's and read plane's service
 #                              certificates in .secrets/ (once; kept while complete)
 #   admin-plane.sh hr-export   export the HR source system (two read-only CSV files) of the dataset
@@ -20,9 +23,14 @@
 #                              bootstrapped): fixtures, discovery identity, target-side denials, then four
 #                              discoveries (new, unchanged, a recreated object, a narrower boundary) and one
 #                              refused (unauthorized partition), compared with the evaluation manifest
+#   admin-plane.sh executor-db migrate the executor's own database (M4-B) and check its isolation
+#   admin-plane.sh kubernetes-executor
+#                              M4-B against the prepared Kind lab cluster: the executor's identity, its
+#                              target-side denials, then the executor deleting RoleBindings there, with a
+#                              stand-in for the Approval Authority (ExecutorLabCheck)
 #   admin-plane.sh kubernetes-lifecycle
-#                              bootstrap, up, migrate, seed, Kind cluster, kubernetes-discover, teardown of
-#                              both: the Kubernetes lab lifecycle, as CI runs it
+#                              bootstrap, up, migrate, seed, Kind cluster, kubernetes-discover,
+#                              kubernetes-executor, executor-db, the access verifier's identity (M4-C), teardown of both: the Kubernetes lab lifecycle, as CI runs it
 #   admin-plane.sh postgresql-discover
 #                              M1.3a end to end against the PostgreSQL lab target (infra/postgresql-lab, already
 #                              bootstrapped): fixtures, discovery identity, target-side denials, then discoveries
@@ -42,6 +50,13 @@
 #   admin-plane.sh active-directory-lifecycle
 #                              bootstrap, up, migrate, seed, Samba AD target, active-directory-discover, teardown
 #                              of both: the Active Directory lab lifecycle, as CI runs it
+#   admin-plane.sh active-directory-membership
+#                              M2-8, experimental, not run by CI: bootstrap, up, migrate, seed, Samba AD target with
+#                              nested groups, discovery, then the core's directory-membership-report compared with the
+#                              domain controller (tokenGroups and stored memberships) in seven states, and the
+#                              inverse-access-report about two groups with the same (M2-9); teardown of both.
+#                              IDV_AD_GENERATED="SEED ACCOUNTS GROUPS" adds a generated directory, IDV_AD_MEMBERSHIP_OUT keeps
+#                              the counts of every state there, IDV_AD_FAULTS tries the faults of that directory (M2-13)
 #   admin-plane.sh identity-discover
 #                              M1.4c end to end (Samba AD lab target already bootstrapped): HR and Active
 #                              Directory discovery into one core, then the identity derivation with the
@@ -59,27 +74,51 @@
 #   admin-plane.sh identity-lifecycle
 #                              bootstrap, up, migrate, seed, Samba AD target, identity-discover,
 #                              identity-adversarial, teardown of both: the identity lab lifecycle
+#   admin-plane.sh governance-discover
+#                              M3-B end to end (Samba AD and Kind lab targets already bootstrapped): HR, Active
+#                              Directory and Kubernetes discovery into one core, then governance-evaluate: the
+#                              seeded violations and nothing else; nothing closed by a failed discovery; closed
+#                              by the discovery that shows the correction; opened again when it comes back; one
+#                              evaluation at a time; compared by governance_check.py with the ground truth;
+#                              the same findings read from the API (M3-C) by governance_api.py
+#   admin-plane.sh governance-lifecycle
+#                              bootstrap, up, migrate, seed, both targets, governance-discover, teardown of all
+#   admin-plane.sh remediation-discover
+#                              M4-C end to end (Kind lab target already bootstrapped, a lab of its own: it signs in as
+#                              the two accounts of the realm and enrols their second factor): core, Approval
+#                              Authority, executor and access verifier, each with its own certificate and identity.
+#                              Four unauthorised RoleBindings are found by governance, proposed, approved by two
+#                              people, deleted and verified: one VERIFIED, one with another way to the access, one
+#                              created again, one whose role nobody can fully ask about (remediation_lab.py). Then
+#                              which observed changes came from this path, and which were made outside it
+#   admin-plane.sh remediation-lifecycle
+#                              bootstrap, up, migrate, seed, the Kind target, remediation-discover, teardown of both
 #   admin-plane.sh status      show service state
 #   admin-plane.sh down        stop; data is kept
 #   admin-plane.sh reset       delete this lab's data, then up, migrate and seed again
+#   admin-plane.sh renew-keycloak
+#                              delete the accounts only and import the realm again: for a lab whose realm is older
+#                              than the Approval Authority. The platform's data are kept
 #   admin-plane.sh teardown    stop and delete this lab's data (secrets are kept)
 #   admin-plane.sh lifecycle   bootstrap, up, migrate, seed, verify, smoke, discover, reset (with a
-#                              reproducibility check), verify, teardown: the full lab lifecycle, as CI runs it
+#                              reproducibility check), verify, a restore killed at several moments, teardown: the full
+#                              lab lifecycle, as CI runs it
 #
 # Scope of every destructive command: the Docker Compose project named by IDV_LAB_PROJECT (default
 # identivyr-admin; it must start with "identivyr-") and its own volumes, and the dataset directory
 # .lab-data/<project>/synthetic-org of this repository. Nothing else: no other Compose project,
 # container, volume or network on this machine is touched (no prune, no global filters).
 #
-# Requires Docker Engine with Compose v2, curl and python3 (3.11+); migrate, smoke, service-pki and
+# Requires Docker Engine with Compose v2, curl, openssl and python3 (3.11+); migrate, smoke, service-pki and
 # discover also need Java 25 (java, keytool) and the jars
-# (cd backend && ./mvnw -pl apps/core-app,apps/read-plane-app -am package -DskipTests).
+# (cd backend && ./mvnw -pl apps/core-app,apps/read-plane-app,apps/approval-authority-app,apps/executor-app,apps/access-verifier-app -am package -DskipTests).
 # Works in Git Bash, WSL and Linux. Secrets are never printed.
 # Decisions: docs/05-architecture-design/adr/ADR-033-admin-plane-infrastructure.md (amended in M0.3),
 #            ADR-035 (platform persistence), ADR-036 (synthetic organization and lab lifecycle),
 #            ADR-037 (observations) and ADR-038 (service identities and the ingest listener), accepted in M1.1;
 #            ADR-039 (Kubernetes discovery, coverage boundaries and connector authorization), accepted in M1.2;
-#            ADR-040 (database and directory discovery, in-network read plane), proposed in M1.3.
+#            ADR-040 (database and directory discovery, in-network read plane), proposed in M1.3;
+#            ADR-052 (approval and execution authority), proposed in M4.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -103,9 +142,33 @@ SECRET_NAMES=(
   platform_db_superuser_password
   core-migration/identivyr_migrator_db_password
   core-runtime/identivyr_app_db_password
+  initial_approver_password
+  approval_db_superuser_password
+  approval-migration/approval_migrator_db_password
+  approval-runtime/approval_app_db_password
+  approval-runtime/approval_oidc_client_secret
+  executor_db_superuser_password
+  executor-migration/executor_migrator_db_password
+  executor-runtime/executor_db_password
 )
-ISSUER="http://localhost:8180/realms/identivyr-admin"
-PLATFORM_DB_PORT=15432
+# The authority's Ed25519 signing key: a file of its own (0600), outside the directory that the authority reads
+# as configuration, mounted in no container.
+APPROVAL_SIGNING_KEY="$SECRETS_DIR/approval-signing/approval_signing_key.pem"
+# The port of the redirect URI registered in the realm; the host name is not the console's (ADR-052).
+APPROVAL_ORIGIN="http://approval.localhost:8083"
+# Loopback ports of the published services. Compose reads the same variables (compose.yaml).
+export IDV_LAB_KEYCLOAK_PORT="${IDV_LAB_KEYCLOAK_PORT:-8180}"
+export IDV_LAB_PLATFORM_DB_PORT="${IDV_LAB_PLATFORM_DB_PORT:-15432}"
+export IDV_LAB_APPROVAL_DB_PORT="${IDV_LAB_APPROVAL_DB_PORT:-15433}"
+export IDV_LAB_EXECUTOR_DB_PORT="${IDV_LAB_EXECUTOR_DB_PORT:-15434}"
+KEYCLOAK_PORT="$IDV_LAB_KEYCLOAK_PORT"
+PLATFORM_DB_PORT="$IDV_LAB_PLATFORM_DB_PORT"
+APPROVAL_DB_PORT="$IDV_LAB_APPROVAL_DB_PORT"
+EXECUTOR_DB_PORT="$IDV_LAB_EXECUTOR_DB_PORT"
+for port in "$KEYCLOAK_PORT" "$PLATFORM_DB_PORT" "$APPROVAL_DB_PORT" "$EXECUTOR_DB_PORT"; do
+  [[ "$port" =~ ^[1-9][0-9]{3,4}$ ]] || { echo "FAIL: invalid lab port '$port'" >&2; exit 2; }
+done
+ISSUER="http://localhost:$KEYCLOAK_PORT/realms/identivyr-admin"
 
 # M1.1: service identities and HR discovery. The service CA and key stores are lab-only material in
 # .secrets/service-pki; each runtime reads its own store passwords from its own secrets directory.
@@ -173,16 +236,48 @@ core_jar() {
   printf '%s' "$jar"
 }
 
+approval_jar() {
+  local jar
+  jar="$(ls "$REPOSITORY"/backend/apps/approval-authority-app/target/approval-authority-app-*-exec.jar 2>/dev/null | head -n 1 || true)"
+  [[ -n "$jar" ]] || fail "Approval Authority jar not found: build it with (cd backend && ./mvnw -pl apps/approval-authority-app -am package -DskipTests)"
+  printf '%s' "$jar"
+}
+
 read_plane_jar() {
   local jar
+  [[ -z "${IDV_FAULTY_READ_PLANE:-}" ]] || { printf '%s' "$IDV_FAULTY_READ_PLANE"; return; }
   jar="$(ls "$REPOSITORY"/backend/apps/read-plane-app/target/read-plane-app-*-exec.jar 2>/dev/null | head -n 1 || true)"
   [[ -n "$jar" ]] || fail "read plane jar not found: build it with (cd backend && ./mvnw -pl apps/read-plane-app -am package -DskipTests)"
   printf '%s' "$jar"
 }
 
+# A self-signed certificate for each database, with its key (SR-014). Its clients trust that certificate and no
+# other: there is no CA whose key could make a second one.
+database_certificates() {
+  command -v openssl >/dev/null 2>&1 || fail "openssl is required"
+  local pair database client directory key
+  for pair in platform:core approval:approval executor:executor; do
+    database="${pair%:*}" client="${pair#*:}"
+    key="$SECRETS_DIR/database-tls/$database.key"
+    if [[ ! -s "$key" ]]; then
+      MSYS_NO_PATHCONV=1 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 365 -subj "/CN=$database-db" \
+        -addext "basicConstraints=critical,CA:FALSE" -addext "extendedKeyUsage=serverAuth" -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" \
+        -keyout "$(native_path "$key")" -out "$(native_path "$SECRETS_DIR/database-tls/$database.pem")" 2>/dev/null \
+        || fail "openssl could not create the certificate of $database-db"
+      # As the passwords: the container's own user reads them, and the directory is private.
+      chmod 644 "$key" "$SECRETS_DIR/database-tls/$database.pem"
+      echo "Certificate of $database-db created. A database that already exists takes it with: python3 $HERE/maintenance.py database-tls"
+    fi
+    for directory in "$client-migration" "$client-runtime"; do
+      cp "$SECRETS_DIR/database-tls/$database.pem" "$SECRETS_DIR/$directory/database_certificate.pem"
+    done
+  done
+}
+
 cmd_bootstrap() {
-  mkdir -p "$SECRETS_DIR/core-migration" "$SECRETS_DIR/core-runtime"
-  chmod 700 "$SECRETS_DIR" "$SECRETS_DIR/core-migration" "$SECRETS_DIR/core-runtime"
+  local private=("$SECRETS_DIR" "$SECRETS_DIR"/{core-migration,core-runtime,approval-migration,approval-runtime,approval-signing,executor-migration,executor-runtime,database-tls})
+  mkdir -p "${private[@]}"
+  chmod 700 "${private[@]}"
   local name created=0
   umask 077
   for name in "${SECRET_NAMES[@]}"; do
@@ -195,12 +290,22 @@ cmd_bootstrap() {
     chmod 644 "$SECRETS_DIR/$name"
     created=$((created + 1))
   done
+  if [[ ! -s "$APPROVAL_SIGNING_KEY" ]]; then
+    command -v openssl >/dev/null 2>&1 || fail "openssl is required"
+    MSYS_NO_PATHCONV=1 openssl genpkey -algorithm ed25519 -out "$(native_path "$APPROVAL_SIGNING_KEY")" 2>/dev/null \
+      || fail "openssl could not create the Approval Authority's signing key"
+    chmod 600 "$APPROVAL_SIGNING_KEY"
+    echo "Signing key of the Approval Authority created in $APPROVAL_SIGNING_KEY."
+  fi
+  database_certificates
   if [[ -e "$SECRETS_DIR/identivyr_core_db_password" ]]; then
     echo "Note: .secrets/identivyr_core_db_password belongs to the role retired in M0.3 and is no longer used."
   fi
   echo "Secrets in $SECRETS_DIR: $created created, $(( ${#SECRET_NAMES[@]} - created )) kept."
   echo "The initial administrator is 'idv-admin'. Its temporary password is in"
   echo "  $SECRETS_DIR/initial_admin_password"
+  echo "The first approver, for a second person, is 'idv-approver'. Its temporary password is in"
+  echo "  $SECRETS_DIR/initial_approver_password"
   echo "At first login Keycloak requires a new password and TOTP enrolment."
 }
 
@@ -208,6 +313,11 @@ require_secrets() {
   local name
   for name in "${SECRET_NAMES[@]}"; do
     [[ -s "$SECRETS_DIR/$name" ]] || fail "secret '$name' missing: run '$0 bootstrap' first"
+  done
+  [[ -s "$APPROVAL_SIGNING_KEY" ]] || fail "the Approval Authority's signing key is missing: run '$0 bootstrap' first"
+  local database
+  for database in platform approval executor; do
+    [[ -s "$SECRETS_DIR/database-tls/$database.key" ]] || fail "the certificate of $database-db is missing: run '$0 bootstrap', then see 'Upgrading a lab' in admin-plane.md"
   done
 }
 
@@ -263,7 +373,11 @@ fips_facts() {
 # JVM loads the NSS soft token and with it libsqlite3). Any other state is refused; nothing is changed
 # on the host or in the JVM, and there is no option to skip the check.
 require_non_fips_host() {
-  local facts state
+  local image facts state
+  # Without the image nothing can be read, and that says nothing about FIPS.
+  image="$(compose config --images postgres)" || fail "compose.yaml could not be read"
+  docker image inspect "$image" >/dev/null 2>&1 \
+    || fail "the image $image is missing, or Docker does not answer: the FIPS mode of the container host was not read"
   facts="$(fips_facts)" || fail "FIPS preflight: could not read the state of the container host"
   [[ "$facts" == *" "* && "$facts" != *$'\n'* ]] || fail "FIPS preflight: unexpected answer '$facts'"
   state="$(fips_state "${facts% *}" "${facts##* }")"
@@ -276,6 +390,7 @@ require_non_fips_host() {
 
 cmd_up() {
   require_secrets
+  build_postgresql_image       # first: the check of the host runs in a container of this image
   require_non_fips_host
   compose up --detach --wait --wait-timeout 300
   compose ps
@@ -287,6 +402,10 @@ cmd_migrate() {
   jar="$(core_jar)"
   IDENTIVYR_PLATFORM_DB_URL="jdbc:postgresql://127.0.0.1:$PLATFORM_DB_PORT/identivyr" \
     IDENTIVYR_MIGRATION_SECRETS_DIR="$(native_path "$SECRETS_DIR/core-migration")" \
+    java -jar "$(native_path "$jar")" migrate
+  jar="$(approval_jar)"
+  IDENTIVYR_APPROVAL_DB_URL="jdbc:postgresql://127.0.0.1:$APPROVAL_DB_PORT/approval" \
+    IDENTIVYR_APPROVAL_MIGRATION_SECRETS_DIR="$(native_path "$SECRETS_DIR/approval-migration")" \
     java -jar "$(native_path "$jar")" migrate
 }
 
@@ -314,12 +433,17 @@ platform_sql() {
   compose exec -T -u postgres platform-db psql --no-psqlrc -v ON_ERROR_STOP=1 -qtA -d identivyr -c "$1"
 }
 
+# The same in the Approval Authority's database server.
+approval_sql() {
+  compose exec -T -u postgres approval-db psql --no-psqlrc -v ON_ERROR_STOP=1 -qtA -d approval -c "$1"
+}
+
 cmd_verify() {
   require_secrets
 
   # 1. All services are running and healthy.
   local svc health
-  for svc in postgres keycloak platform-db; do
+  for svc in postgres keycloak platform-db approval-db executor-db; do
     [[ -n "$(container_id "$svc")" ]] || fail "$svc is not running"
     health="$(docker inspect --format '{{.State.Health.Status}}' "$(container_id "$svc")")"
     [[ "$health" == "healthy" ]] || fail "$svc health is '$health'"
@@ -328,25 +452,33 @@ cmd_verify() {
 
   # 1b. The assessed state of the Keycloak image: the running JVM has not loaded the NSS soft token or
   # libsqlite3. Direct evidence for this moment, next to the FIPS preflight of `up`.
+  # A process that ends while the list is read (the health check) is skipped: without the JVM's own line the check fails.
   local mapped
   mapped="$(MSYS_NO_PATHCONV=1 docker exec "$(container_id keycloak)" /bin/bash -c \
     'for m in /proc/[0-9]*/maps; do while read -r _ _ _ _ _ f; do case "$f" in
-       *libjvm.so*) echo jvm ;; *libsqlite3*) echo sqlite ;; *libsoftokn3*) echo softokn ;; esac; done < "$m"; done 2>/dev/null' \
-    | sort -u | tr '\n' ' ')"
+       *libjvm.so*) echo jvm ;; *libsqlite3*) echo sqlite ;; *libsoftokn3*) echo softokn ;; esac; done < "$m"; done 2>/dev/null; true' \
+    | sort -u | tr '\n' ' ')" || fail "the libraries of the keycloak process could not be read"
   [[ "$mapped" == "jvm " ]] || fail "keycloak process libraries: expected the JVM without libsqlite3 and libsoftokn3, found '$mapped'"
   pass "the Keycloak JVM has not loaded libsqlite3 or the NSS soft token"
 
-  # 2. Exposure: Keycloak and platform-db on loopback only; the admin PostgreSQL publishes nothing.
-  local kc_ports pg_ports platform_ports
+  # 2. Exposure: Keycloak, platform-db and approval-db on loopback only; the admin PostgreSQL publishes nothing.
+  local kc_ports pg_ports platform_ports approval_ports
   kc_ports="$(docker port "$(container_id keycloak)")"
   pg_ports="$(docker port "$(container_id postgres)")"
   platform_ports="$(docker port "$(container_id platform-db)")"
   [[ -z "$pg_ports" ]] || fail "postgres publishes ports: $pg_ports"
   pass "admin postgres publishes no ports"
-  [[ "$kc_ports" == "8080/tcp -> 127.0.0.1:8180" ]] || fail "unexpected keycloak port mapping: $kc_ports"
-  pass "keycloak publishes 8080 on 127.0.0.1:8180 only"
+  [[ "$kc_ports" == "8080/tcp -> 127.0.0.1:$KEYCLOAK_PORT" ]] || fail "unexpected keycloak port mapping: $kc_ports"
+  pass "keycloak publishes 8080 on 127.0.0.1:$KEYCLOAK_PORT only"
   [[ "$platform_ports" == "5432/tcp -> 127.0.0.1:$PLATFORM_DB_PORT" ]] || fail "unexpected platform-db port mapping: $platform_ports"
   pass "platform-db publishes 5432 on 127.0.0.1:$PLATFORM_DB_PORT only"
+  approval_ports="$(docker port "$(container_id approval-db)")"
+  [[ "$approval_ports" == "5432/tcp -> 127.0.0.1:$APPROVAL_DB_PORT" ]] || fail "unexpected approval-db port mapping: $approval_ports"
+  pass "approval-db publishes 5432 on 127.0.0.1:$APPROVAL_DB_PORT only"
+  local approval_networks
+  approval_networks="$(docker inspect --format '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' "$(container_id approval-db)")"
+  [[ "$approval_networks" == "${PROJECT}_approval-db " ]] || fail "approval-db is attached to: $approval_networks"
+  pass "approval-db shares no network with the core's database, Keycloak or the admin postgres"
   local platform_networks
   platform_networks="$(docker inspect --format '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' "$(container_id platform-db)")"
   [[ "$platform_networks" == "${PROJECT}_platform-db " ]] || fail "platform-db is attached to: $platform_networks"
@@ -366,16 +498,16 @@ cmd_verify() {
   master_response="$(curl --silent --write-out ' %{http_code}' --max-time 10 \
     --data-urlencode grant_type=password --data-urlencode client_id=admin-cli \
     --data-urlencode username=admin --data-urlencode password=admin \
-    "http://localhost:8180/realms/master/protocol/openid-connect/token")"
+    "http://localhost:$KEYCLOAK_PORT/realms/master/protocol/openid-connect/token")"
   [[ "$master_response" == *'"error":"invalid_grant"'*' 40'[01] ]] \
     || fail "master realm password grant was not rejected: $master_response"
   pass "no default master-realm administrator (admin/admin rejected with invalid_grant)"
 
   # 5. Admin database isolation: Keycloak reaches its own database only.
-  db_connect() { # service role database secret -> exit status of a trivial query over TCP with the role's password
+  db_connect() { # service role database secret [sslmode] -> exit status of a trivial query over TCP with the role's password
     compose exec -T "$1" sh -c \
-      'PGPASSWORD="$(tr -d "\r\n" < /run/secrets/$3)" psql --no-psqlrc -qtA -h 127.0.0.1 -U "$1" -d "$2" -c "select 1" >/dev/null 2>&1' \
-      sh "$2" "$3" "$4"
+      'PGSSLMODE="$4" PGPASSWORD="$(tr -d "\r\n" < /run/secrets/$3)" psql --no-psqlrc -qtA -h 127.0.0.1 -U "$1" -d "$2" -c "select 1" >/dev/null 2>&1' \
+      sh "$2" "$3" "$4" "${5:-prefer}"
   }
   db_connect postgres keycloak keycloak keycloak_db_password || fail "keycloak cannot reach its database"
   pass "keycloak -> keycloak allowed"
@@ -387,7 +519,8 @@ cmd_verify() {
 
   # 6. Platform database: client authentication and role separation (ADR-035).
   db_connect platform-db identivyr_app identivyr identivyr_app_db_password || fail "identivyr_app cannot reach identivyr"
-  pass "identivyr_app -> identivyr allowed"
+  ! db_connect platform-db identivyr_app identivyr identivyr_app_db_password disable || fail "platform-db accepts a connection without TLS"
+  pass "identivyr_app -> identivyr allowed, with TLS only"
   db_connect platform-db identivyr_migrator identivyr identivyr_migrator_db_password || fail "identivyr_migrator cannot reach identivyr"
   pass "identivyr_migrator -> identivyr allowed"
   ! db_connect platform-db identivyr_app postgres identivyr_app_db_password || fail "identivyr_app can reach the postgres database"
@@ -418,6 +551,34 @@ cmd_verify() {
     || fail "identivyr_app may update an append-only observation table"
   pass "identivyr_app never deletes or truncates observations; observation logs and fact versions are append-only"
 
+  # 7b. The Approval Authority's database (ADR-052): its own roles, no login of the core's, decisions append-only.
+  db_connect approval-db approval_app approval approval_app_db_password || fail "approval_app cannot reach approval"
+  db_connect approval-db approval_migrator approval approval_migrator_db_password || fail "approval_migrator cannot reach approval"
+  ! db_connect approval-db approval_app approval approval_app_db_password disable || fail "approval-db accepts a connection without TLS"
+  pass "approval_app and approval_migrator -> approval allowed, with TLS only"
+  ! db_connect approval-db approval_app postgres approval_app_db_password || fail "approval_app can reach the postgres database"
+  ! db_connect approval-db postgres approval approval_db_superuser_password || fail "the superuser can log in to approval-db over TCP"
+  pass "approval_app -> postgres denied, superuser login over TCP rejected"
+  [[ "$(approval_sql "select count(*) from pg_roles where rolname like 'identivyr%'")" == 0 ]] || fail "a role of the core exists in approval-db"
+  [[ "$(approval_sql "select count(*) from pg_roles where rolname like 'approval%' and (rolsuper or rolcreaterole or rolcreatedb or rolbypassrls or rolreplication)")" == 0 ]] \
+    || fail "an approval role has administrative attributes"
+  pass "approval-db knows no role of the core, and none of its own is an administrator"
+  [[ "$(approval_sql "select coalesce(max(version::int), 0) from approval.flyway_schema_history where success")" -ge 2 ]] \
+    || fail "the Approval Authority's database is not migrated: run '$0 migrate'"
+  [[ "$(approval_sql "select string_agg(distinct pg_get_userbyid(relowner), ',') from pg_class where relnamespace = 'approval'::regnamespace")" == approval_owner ]] \
+    || fail "schema objects of approval-db are not all owned by approval_owner"
+  [[ "$(approval_sql "select bool_and(not has_table_privilege('approval_app', c.oid, 'DELETE,TRUNCATE')) and not has_table_privilege('approval_app', 'approval.decision', 'UPDATE') and not has_table_privilege('approval_app', 'approval.ledger_event', 'UPDATE') from pg_class c where c.relnamespace = 'approval'::regnamespace and c.relkind = 'r'")" == t ]] \
+    || fail "approval_app may delete, or change decisions or ledger events"
+  pass "approval-db migrated; approval_app deletes nothing and never changes a decision or a ledger event"
+  IDENTIVYR_APPROVAL_DB_URL="jdbc:postgresql://127.0.0.1:$APPROVAL_DB_PORT/approval" \
+    IDENTIVYR_APPROVAL_SECRETS_DIR="$(native_path "$SECRETS_DIR/approval-runtime")" \
+    java -jar "$(native_path "$(approval_jar)")" verify-ledger >/dev/null || fail "the Approval Authority's ledger is not intact"
+  pass "the Approval Authority's ledger is intact"
+  if ! command -v cygpath >/dev/null 2>&1; then
+    [[ "$(stat -c %a "$APPROVAL_SIGNING_KEY" 2>/dev/null || stat -f %Lp "$APPROVAL_SIGNING_KEY")" == 600 ]] || fail "the signing key file is not 0600"
+    pass "the signing key is readable by its owner only"
+  fi
+
   # 8. Synthetic dataset.
   if [[ -f "$DATASET_DIR/manifest.json" ]]; then
     "$(python_cmd)" "$(native_path "$REPOSITORY/tools/synthetic-org/generate.py")" validate "$(native_path "$DATASET_DIR")" >/dev/null \
@@ -430,7 +591,7 @@ cmd_verify() {
   # 9. Secret hygiene (ST25): no secret value in container logs or container configuration.
   local name logs config
   logs="$(compose logs --no-color 2>&1)"
-  config="$(docker inspect "$(container_id postgres)" "$(container_id keycloak)" "$(container_id platform-db)")"
+  config="$(docker inspect "$(container_id postgres)" "$(container_id keycloak)" "$(container_id platform-db)" "$(container_id approval-db)" "$(container_id executor-db)")"
   for name in "${SECRET_NAMES[@]}"; do
     if grep -qF -f "$SECRETS_DIR/$name" <<<"$logs"; then fail "secret '$name' appears in container logs"; fi
     if grep -qF -f "$SECRETS_DIR/$name" <<<"$config"; then fail "secret '$name' appears in docker inspect output"; fi
@@ -479,6 +640,57 @@ cmd_smoke() {
     if grep -qF -f "$SECRETS_DIR/$name" "$log"; then rm -f "$log"; fail "secret '$name' appears in the core log"; fi
   done
   pass "no secret value in the core log"
+  rm -f "$log"
+  approval_smoke
+}
+
+# The Approval Authority against its database and the lab's Keycloak, on the origin registered in the realm.
+approval_smoke() {
+  local jar log pid ready="" answer location name
+  jar="$(approval_jar)"
+  ! curl --silent --max-time 2 --output /dev/null "http://127.0.0.1:${APPROVAL_ORIGIN##*:}/" || fail "port ${APPROVAL_ORIGIN##*:} is in use"
+  log="$(mktemp)"
+  IDENTIVYR_APPROVAL_SECRETS_DIR="$(native_path "$SECRETS_DIR/approval-runtime")" IDENTIVYR_APPROVAL_DB_PORT="$APPROVAL_DB_PORT" \
+    IDENTIVYR_APPROVAL_SIGNING_KEY_FILE="$(native_path "$APPROVAL_SIGNING_KEY")" IDENTIVYR_APPROVAL_PUBLIC_ORIGIN="$APPROVAL_ORIGIN" \
+    IDENTIVYR_APPROVAL_AUTHORITY_PORT="${APPROVAL_ORIGIN##*:}" IDENTIVYR_ADMIN_OIDC_ISSUER_URI="$ISSUER" \
+    java -jar "$(native_path "$jar")" >"$log" 2>&1 &
+  pid=$!
+  stop_authority() { kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; }
+  for _ in $(seq 1 60); do
+    if curl --silent --fail --max-time 2 "http://127.0.0.1:${APPROVAL_ORIGIN##*:}/actuator/health/readiness" >/dev/null 2>&1; then
+      ready=yes
+      break
+    fi
+    kill -0 "$pid" 2>/dev/null || break
+    sleep 1
+  done
+  if [[ -z "$ready" ]]; then
+    stop_authority
+    tail -n 40 "$log" >&2
+    rm -f "$log"
+    fail "the Approval Authority did not become ready"
+  fi
+  pass "Approval Authority started with its signing key, validated its schema and is ready"
+  answer="$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 5 "http://localhost:${APPROVAL_ORIGIN##*:}/approval")"
+  [[ "$answer" != 2* && "$answer" != 3* ]] || { stop_authority; rm -f "$log"; fail "the approval pages answer $answer on the console's host name"; }
+  pass "the approval pages do not answer on another host name ($answer)"
+  # Two steps, as a browser: the page starts the sign-in, the sign-in redirects to Keycloak.
+  location="$APPROVAL_ORIGIN/approval"
+  for _ in 1 2; do
+    location="$(curl --silent --output /dev/null --write-out '%{redirect_url}' --max-time 10 \
+      --resolve "approval.localhost:${APPROVAL_ORIGIN##*:}:127.0.0.1" "$location")" || true
+  done
+  [[ "$location" == "$ISSUER/protocol/openid-connect/auth?"*"acr_values=mfa"* ]] \
+    || { stop_authority; rm -f "$log"; fail "sign-in does not lead to Keycloak with a second factor"; }
+  answer="$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 10 "$location")"
+  [[ "$answer" == 200 ]] || { stop_authority; rm -f "$log"; fail "Keycloak refuses the authority's sign-in request ($answer): an older realm needs '$0 renew-keycloak'"; }
+  pass "sign-in leads to Keycloak, which knows the authority's client and redirect URI"
+  stop_authority
+  for name in "${SECRET_NAMES[@]}"; do
+    if grep -qF -f "$SECRETS_DIR/$name" "$log"; then rm -f "$log"; fail "secret '$name' appears in the authority's log"; fi
+  done
+  if grep -qF "$(sed -n 2p "$APPROVAL_SIGNING_KEY")" "$log"; then rm -f "$log"; fail "the signing key appears in the authority's log"; fi
+  pass "no secret value in the authority's log"
   rm -f "$log"
 }
 
@@ -813,11 +1025,23 @@ EOF
 
 CORE_PID=""
 CORE_LOG=""
+AUTHORITY_PID=""
+# A second configuration file of the core, for the labs that need one.
+CORE_CONFIGURATION=""
+# A step that fails between start_core and stop_core must not leave its core on the port: the next lab
+# would refuse to start. The exit status is kept.
+trap 'status=$?; if [[ -n "$CORE_PID" ]]; then echo "note stopping the core left by the failed step" >&2; (stop_core) || true; fi; if [[ -n "$AUTHORITY_PID" ]]; then kill "$AUTHORITY_PID" 2>/dev/null || true; fi; exit "$status"' EXIT
 INGEST_ADDRESS=127.0.0.1
 
 # The core log's line count, and its lines after a count: a refusal is checked only in what one step logged.
 core_log_mark() { if [[ -f "$CORE_LOG" ]]; then wc -l <"$CORE_LOG" | tr -d ' '; else echo 0; fi; }
-core_log_since() { tail -n +"$(( $1 + 1 ))" "$CORE_LOG"; }
+# Whether the core has logged a line since the mark. The text is read whole before the search: grep -q leaves at the
+# first match, and the command that still writes to it then fails the pipe, as if there were no match.
+core_logged_since() { # mark extended-regular-expression
+  local text
+  text="$(tail -n +"$(( $1 + 1 ))" "$CORE_LOG")" || fail "the core's log cannot be read"
+  grep -Eq -- "$2" <<<"$text"
+}
 
 core_answers() {
   curl --silent --fail --max-time 2 "http://127.0.0.1:$CORE_PORT/actuator/health/readiness" >/dev/null 2>&1
@@ -832,7 +1056,7 @@ start_core() {
     IDENTIVYR_INGEST_ADDRESS="$INGEST_ADDRESS" IDENTIVYR_INGEST_LAB_NETWORK_BIND="$([[ "$INGEST_ADDRESS" == 127.0.0.1 ]] && echo false || echo true)" \
     IDENTIVYR_INGEST_KEYSTORE="$(native_path "$SERVICE_PKI_DIR/core.p12")" \
     IDENTIVYR_INGEST_TRUSTSTORE="$(native_path "$SERVICE_PKI_DIR/core-truststore.p12")" \
-    java -jar "$(native_path "$(core_jar)")" "--spring.config.additional-location=file:$(mixed_path "$READ_PLANE_WORK_DIR/core-ingest.yml")" \
+    java -jar "$(native_path "$(core_jar)")" "--spring.config.additional-location=file:$(mixed_path "$READ_PLANE_WORK_DIR/core-ingest.yml")${CORE_CONFIGURATION:+,file:$(mixed_path "$CORE_CONFIGURATION")}" \
     >"$CORE_LOG" 2>&1 &
   CORE_PID=$!
   local _
@@ -1048,6 +1272,49 @@ cmd_kubernetes_discover() {
   echo "M1.2 discovery verified: Kind cluster -> read plane (short-lived token) -> mTLS -> core policy -> observations (project $PROJECT)."
 }
 
+# M4-B (ADR-053): applies the migrations of the executor's own database and checks its isolation.
+cmd_executor_db() {
+  require_secrets
+  local jar role
+  jar="$(ls "$REPOSITORY"/backend/apps/executor-app/target/executor-app-*-exec.jar 2>/dev/null | head -n 1 || true)"
+  [[ -n "$jar" ]] || fail "executor jar not found: build it with (cd backend && ./mvnw -pl apps/executor-app -am package -DskipTests)"
+  IDENTIVYR_EXECUTOR_DB_URL="jdbc:postgresql://127.0.0.1:$EXECUTOR_DB_PORT/identivyr_executor" \
+    IDENTIVYR_EXECUTOR_MIGRATION_SECRETS_DIR="$(native_path "$SECRETS_DIR/executor-migration")" \
+    java -jar "$(native_path "$jar")" migrate
+  executor_sql() { compose exec -T -u postgres executor-db psql --no-psqlrc -v ON_ERROR_STOP=1 -qtA -d identivyr_executor -c "$1"; }
+  executor_login() { # role database secret [sslmode]
+    compose exec -T executor-db sh -c \
+      'PGSSLMODE="$4" PGPASSWORD="$(tr -d "\r\n" < /run/secrets/$3)" psql --no-psqlrc -qtA -h 127.0.0.1 -U "$1" -d "$2" -c "select 1" >/dev/null 2>&1' \
+      sh "$1" "$2" "$3" "${4:-prefer}"
+  }
+  [[ "$(docker port "$(container_id executor-db)")" == "5432/tcp -> 127.0.0.1:$EXECUTOR_DB_PORT" ]] || fail "unexpected executor-db port mapping"
+  [[ "$(docker inspect --format '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' "$(container_id executor-db)")" == "${PROJECT}_executor-db " ]] \
+    || fail "executor-db shares a network with another service"
+  pass "executor-db publishes 5432 on 127.0.0.1:$EXECUTOR_DB_PORT only and shares no network"
+  executor_login identivyr_executor identivyr_executor executor_db_password || fail "the executor cannot reach its ledger"
+  ! executor_login identivyr_executor identivyr_executor executor_db_password disable || fail "executor-db accepts a connection without TLS"
+  ! executor_login identivyr_executor postgres executor_db_password || fail "the executor can reach the postgres database"
+  ! executor_login postgres identivyr_executor executor_db_superuser_password || fail "the superuser can log in over TCP"
+  pass "the executor reaches its own database only, with TLS only; the superuser cannot log in over TCP"
+  [[ "$(executor_sql "select bool_and(not has_table_privilege('identivyr_executor', c.oid, 'DELETE,TRUNCATE') and pg_get_userbyid(c.relowner) = 'executor_owner') from pg_class c where c.relnamespace = 'executor'::regnamespace and c.relkind = 'r'")" == t ]] \
+    || fail "the executor owns ledger tables, or may delete from them"
+  [[ "$(executor_sql "select not has_table_privilege('identivyr_executor', 'executor.attempt_history', 'INSERT,UPDATE') and not has_table_privilege('identivyr_executor', 'executor.operation', 'UPDATE')")" == t ]] \
+    || fail "the executor may rewrite its history"
+  pass "the executor owns no table and never deletes from its ledger or writes its history"
+}
+
+# M4-B (ADR-053): the executor's identity and its denials, then the executor itself against the real cluster, with a
+# stand-in for the Approval Authority and a throwaway ledger database (ExecutorLabCheck). Needs a prepared cluster.
+cmd_kubernetes_executor() {
+  "$KUBERNETES_LAB" executor-identity
+  "$KUBERNETES_LAB" executor-denials
+  "$KUBERNETES_LAB" executor-token
+  (cd "$REPOSITORY/backend" && IDV_EXECUTOR_LAB="$(native_path "$REPOSITORY/infra/kubernetes-lab/.secrets")" \
+    IDV_KUBECTL="${IDV_KUBECTL:-$(command -v kubectl)}" ./mvnw -B -ntp -q -pl apps/executor-app -am verify \
+    -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false -Dit.test=ExecutorLabCheck -Dfailsafe.failIfNoSpecifiedTests=false)
+  pass "executor against the real cluster (ExecutorLabCheck)"
+}
+
 cmd_kubernetes_lifecycle() {
   cmd_bootstrap
   cmd_up
@@ -1055,6 +1322,10 @@ cmd_kubernetes_lifecycle() {
   cmd_seed
   "$KUBERNETES_LAB" bootstrap
   cmd_kubernetes_discover
+  cmd_kubernetes_executor
+  cmd_executor_db
+  "$KUBERNETES_LAB" verifier-identity
+  "$KUBERNETES_LAB" verifier-denials
   "$KUBERNETES_LAB" status
   "$KUBERNETES_LAB" teardown
   cmd_teardown
@@ -1091,6 +1362,23 @@ PG_SCHEMA_RELATIONSHIPS="pg.owned-by, pg.acl-on, pg.acl-grantee, pg.acl-grantor,
 # copy lives in memory only and disappears with the container.
 STAGE_CREDENTIALS='umask 077 && mkdir /tmp/credentials && cp /run/secrets/identivyr-read-plane/* /tmp/credentials/'
 
+# The PostgreSQL image of the four databases is built from infra/postgresql-image (the pinned official image, with
+# gosu and the packages corrected): from the build cache after the first time. scan-images.sh gates it.
+build_postgresql_image() {
+  local image
+  image="$(sed -n 's/^POSTGRESQL_IMAGE=//p' "$REPOSITORY/infra/admin-plane/built-images.env")"
+  [[ "$image" =~ ^identivyr-[a-z0-9-]+:[a-z0-9.-]+$ ]] || fail "built-images.env names no PostgreSQL image"
+  [[ "$(grep -cE "^ +image: ${image//./\\.}$" "$HERE/compose.yaml")" == 4 ]] || fail "compose.yaml does not use $image for every database"
+  # In a container that cannot reach the package mirrors from a build, tools/validation/cloud.sh builds the
+  # same Dockerfile beforehand and sets this.
+  if [[ "${IDV_LAB_PREBUILT_IMAGES:-}" == 1 ]]; then
+    docker image inspect "$image" >/dev/null 2>&1 || fail "IDV_LAB_PREBUILT_IMAGES is set, but $image does not exist"
+    return
+  fi
+  docker build -q -t "$image" "$(native_path "$REPOSITORY/infra/postgresql-image")" >/dev/null \
+    || fail "could not build the PostgreSQL image $image"
+}
+
 read_plane_image() {
   sed -n 's/^READ_PLANE_JRE_IMAGE=//p' "$REPOSITORY/infra/admin-plane/built-images.env"
 }
@@ -1101,6 +1389,12 @@ build_read_plane_image() {
   local image
   image="$(read_plane_image)"
   [[ "$image" =~ ^identivyr-[a-z0-9-]+:[a-z0-9.-]+$ ]] || fail "built-images.env names no read-plane image"
+  # In a container that cannot reach the package mirrors from a build, tools/validation/cloud.sh builds the
+  # same Dockerfile beforehand and sets this.
+  if [[ "${IDV_LAB_PREBUILT_IMAGES:-}" == 1 ]]; then
+    docker image inspect "$image" >/dev/null 2>&1 || fail "IDV_LAB_PREBUILT_IMAGES is set, but $image does not exist"
+    return
+  fi
   docker build -q -t "$image" "$(native_path "$REPOSITORY/infra/read-plane")" >/dev/null \
     || fail "could not build the read plane's runtime image $image"
 }
@@ -1116,7 +1410,7 @@ pg_setting() { # name: from the connector settings the PostgreSQL lab wrote (no 
 container_core_certificate() {
   cmd_service_pki
   if ! MSYS_NO_PATHCONV=1 keytool -J-Duser.language=en -J-Duser.country=US -printcert -file "$(native_path "$SERVICE_PKI_DIR/core.pem")" 2>/dev/null \
-      | grep -q 'DNSName: host.docker.internal'; then
+      | grep 'DNSName: host.docker.internal' >/dev/null; then
     rm -f "$SERVICE_PKI_DIR/core.p12"
     issue_service_certificate core "$CORE_IDENTITY" serverAuth "$SECRETS_DIR/core-runtime/identivyr_ingest_keystore_password"
     chmod 600 "$SERVICE_PKI_DIR/core.p12"
@@ -1345,6 +1639,18 @@ cmd_postgresql_discover() {
   [[ "$(platform_sql "select count(*) from identivyr.source_object where source_system = '$PG_SOURCE' and (presence <> 'OBSERVED' or last_run_id <> '$run2')")" == "0" ]] \
     || abort "objects were not all observed again by run $run2"
   pass "second run $run2: unchanged facts added no version ($versions1 versions); every object observed again"
+  local rotated
+  if [[ "$(uname -s)" == Linux ]]; then # Elsewhere the container's address cannot be reached from the host.
+    "$(python_cmd)" "$REPOSITORY/infra/postgresql-lab/rotation_sessions.py" "$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$PROJECT-pg-target-1")" \
+      || abort "the client certificate was not rotated, or the old one can still read"
+  else
+    "$POSTGRESQL_LAB" rotate || abort "the client certificate was not rotated"
+  fi
+  pg_discover_once "$rp_out" || abort "PostgreSQL discovery failed after the rotation (exit $?)"
+  rotated="$(pg_latest_run)"
+  [[ "$(pg_versions)" == "$versions1" ]] || abort "the rotation of the certificate added fact versions"
+  "$POSTGRESQL_LAB" denials >/dev/null || abort "the target-side denials differ after the rotation"
+  pass "run $rotated with the new certificate: the same facts; the same operations denied as before"
   projection_verify pg-discovered "$PG_SOURCE" "source health == SUCCEEDING" "source identityConfidence == CONFIRMED" \
     "limitation snapshot-per-database" "limitation cluster-partition-not-atomic-with-databases" \
     "objects applicability=CONTEMPORARY count >= 1" "objects applicability=UNKNOWN count == 0" \
@@ -1434,8 +1740,8 @@ cmd_postgresql_discover() {
   "$POSTGRESQL_LAB" identity >/dev/null
   status=0
   pg_discover_once "$rp_out" || status=$?
-  [[ "$status" == "5" ]] && core_log_since "$recreate_mark" | grep -q 'rejected: 403 source-identity-mismatch' \
-    && ! core_log_since "$recreate_mark" | grep -q 'run-in-progress' \
+  [[ "$status" == "5" ]] && core_logged_since "$recreate_mark" 'rejected: 403 source-identity-mismatch' \
+    && ! core_logged_since "$recreate_mark" 'run-in-progress' \
     || abort "a run of the recreated database was not refused against the pinned identity (exit $status)"
   # Refused at completion, that run is closed REJECTED (M1.4a, ADR-040 §7): the reported identity and the
   # expected one kept as evidence, nothing published, the source not blocked. The re-pinned policy below
@@ -1482,9 +1788,9 @@ cmd_postgresql_discover() {
   # policy (source binding, source-identity-changed), or, with the policy pinned to the bound identity, at
   # its completion (source-identity-mismatch). Nothing is published.
   [[ "$status" == "5" ]] && grep -q 'health DOWN' "$rp_out" && grep -q 'Server name validation failed' "$rp_out" \
-    && core_log_since "$wrong_mark" | grep -Eq 'rejected: 403 source-identity-(mismatch|changed)' \
+    && core_logged_since "$wrong_mark" 'rejected: 403 source-identity-(mismatch|changed)' \
     || abort "discovery through a name the certificate does not carry did not fail TLS (exit $status)"
-  [[ "$(platform_sql "select count(*) from identivyr.observation_run where source_system = '$PG_SOURCE' and status = 'PUBLISHED' and run_id <> all (array['$run1','$run2','$run3','$run4','$run5']::uuid[])")" == "0" ]] \
+  [[ "$(platform_sql "select count(*) from identivyr.observation_run where source_system = '$PG_SOURCE' and status = 'PUBLISHED' and run_id <> all (array['$run1','$run2','$rotated','$run3','$run4','$run5']::uuid[])")" == "0" ]] \
     || abort "a run through the wrong name was published"
   pass "discovery through idv-pg-wrongname (not in the target's certificate) failed TLS verification; nothing published"
 
@@ -1689,6 +1995,15 @@ cmd_active_directory_discover() {
     || abort "objects not observed again by run $run2"
   pass "second run $run2: unchanged directory added no version ($versions versions); every object observed again"
 
+  # The password is a fact of the directory, not one that is read: the rotation adds no version.
+  local rotated
+  "$AD_LAB" rotate || abort "the password was not rotated"
+  ad_discover_once "$rp_out" || abort "Active Directory discovery failed after the rotation (exit $?)"
+  rotated="$(source_latest_run "$AD_SOURCE")"
+  [[ "$(source_versions "$AD_SOURCE")" == "$versions" ]] || abort "the rotation of the password added versions"
+  "$AD_LAB" denials >/dev/null || abort "the target-side denials differ after the rotation"
+  pass "run $rotated with the new password: the same facts; the same operations denied as before"
+
   # Incremental discovery: what a USN query of the read identity would see after a deletion (evidence for
   # ADR-040 §4: deferred). The user, its tombstone and the membership values its deletion removed are all
   # invisible: the tombstone is not readable without privilege, and the groups' uSNChanged does not move
@@ -1779,6 +2094,8 @@ cmd_active_directory_discover() {
   [[ "$new_identity" != "$identity" ]] || abort "the re-provisioned domain kept its SID"
   write_active_directory_read_plane "$base"
   write_active_directory_configuration "$identity"
+  # The network was created again too: beside other labs, it can have another subnet.
+  INGEST_ADDRESS="$(ingest_bind "$(ad_setting network)")"
   start_core
   status=0
   ad_discover_once "$rp_out" || status=$?
@@ -1826,7 +2143,7 @@ cmd_active_directory_discover() {
   status=0
   ad_discover_once "$rp_out" || status=$?
   [[ "$status" == "5" ]] && grep -q 'health DOWN (AUTHENTICATION)' "$rp_out" \
-    && core_log_since "$mark" | grep -Eq 'rejected: 403 source-identity-(mismatch|changed)' \
+    && core_logged_since "$mark" 'rejected: 403 source-identity-(mismatch|changed)' \
     || abort "discovery through a name the certificate does not carry did not fail (exit $status)"
   [[ "$(platform_sql "select count(*) from identivyr.observation_run where source_system = '$AD_SOURCE' and status = 'PUBLISHED'")" == "$published_before" ]] \
     || abort "a run through the wrong name was published"
@@ -1847,6 +2164,123 @@ cmd_active_directory_discover() {
     || fail "a credential or free-text attribute was stored"
   rm -f "$RP_LOGS" "$rp_out"
   pass "no password or private key in a log; no credential or free-text attribute stored"
+}
+
+# A main class of its own in the core's jar, with the core's configuration and runtime database role.
+ad_membership_report() { # file [directory of classes that go before those of the jar]
+  IDENTIVYR_CORE_SECRETS_DIR="$(native_path "$SECRETS_DIR/core-runtime")" IDENTIVYR_PLATFORM_DB_PORT="$PLATFORM_DB_PORT" \
+    IDENTIVYR_DIRECTORY_MEMBERSHIP_REPORT="$(native_path "$1")" \
+    java ${2:+"-Dloader.path=$2"} -Dloader.main=io.identivyr.app.core.access.DirectoryMembershipReport -cp "$(native_path "$(core_jar)")" \
+    org.springframework.boot.loader.launch.PropertiesLauncher "--identivyr.directory-membership-report.source=$AD_SOURCE" \
+    "--spring.config.additional-location=file:$(mixed_path "$READ_PLANE_WORK_DIR/core-ingest.yml")" >&2
+}
+
+# M2-13, gate 2: each fault of infra/m2-validation/faults.py, on a directory that was read completely. What is found is written to the
+# fault's directory; whether it had to be found is decided there.
+ad_membership_faults() { # directory
+  local d
+  for d in "$1"/*/; do
+    d="${d%/}"
+    if [[ "$(cat "$d/part")" == connector ]]; then
+      IDV_FAULTY_READ_PLANE="$d/read-plane.jar" ad_discover_once "$rp_out" || [[ $? == 3 ]] || abort "$(cat "$d/name"): discovery failed"
+      ad_membership_report "$d/report.json" || abort "$(cat "$d/name"): directory-membership-report failed"
+    else
+      ad_membership_report "$d/report.json" "$d/classes" || abort "$(cat "$d/name"): directory-membership-report failed"
+    fi
+    "$(python_cmd)" "$(native_path "$REPOSITORY/infra/active-directory-lab/membership_compare.py")" "$(native_path "$AD_WORK_DIR/membership/complete-dump.json")" \
+      "$(native_path "$d/report.json")" --out "$(native_path "$d/compared.json")" >"$d/said" || true
+    pass "fault in the $(cat "$d/part"), $(cat "$d/name"): $(tail -n 1 "$d/said" | cut -c1-120)"
+  done
+}
+
+ad_membership_check() { # label coverage comparator-options...
+  local label="$1" coverage="$2" work="$AD_WORK_DIR/membership" status=0 keep=()
+  shift 2
+  [[ -z "${IDV_AD_MEMBERSHIP_OUT:-}" ]] || keep=(--state "$label" --out "$IDV_AD_MEMBERSHIP_OUT/$label-compared.json")
+  mkdir -p "$work"
+  ad_discover_once "$rp_out" || status=$?
+  # 3: published, but not complete.
+  [[ "$status" == 0 || "$status" == 3 && "$coverage" == *PARTIAL* ]] || abort "$label: Active Directory discovery failed (exit $status)"
+  [[ "$(ad_coverage "$(source_latest_run "$AD_SOURCE")")" == "$coverage" ]] \
+    || abort "$label: the coverage is $(ad_coverage "$(source_latest_run "$AD_SOURCE")"), expected $coverage"
+  "$AD_LAB" membership dump > "$work/$label-dump.json" || abort "$label: no dump of the target"
+  ad_membership_report "$work/$label-report.json" || abort "$label: directory-membership-report failed"
+  "$(python_cmd)" "$(native_path "$REPOSITORY/infra/active-directory-lab/membership_compare.py")" \
+    "$(native_path "$work/$label-dump.json")" "$(native_path "$work/$label-report.json")" "$@" "${keep[@]}" | sed 's/^/     /'
+  [[ "${PIPESTATUS[0]}" == 0 ]] || abort "$label: the answers do not agree with the domain controller"
+  ad_inverse_check "$work" "$label" m28-everyone
+  ad_inverse_check "$work" "$label" m28-over-primary --all
+  pass "memberships, $label"
+}
+
+ad_inverse_check() { # work-directory label group comparator-options: who is a member of the group, compared with the dump of the target (M2-9)
+  local id status=0
+  id="$("$(python_cmd)" "$(native_path "$REPOSITORY/infra/active-directory-lab/inverse_compare.py")" id "$(native_path "$1/$2-dump.json")" "$3" | tr -d '\r')"
+  IDENTIVYR_CORE_SECRETS_DIR="$(native_path "$SECRETS_DIR/core-runtime")" IDENTIVYR_PLATFORM_DB_PORT="$PLATFORM_DB_PORT" \
+    IDENTIVYR_INVERSE_ACCESS_REPORT="$(native_path "$1/$2-$3.json")" \
+    java -Dloader.main=io.identivyr.app.core.access.InverseAccessReport -cp "$(native_path "$(core_jar)")" \
+    org.springframework.boot.loader.launch.PropertiesLauncher "--identivyr.inverse-access-report.source=$AD_SOURCE" \
+    --identivyr.inverse-access-report.action=member --identivyr.inverse-access-report.resource-type=ad.group \
+    "--identivyr.inverse-access-report.resource-id=$id" \
+    "--spring.config.additional-location=file:$(mixed_path "$READ_PLANE_WORK_DIR/core-ingest.yml")" >&2 || abort "$2: inverse-access-report failed"
+  "$(python_cmd)" "$(native_path "$REPOSITORY/infra/active-directory-lab/inverse_compare.py")" compare "$(native_path "$1/$2-dump.json")" "$3" \
+    "$(native_path "$1/$2-$3.json")" ${4:+"$4"} | sed 's/^/     /' || status=$?
+  [[ "$status" == 0 ]] || abort "$2: the members of $3 do not agree with the domain controller"
+}
+
+ad_problem() { # code records: the latest run reports the problem, in so many records (one for a subtree, one for an object)
+  local found
+  found="$(platform_sql "select count(*) from identivyr.observation_problem where run_id = '$(source_latest_run "$AD_SOURCE")' and code = '$1'")"
+  [[ "$found" == "$2" ]] || abort "the run reports $1 in $found record(s), expected $2"
+  pass "  reported: $1"
+}
+
+cmd_active_directory_membership() {
+  cmd_bootstrap
+  cmd_up
+  cmd_migrate
+  cmd_seed
+  "$AD_LAB" bootstrap
+  ad_service_identity
+  build_read_plane_image
+  "$AD_LAB" fixtures
+  "$AD_LAB" membership fixtures
+  # shellcheck disable=SC2086  # three numbers
+  [[ -z "${IDV_AD_GENERATED:-}" ]] || "$AD_LAB" membership generated $IDV_AD_GENERATED
+  "$AD_LAB" identity
+  "$AD_LAB" credential
+  local rp_out
+  write_active_directory_configuration
+  write_active_directory_read_plane "$(ad_setting base-dns)"
+  rp_out="$(mktemp)"
+  RP_LOGS="$(mktemp)"
+  INGEST_ADDRESS="$(ingest_bind "$(ad_setting network)")"
+  start_core
+  abort() { stop_core; tail -n 40 "$CORE_LOG" >&2; rm -f "$rp_out" "$RP_LOGS"; fail "$1"; }
+  ad_membership_check complete "COMPLETE BRACKETED" --decided
+  [[ -z "${IDV_AD_FAULTS:-}" || -z "$(ls "$IDV_AD_FAULTS")" ]] || ad_membership_faults "$IDV_AD_FAULTS"
+  "$AD_LAB" membership outside || abort "the target could not be changed"
+  ad_membership_check group-outside-the-subtree "COMPLETE BRACKETED"
+  "$AD_LAB" membership foreign || abort "the target could not be changed"
+  ad_membership_check foreign-member "COMPLETE BRACKETED" --open m28-foreign
+  "$AD_LAB" membership no-foreign || abort "the target could not be changed"
+  "$AD_LAB" churn 15 || abort "the target could not be changed"
+  ad_membership_check concurrent-change "COMPLETE FUZZY" --no-denial
+  "$AD_LAB" churn-wait || abort "the target could not be changed"
+  "$AD_LAB" membership hidden || abort "the target could not be changed"
+  ad_membership_check unreadable-member-list "COMPLETE BRACKETED, PARTIAL BRACKETED" --no-denial --hidden m28-hidden
+  ad_problem active-directory.unreadable.members 1
+  "$AD_LAB" membership shown || abort "the target could not be changed"
+  ad_membership_check readable-again "COMPLETE BRACKETED"
+  "$AD_LAB" membership closed || abort "the target could not be changed"
+  ad_membership_check unlistable-container "PARTIAL BRACKETED" --no-denial
+  ad_problem active-directory.unreadable.children 1
+  ad_problem active-directory.unreadable.primary-group 2
+  stop_core
+  rm -f "$rp_out" "$RP_LOGS"
+  "$AD_LAB" teardown
+  cmd_teardown
+  echo "Active Directory membership comparison completed (project $PROJECT). Samba, not Windows."
 }
 
 cmd_active_directory_lifecycle() {
@@ -2021,13 +2455,23 @@ EOF
   write_identity_configuration "$AD_SOURCE"
   rp_out="$(mktemp)"
   RP_LOGS="$(mktemp)"
-  INGEST_ADDRESS="$(ingest_bind "$(ad_setting network)")"
+  # The HR read plane is a process of this machine and delivers to 127.0.0.1; the directory's is a container
+  # and delivers to ingest_bind's address. Where the two differ (Linux), the core is started once for each.
+  INGEST_ADDRESS=127.0.0.1
   start_core
   abort() { stop_core; tail -n 40 "$CORE_LOG" >&2; cat "$rp_out" >&2; rm -f "$rp_out" "$RP_LOGS"; fail "$1"; }
   pass "core ready (ingest on $INGEST_ADDRESS:$INGEST_PORT): HR and Active Directory clients"
   run_read_plane_discovery >"$rp_out" 2>&1 || abort "HR discovery failed (exit $?)"
   [[ "$(platform_sql "select status from identivyr.observation_run where run_id = '$(source_latest_run hr)'")" == PUBLISHED ]] \
     || abort "the HR run was not published"
+  local directory_address
+  directory_address="$(ingest_bind "$(ad_setting network)")"
+  if [[ "$directory_address" != "$INGEST_ADDRESS" ]]; then
+    stop_core
+    INGEST_ADDRESS="$directory_address"
+    start_core
+    pass "core restarted (ingest on $INGEST_ADDRESS:$INGEST_PORT) for the directory's read plane"
+  fi
   ad_discover_once "$rp_out" || abort "Active Directory discovery failed (exit $?)"
   [[ "$(platform_sql "select status || ' ' || outcome from identivyr.observation_run where run_id = '$(source_latest_run "$AD_SOURCE")'")" \
      == "PUBLISHED COMPLETE" ]] || abort "the Active Directory run was not published complete"
@@ -2118,6 +2562,608 @@ cmd_identity_lifecycle() {
   echo "Identity lab lifecycle completed (project $PROJECT)."
 }
 
+# --- M3-B: the governance findings over HR, Active Directory and Kubernetes ---------------------------
+GOVERNANCE_WORK_DIR="$REPOSITORY/.lab-data/$PROJECT/governance"
+GOVERNANCE_SCENARIO_DIR="$GOVERNANCE_WORK_DIR/scenario"
+
+governance_evaluate() { # label [declarations file] [core argument...]: the command's exit status
+  local label="$1" declarations="${2:-$GOVERNANCE_SCENARIO_DIR/declarations.json}" status=0
+  local config="file:$(mixed_path "$READ_PLANE_WORK_DIR/core-ingest.yml"),file:$(mixed_path "$IDENTITY_WORK_DIR/core-identity.yml")"
+  IDENTIVYR_CORE_SECRETS_DIR="$(native_path "$SECRETS_DIR/core-runtime")" IDENTIVYR_PLATFORM_DB_PORT="$PLATFORM_DB_PORT" \
+    IDENTIVYR_GOVERNANCE_DECLARATIONS="$(native_path "$declarations")" \
+    java -jar "$(native_path "$(core_jar)")" governance-evaluate "--spring.config.additional-location=$config" "${@:3}" \
+    >"$GOVERNANCE_WORK_DIR/$label.log" 2>&1 || status=$?
+  sed 's/^/     /' "$GOVERNANCE_WORK_DIR/$label.log"
+  return "$status"
+}
+
+governance_check() { # label [governance_check.py option...]
+  platform_sql "select json_build_object(
+      'evaluation', (select json_build_object('sequence', evaluation_sequence, 'document', document::json)
+                     from identivyr.governance_evaluation order by evaluation_sequence desc limit 1),
+      'findings', coalesce((select json_agg(json_build_object('rule', f.rule, 'source', f.object_source, 'type', f.object_type, 'object', f.object_id,
+          'namespace', v.facts->>'namespace',
+          'name', case when f.rule = 'G05' then f.object_id else coalesce(v.facts->>'sam_account_name', v.facts->>'name') end,
+          'open', f.open, 'change', f.change, 'sequence', f.evaluation_sequence, 'key', f.finding_key,
+          'proof_run', coalesce(f.document::json #>> '{coverage,0,runId}', f.document::json #>> '{evidence,0,observed,runId}')))
+        from identivyr.governance_finding f
+        left join identivyr.source_object o on o.source_system = f.object_source and o.object_type = f.object_type and o.native_id = f.object_id
+        left join identivyr.source_object_version v on v.object_id = o.object_id and v.version = o.current_version), '[]'::json))" \
+    > "$GOVERNANCE_WORK_DIR/$1.json"
+  "$(python_cmd)" "$(native_path "$HERE/governance_check.py")" "$(native_path "$GOVERNANCE_WORK_DIR/evaluation/evaluation.json")" \
+    "$(native_path "$GOVERNANCE_WORK_DIR/$1.json")" "$@" | sed 's/^/     /'
+  return "${PIPESTATUS[0]}"
+}
+
+governance_api() { # label: the API of a core of its own shows the state that governance_check has just read
+  stop_core
+  IDENTIVYR_CORE_SECRETS_DIR="$(native_path "$SECRETS_DIR/core-runtime")" IDENTIVYR_CORE_PORT="$CORE_PORT" \
+    IDENTIVYR_PLATFORM_DB_PORT="$PLATFORM_DB_PORT" \
+    "$(python_cmd)" "$(native_path "$HERE/governance_api.py")" "$CORE_PORT" "$(native_path "$GOVERNANCE_WORK_DIR/$1.json")" \
+    "$(native_path "$GOVERNANCE_WORK_DIR/api-$1")" -- java -jar "$(native_path "$(core_jar)")" \
+    "--spring.config.additional-location=file:$(mixed_path "$READ_PLANE_WORK_DIR/core-ingest.yml")" | sed 's/^/     /'
+  return "${PIPESTATUS[0]}"
+}
+
+governance_periodic() { # hr-properties: three cycles of periodic.py (M3-D), with one real change after each of the first two
+  local work="$GOVERNANCE_WORK_DIR/periodic" plan="$GOVERNANCE_WORK_DIR/periodic.json" status=0 pid done
+  rm -rf "$work"
+  # The directory's discovery ends with an error in every cycle: its evidence gets older, and nothing else happens.
+  "$(python_cmd)" - "$plan" "$work" "$(native_path "$1")" "$(native_path "$READ_PLANE_WORK_DIR/read-plane.properties")" \
+    "$(native_path "$READ_PLANE_SECRETS_DIR")" "$(native_path "$(read_plane_jar)")" "$(native_path "$(core_jar)")" \
+    "$(native_path "$SECRETS_DIR/core-runtime")" "$PLATFORM_DB_PORT" "$(native_path "$GOVERNANCE_SCENARIO_DIR/declarations.json")" \
+    "file:$(mixed_path "$READ_PLANE_WORK_DIR/core-ingest.yml"),file:$(mixed_path "$IDENTITY_WORK_DIR/core-identity.yml")" \
+    "$AD_SOURCE" "$K8S_SOURCE" <<'EOF'
+import json, sys
+plan, work, hr, k8s, secrets, read_plane, core, core_secrets, port, declarations, config, ad_source, k8s_source = sys.argv[1:]
+def discover(properties):
+    return ["env", f"IDENTIVYR_READ_PLANE_CONFIG={properties}", f"IDENTIVYR_READ_PLANE_SECRETS_DIR={secrets}", "java", "-jar", read_plane, "discover"]
+json.dump({"schema": "idv-periodic/1", "interval_seconds": 60, "settle_seconds": 30, "timeout_seconds": 300, "work": work,
+           "sources": [{"name": "hr", "discover": discover(hr)}, {"name": ad_source, "discover": ["false"]},
+                       {"name": k8s_source, "discover": discover(k8s)}],
+           "evaluate": ["env", f"IDENTIVYR_CORE_SECRETS_DIR={core_secrets}", f"IDENTIVYR_PLATFORM_DB_PORT={port}",
+                        f"IDENTIVYR_GOVERNANCE_DECLARATIONS={declarations}", "java", "-jar", core, "governance-evaluate",
+                        f"--spring.config.additional-location={config}"]}, open(plan, "w"))
+EOF
+  "$(python_cmd)" "$(native_path "$HERE/periodic.py")" "$plan" --cycles 3 >/dev/null &
+  pid=$!
+  until grep -q cycle-started "$work/journal.jsonl" 2>/dev/null; do kill -0 "$pid" 2>/dev/null || return 1; sleep 0.2; done
+  "$(python_cmd)" "$(native_path "$HERE/periodic.py")" "$plan" --cycles 1 >/dev/null || status=$?
+  [[ "$status" == 1 ]] && grep -q another-cycle-is-running "$work/journal.jsonl" || { kill "$pid"; return 1; }
+  for done in 1 2; do
+    until [[ "$(grep -c '"event": "evaluation"' "$work/journal.jsonl")" == "$done" ]]; do kill -0 "$pid" 2>/dev/null || return 1; sleep 0.5; done
+    "$KUBERNETES_LAB" apply-bindings "$([[ "$done" == 1 ]] && echo "$GOVERNANCE_SCENARIO_DIR/drift.json" || echo "$GOVERNANCE_SCENARIO_DIR/correction.json")" \
+      || { kill "$pid"; return 1; }
+  done
+  status=0
+  wait "$pid" || status=$?
+  sed 's/^/     /' "$work/journal.jsonl"
+  return "$status"
+}
+
+scenario_value() { # file python-expression over d
+  "$(python_cmd)" -c 'import json,sys; d=json.load(open(sys.argv[1], encoding="utf-8")); print(eval(sys.argv[2]))' "$(native_path "$1")" "$2"
+}
+
+run_status() { # source: status and outcome of its last run
+  platform_sql "select status || ' ' || outcome from identivyr.observation_run where run_id = '$(source_latest_run "$1")'"
+}
+
+cmd_governance_discover() {
+  require_secrets
+  cmd_service_pki
+  cmd_hr_export
+  ad_service_identity
+  read_plane_jar >/dev/null
+  build_read_plane_image
+  "$AD_LAB" fixtures
+  "$AD_LAB" identity
+  "$AD_LAB" credential
+  "$KUBERNETES_LAB" fixtures
+  "$KUBERNETES_LAB" identity
+  "$KUBERNETES_LAB" token >/dev/null
+  mkdir -p "$GOVERNANCE_WORK_DIR"
+  "$(python_cmd)" "$(native_path "$REPOSITORY/tools/synthetic-org/generate.py")" export-governance-lab "$(native_path "$DATASET_DIR")" \
+    --output "$(native_path "$GOVERNANCE_SCENARIO_DIR")" --evaluation "$(native_path "$GOVERNANCE_WORK_DIR/evaluation")" \
+    --directory-source "$AD_SOURCE" --cluster-source "$K8S_SOURCE" --force
+  write_active_directory_read_plane "$(ad_setting base-dns)"
+  write_identity_configuration "$AD_SOURCE"
+  write_discovery_configuration
+  cat > "$READ_PLANE_WORK_DIR/core-ingest.yml" <<EOF
+identivyr:
+  observation-ingest:
+    clients:
+      - identity: "$READ_PLANE_IDENTITY"
+        connector-instances:
+$(hr_connector_policy)
+$(kubernetes_connector_policy)
+      - identity: "$AD_READ_PLANE_IDENTITY"
+        connector-instances:
+$(active_directory_connector_policy)
+EOF
+  local rp_out drift="$GOVERNANCE_SCENARIO_DIR/drift.json" status=0 before
+  rp_out="$(mktemp)"
+  RP_LOGS="$(mktemp)"
+  abort() { stop_core; tail -n 40 "$CORE_LOG" >&2; cat "$rp_out" >&2; rm -f "$rp_out" "$RP_LOGS"; fail "$1"; }
+  # The HR and Kubernetes read planes are processes of this machine and deliver to 127.0.0.1; the directory's is a
+  # container and delivers to ingest_bind's address. Where the two differ (Linux), the core is started again.
+  core_on() { # address
+    [[ -z "$CORE_PID" || "$INGEST_ADDRESS" != "$1" ]] || return 0
+    stop_core
+    INGEST_ADDRESS="$1"
+    start_core
+  }
+  discover_directory() {
+    core_on "$(ingest_bind "$(ad_setting network)")"
+    ad_discover_once "$rp_out" || abort "Active Directory discovery failed (exit $?)"
+    [[ "$(run_status "$AD_SOURCE")" == "PUBLISHED COMPLETE" ]] || abort "the Active Directory run was not published complete"
+  }
+  discover_cluster() {
+    core_on 127.0.0.1
+    k8s_discover_once "$rp_out" || abort "Kubernetes discovery failed (exit $?)"
+    [[ "$(run_status "$K8S_SOURCE")" == "PUBLISHED COMPLETE" ]] || abort "the Kubernetes run was not published complete"
+  }
+
+  # The cluster changes after its RoleBindings were approved; then everything is discovered.
+  "$KUBERNETES_LAB" apply-bindings "$drift"
+  core_on 127.0.0.1
+  run_read_plane_discovery >"$rp_out" 2>&1 || abort "HR discovery failed (exit $?)"
+  [[ "$(run_status hr)" == "PUBLISHED COMPLETE" ]] || abort "the HR run was not published complete"
+  cp "$READ_PLANE_WORK_DIR/read-plane.properties" "$GOVERNANCE_WORK_DIR/hr.properties"
+  write_kubernetes_read_plane "$(k8s_setting namespaces)"
+  discover_directory
+  discover_cluster
+  pass "HR, Active Directory and Kubernetes published complete in one core"
+
+  before="$(observation_state)"
+  governance_evaluate first || abort "governance-evaluate failed (exit $?)"
+  [[ "$(observation_state)" == "$before" ]] || abort "the evaluation changed the observation or inventory tables"
+  governance_check first || abort "the findings differ from the ground truth"
+  pass "every evaluable violation found, no false positive; observations unchanged"
+
+  # What is not recorded: a second evaluation at the same time, and declarations with a repeated key.
+  platform_sql "select pg_advisory_lock(x'494456474F56524E'::bit(64)::bigint), pg_sleep(60)" >/dev/null 2>&1 &
+  local holder=$!
+  for _ in $(seq 1 20); do
+    [[ "$(platform_sql "select count(*) from pg_locks where locktype = 'advisory' and granted and classid = x'49445647'::int")" == 1 ]] && break
+    sleep 0.5
+  done
+  governance_evaluate concurrent || status=$?
+  [[ "$status" == 3 ]] && grep -q another-evaluation-is-running "$GOVERNANCE_WORK_DIR/concurrent.log" \
+    || abort "an evaluation proceeded while another was running (exit $status)"
+  platform_sql "select pg_terminate_backend(pid) from pg_locks where locktype = 'advisory' and classid = x'49445647'::int" >/dev/null
+  wait "$holder" 2>/dev/null || true
+  sed 's/"version":1/"version":1,"version":2/' "$GOVERNANCE_SCENARIO_DIR/declarations.json" > "$GOVERNANCE_WORK_DIR/repeated-key.json"
+  status=0
+  governance_evaluate repeated-key "$GOVERNANCE_WORK_DIR/repeated-key.json" || status=$?
+  [[ "$status" == 3 ]] || abort "declarations with a repeated key were not refused (exit $status)"
+  [[ "$(platform_sql "select count(*) from identivyr.governance_evaluation")" == 1 ]] || abort "a refused evaluation was recorded"
+  pass "refused with nothing recorded: a concurrent evaluation, and declarations with a repeated key"
+
+  # Three corrections in the targets. The next cluster discovery fails, and the directory is not read again.
+  local namespace changed leaver hotfix binding account
+  hotfix="$(scenario_value "$drift" '[i["metadata"]["namespace"] for i in d["items"] if i["metadata"]["name"] == "idv-hotfix"][0]')"
+  changed="$(scenario_value "$GOVERNANCE_SCENARIO_DIR/correction.json" '"{namespace}/{name}".format(**d["items"][0]["metadata"])')"
+  leaver="$(scenario_value "$GOVERNANCE_WORK_DIR/evaluation/evaluation.json" '[v["name"] for v in d["violations"] if v["rule"] == "G01"][0]')"
+  binding="G03/k8s.role-binding/$changed"
+  hotfix="G03/k8s.role-binding/$hotfix/idv-hotfix"
+  account="G01/ad.user//$leaver"
+  "$KUBERNETES_LAB" apply-bindings "$GOVERNANCE_SCENARIO_DIR/correction.json"
+  namespace="${hotfix#G03/k8s.role-binding/}"
+  "$KUBERNETES_LAB" delete-binding "${namespace%/idv-hotfix}" idv-hotfix
+  "$AD_LAB" delete-user "$leaver" >/dev/null
+  core_on 127.0.0.1
+  printf 'not-a-token' > "$READ_PLANE_SECRETS_DIR/kubernetes_token"
+  status=0
+  run_read_plane_discovery >"$rp_out" 2>&1 || status=$?
+  # Without a token the read plane cannot even say which cluster it saw, so the core refuses the run.
+  [[ "$status" != 0 && "$(run_status "$K8S_SOURCE")" =~ ^(FAILED|REJECTED) ]] || abort "the discovery with a refused token did not fail (exit $status)"
+  governance_evaluate failed-discovery || abort "governance-evaluate failed (exit $?)"
+  governance_check failed-discovery --not-verifiable "$K8S_SOURCE" || abort "a failed discovery confirmed or closed a finding"
+  pass "failed discovery: no finding of the cluster confirmed or closed, although two were corrected"
+
+  discover_directory
+  discover_cluster
+  governance_evaluate corrected || abort "governance-evaluate failed (exit $?)"
+  governance_check corrected --closed "$binding=CLOSED_COMPLIANT" --closed "$hotfix=CLOSED_ABSENT" --closed "$account=CLOSED_ABSENT" \
+    || abort "the corrections did not close exactly their findings"
+  pass "closed by the discoveries that show it: a RoleBinding as approved again, one deleted, one leaver's account deleted"
+
+  # Evidence that is too old, with nothing else changed: one minute is the shortest threshold the core accepts.
+  sleep 65
+  governance_evaluate old-evidence "" "--identivyr.projection.freshness.sources.$K8S_SOURCE=1m" || abort "governance-evaluate failed (exit $?)"
+  governance_check old-evidence --not-verifiable "$K8S_SOURCE" --closed "$binding=CLOSED_COMPLIANT" --closed "$hotfix=CLOSED_ABSENT" \
+    --closed "$account=CLOSED_ABSENT" || abort "old evidence confirmed or closed a finding"
+  pass "old evidence: no finding of the cluster confirmed or closed"
+  governance_api old-evidence || abort "the API does not show the recorded findings"
+  pass "the API shows every finding with its state and detail: open, not verifiable, closed"
+
+  "$KUBERNETES_LAB" apply-bindings "$drift"
+  discover_cluster
+  governance_evaluate returned || abort "governance-evaluate failed (exit $?)"
+  governance_check returned --closed "$account=CLOSED_ABSENT" || abort "the violations that came back were not reported"
+  [[ "$(platform_sql "select string_agg(n || ' ' || o, ',' order by n) from (select count(distinct finding_key) as n, count(*) as o
+        from identivyr.governance_finding_event where rule = 'G03' and change = 'OPENED' and object_id in (select o.native_id
+          from identivyr.source_object o join identivyr.source_object_version v on v.object_id = o.object_id and v.version = o.current_version
+          where o.source_system = '$K8S_SOURCE' and o.object_type = 'k8s.role-binding' and v.facts->>'namespace' || '/' || (v.facts->>'name') = '$changed')) x")" \
+     == "1 2" ]] || abort "the finding of $changed did not come back with the same key and a new opening"
+  pass "came back: same key and a new opening for the changed RoleBinding; the RoleBinding created again is another object"
+  governance_api returned || abort "the API does not show the recorded findings"
+  pass "the API shows the findings that came back as reopened"
+
+  # G04 on evidence that decides nothing about memberships. First what a connector before 0.2.0 delivered: the same runs,
+  # with an older version written over theirs (the store refuses that; only here its triggers are off for one statement).
+  local group member
+  group="$(scenario_value "$GOVERNANCE_SCENARIO_DIR/declarations.json" 'd["privilegedGroups"][0]["name"]')"
+  member="$(scenario_value "$GOVERNANCE_WORK_DIR/evaluation/evaluation.json" '[v["name"] for v in d["violations"] if v["rule"] == "G04" and v["type"] == "ad.user"][0]')"
+  platform_sql "set session_replication_role = replica;
+    update identivyr.observation_run set connector_version = '0.1.0' where source_system = '$AD_SOURCE'" >/dev/null
+  governance_evaluate old-connector || abort "governance-evaluate failed (exit $?)"
+  governance_check old-connector --not-verifiable "G04/$AD_SOURCE" --closed "$account=CLOSED_ABSENT" \
+    || abort "memberships read by a connector before 0.2.0 confirmed or closed a finding"
+  pass "read by a connector before 0.2.0: no membership finding confirmed or closed, and the control says that it is blind"
+
+  # Then a member list that the discovery identity may not read, while its unadmitted member is still in the group.
+  "$AD_LAB" membership hide "$group" || abort "the target could not be changed"
+  core_on "$(ingest_bind "$(ad_setting network)")"
+  status=0
+  ad_discover_once "$rp_out" || status=$?
+  [[ "$status" == 3 && "$(ad_coverage "$(source_latest_run "$AD_SOURCE")")" == "COMPLETE BRACKETED, PARTIAL BRACKETED" ]] \
+    || abort "the discovery with a hidden member list was not partial (exit $status)"
+  governance_evaluate hidden-members || abort "governance-evaluate failed (exit $?)"
+  # The run is not complete as a whole, so it cannot say again that the deleted account is gone: that one is not evaluable.
+  governance_check hidden-members --not-verifiable "G04/$AD_SOURCE" --closed "$account=CLOSED_ABSENT" --unproven-absence "$account" \
+    || abort "a hidden member list confirmed or closed a finding"
+  pass "hidden member list: no membership finding confirmed or closed, and the control says that it is blind"
+
+  "$AD_LAB" membership show "$group" || abort "the target could not be changed"
+  "$AD_LAB" membership remove "$group" "$member" || abort "the target could not be changed"
+  discover_directory
+  governance_evaluate member-removed || abort "governance-evaluate failed (exit $?)"
+  governance_check member-removed --closed "$account=CLOSED_ABSENT" --closed "G04/ad.user//$member=CLOSED_COMPLIANT" \
+    || abort "the removed member did not close exactly its finding"
+  pass "a complete discovery with this connector decides again: one member removed and closed, the nested one confirmed"
+  governance_api member-removed || abort "the API does not show the recorded findings"
+
+  # Without an operator: the RoleBinding is as approved in the first cycle, differs in the second, is restored in the third.
+  "$KUBERNETES_LAB" apply-bindings "$GOVERNANCE_SCENARIO_DIR/correction.json"
+  "$KUBERNETES_LAB" token >/dev/null
+  core_on 127.0.0.1
+  governance_periodic "$GOVERNANCE_WORK_DIR/hr.properties" || { cat "$GOVERNANCE_WORK_DIR"/periodic/*.log >&2; abort "the periodic cycles did not complete"; }
+  governance_check periodic --closed "$account=CLOSED_ABSENT" --closed "G04/ad.user//$member=CLOSED_COMPLIANT" \
+    --closed "$binding=CLOSED_COMPLIANT" || abort "the periodic cycles left other findings than the last state of the targets"
+  [[ "$(platform_sql "select string_agg(change, ',' order by evaluation_sequence) from identivyr.governance_finding_event
+        where evaluation_sequence > 8 and finding_key = (select finding_key from identivyr.governance_finding f
+          join identivyr.source_object o on o.source_system = f.object_source and o.object_type = f.object_type and o.native_id = f.object_id
+          join identivyr.source_object_version v on v.object_id = o.object_id and v.version = o.current_version
+          where f.rule = 'G03' and v.facts->>'namespace' || '/' || (v.facts->>'name') = '$changed')")" == "CLOSED_COMPLIANT,OPENED,CLOSED_COMPLIANT" ]] \
+    || abort "the finding of $changed was not closed, opened and closed by the three cycles"
+  pass "three periodic cycles: a finding closed, opened and closed again by itself; one source always failing closed nothing; a second start was skipped"
+
+  stop_core
+  [[ "$(platform_sql "select count(*) from identivyr.governance_evaluation e join identivyr.ledger_event l on l.event_id = e.ledger_event_id
+                      where l.event_type = 'governance.evaluation_recorded' and l.payload::json->>'content_digest' = e.content_digest
+                      and l.payload::json->>'declarations_digest' = e.declarations_digest")" == 11 ]] \
+    || fail "an evaluation has no matching ledger event"
+  pass "eleven evaluations, each with its ledger event"
+  local name
+  for name in "${SECRET_NAMES[@]}" "${SERVICE_SECRET_NAMES[@]}"; do
+    ! grep -qF -f "$SECRETS_DIR/$name" "$CORE_LOG" "$RP_LOGS" "$GOVERNANCE_WORK_DIR"/*.log "$GOVERNANCE_WORK_DIR"/periodic/* || fail "secret '$name' appears in a log"
+  done
+  rm -f "$rp_out" "$RP_LOGS" "$CORE_LOG" "$READ_PLANE_SECRETS_DIR/kubernetes_token"
+  echo "M3-B governance verified: HR, Active Directory and Kubernetes -> projection -> correlation -> rules -> history (project $PROJECT)."
+}
+
+cmd_governance_lifecycle() {
+  cmd_bootstrap
+  cmd_up
+  cmd_migrate
+  cmd_seed
+  "$AD_LAB" bootstrap
+  "$KUBERNETES_LAB" bootstrap
+  cmd_governance_discover
+  "$KUBERNETES_LAB" teardown
+  "$AD_LAB" teardown
+  cmd_teardown
+  echo "Governance lab lifecycle completed (project $PROJECT)."
+}
+
+# M4-C (ADR-054). Each service has a certificate of its own from the service CA; the core's client certificate is not the
+# one of its listener.
+REMEDIATION_WORK_DIR="$REPOSITORY/.lab-data/$PROJECT/remediation"
+REMEDIATION_SECRETS_DIR="$SECRETS_DIR/remediation"
+AUTHORITY_IDENTITY="spiffe://identivyr.lab/approval-authority"
+EXECUTOR_IDENTITY="spiffe://identivyr.lab/executor/kubernetes"
+VERIFIER_IDENTITY="spiffe://identivyr.lab/access-verifier"
+AUTHORITY_CHANNEL_PORT="${IDV_LAB_AUTHORITY_CHANNEL_PORT:-18444}"
+
+service_identity() { # name identity serverAuth|clientAuth keystore-password-file truststore-password-file
+  [[ ! -s "$SERVICE_PKI_DIR/$1.p12" || ! -s "$SERVICE_PKI_DIR/$1-truststore.p12" || ! -s "$4" || ! -s "$5" ]] || return 0
+  rm -f "$SERVICE_PKI_DIR/$1.p12" "$SERVICE_PKI_DIR/$1-truststore.p12"
+  mkdir -p "$(dirname "$4")"
+  chmod 700 "$(dirname "$4")"
+  local file
+  for file in "$4" "$5"; do
+    (umask 077; random_secret > "$file")
+    chmod 600 "$file"
+  done
+  issue_service_certificate "$1" "$2" "$3" "$4"
+  create_truststore "$1-truststore" "$5"
+  chmod 600 "$SERVICE_PKI_DIR/$1"*.p12
+  pass "service identity $2 issued ($3)"
+}
+
+app_jar() { # module
+  local jar
+  jar="$(ls "$REPOSITORY/backend/apps/$1/target/$1"-*-exec.jar 2>/dev/null | head -n 1 || true)"
+  [[ -n "$jar" ]] || fail "$1 jar not found: build it with (cd backend && ./mvnw -pl apps/$1 -am package -DskipTests)"
+  printf '%s' "$jar"
+}
+
+realm_account() { # username: the identifier that the authority reads in this account's tokens
+  local id
+  id="$(compose exec -T -u postgres postgres psql --no-psqlrc -v ON_ERROR_STOP=1 -qtA -d keycloak -c \
+    "SELECT u.id FROM user_entity u JOIN realm r ON r.id = u.realm_id WHERE r.name = 'identivyr-admin' AND u.username = '$1'")"
+  [[ "$id" =~ ^[0-9a-f-]{36}$ ]] || fail "the realm has no account $1"
+  printf '%s' "$id"
+}
+
+write_remediation_configuration() { # namespaces
+  local uid administrator approver
+  administrator="$(realm_account idv-admin)"
+  approver="$(realm_account idv-approver)"
+  uid="$(k8s_setting cluster-uid)"
+  mkdir -p "$REMEDIATION_WORK_DIR"
+  cat > "$REMEDIATION_WORK_DIR/core.yml" <<EOF
+identivyr:
+  remediation:
+    enabled: true
+    authority:
+      endpoint: https://127.0.0.1:$AUTHORITY_CHANNEL_PORT
+      identity: $AUTHORITY_IDENTITY
+      keystore: $(mixed_path "$SERVICE_PKI_DIR/core-client.p12")
+      truststore: $(mixed_path "$SERVICE_PKI_DIR/core-client-truststore.p12")
+    verifier: $VERIFIER_IDENTITY
+    poll-interval: 1s
+    sources:
+      - source: $K8S_SOURCE
+        executor: $EXECUTOR_IDENTITY
+        access-review: true
+EOF
+  cat > "$REMEDIATION_WORK_DIR/authority.yml" <<EOF
+identivyr:
+  authority:
+    targets:
+      - source: $K8S_SOURCE
+        cluster-uid: $uid
+        executor: $EXECUTOR_IDENTITY
+    protected-namespaces: [identivyr-system, $(cut -d, -f2 <<<"$1")]
+    # Whose account each one is. An account that is not here cannot approve.
+    people:
+      - [$administrator]
+      - [$approver]
+EOF
+  openssl pkey -in "$(native_path "$APPROVAL_SIGNING_KEY")" -pubout -out "$(native_path "$REMEDIATION_WORK_DIR/approval-1.pem")"
+  cat > "$REMEDIATION_WORK_DIR/executor.properties" <<EOF
+executor.identity=$EXECUTOR_IDENTITY
+executor.halt-file=$(mixed_path "$REMEDIATION_WORK_DIR/halt")
+ledger.url=jdbc:postgresql://127.0.0.1:$EXECUTOR_DB_PORT/identivyr_executor
+authority.endpoint=https://127.0.0.1:$AUTHORITY_CHANNEL_PORT
+authority.identity=$AUTHORITY_IDENTITY
+authority.key.approval-1=$(mixed_path "$REMEDIATION_WORK_DIR/approval-1.pem")
+tls.keystore=$(mixed_path "$SERVICE_PKI_DIR/executor.p12")
+tls.truststore=$(mixed_path "$SERVICE_PKI_DIR/executor-truststore.p12")
+kubernetes.api-server=$(k8s_setting api-server)
+kubernetes.ca-file=$(k8s_setting ca-file)
+kubernetes.namespaces=$1
+EOF
+  cat > "$REMEDIATION_WORK_DIR/verifier.properties" <<EOF
+core.endpoint=https://127.0.0.1:$INGEST_PORT
+core.identity=$CORE_IDENTITY
+tls.keystore=$(mixed_path "$SERVICE_PKI_DIR/access-verifier.p12")
+tls.truststore=$(mixed_path "$SERVICE_PKI_DIR/access-verifier-truststore.p12")
+cluster.$K8S_SOURCE.uid=$uid
+cluster.$K8S_SOURCE.api-server=$(k8s_setting api-server)
+cluster.$K8S_SOURCE.ca-file=$(k8s_setting ca-file)
+EOF
+}
+
+start_authority() {
+  AUTHORITY_LOG="$(mktemp)"
+  ! curl --silent --max-time 2 --output /dev/null "http://127.0.0.1:${APPROVAL_ORIGIN##*:}/" || fail "port ${APPROVAL_ORIGIN##*:} is in use"
+  IDENTIVYR_APPROVAL_SECRETS_DIR="$(native_path "$SECRETS_DIR/approval-runtime")" IDENTIVYR_APPROVAL_DB_PORT="$APPROVAL_DB_PORT" \
+    IDENTIVYR_APPROVAL_SIGNING_KEY_FILE="$(native_path "$APPROVAL_SIGNING_KEY")" IDENTIVYR_APPROVAL_PUBLIC_ORIGIN="$APPROVAL_ORIGIN" \
+    IDENTIVYR_APPROVAL_AUTHORITY_PORT="${APPROVAL_ORIGIN##*:}" IDENTIVYR_ADMIN_OIDC_ISSUER_URI="$ISSUER" \
+    IDENTIVYR_APPROVAL_CHANNEL_ENABLED=true IDENTIVYR_APPROVAL_CHANNEL_PORT="$AUTHORITY_CHANNEL_PORT" \
+    IDENTIVYR_APPROVAL_CHANNEL_KEYSTORE="$(native_path "$SERVICE_PKI_DIR/approval-authority.p12")" \
+    IDENTIVYR_APPROVAL_CHANNEL_TRUSTSTORE="$(native_path "$SERVICE_PKI_DIR/approval-authority-truststore.p12")" \
+    java -jar "$(native_path "$(approval_jar)")" "--spring.config.additional-location=file:$(mixed_path "$REMEDIATION_WORK_DIR/authority.yml")" \
+    >"$AUTHORITY_LOG" 2>&1 &
+  AUTHORITY_PID=$!
+  local _
+  for _ in $(seq 1 60); do
+    curl --silent --fail --max-time 2 "http://127.0.0.1:${APPROVAL_ORIGIN##*:}/actuator/health/readiness" >/dev/null 2>&1 && return 0
+    kill -0 "$AUTHORITY_PID" 2>/dev/null || break
+    sleep 1
+  done
+  tail -n 40 "$AUTHORITY_LOG" >&2
+  fail "the Approval Authority did not become ready"
+}
+
+stop_authority_service() {
+  kill "$AUTHORITY_PID" 2>/dev/null || true
+  wait "$AUTHORITY_PID" 2>/dev/null || true
+  AUTHORITY_PID=""
+}
+
+remediation_lab() { # remediation_lab.py arguments
+  IDV_ISSUER="$ISSUER" IDV_CORE="http://127.0.0.1:$CORE_PORT" IDV_APPROVAL_ORIGIN="$APPROVAL_ORIGIN" \
+    IDV_SECRETS="$(native_path "$SECRETS_DIR")" "$(python_cmd)" "$(native_path "$HERE/remediation_lab.py")" "$@" | sed 's/^/     /'
+  return "${PIPESTATUS[0]}"
+}
+
+executor_pass() {
+  "$KUBERNETES_LAB" executor-token >/dev/null
+  cp "$REPOSITORY/infra/kubernetes-lab/.secrets/executor/kubernetes_token" "$SECRETS_DIR/executor-runtime/kubernetes_token"
+  IDENTIVYR_EXECUTOR_CONFIG="$(native_path "$REMEDIATION_WORK_DIR/executor.properties")" \
+    IDENTIVYR_EXECUTOR_SECRETS_DIR="$(native_path "$SECRETS_DIR/executor-runtime")" \
+    java -jar "$(native_path "$(app_jar executor-app)")" execute 2>&1 | tee -a "$REMEDIATION_WORK_DIR/executor.log" | sed 's/^/     /'
+  return "${PIPESTATUS[0]}"
+}
+
+verifier_pass() {
+  "$KUBERNETES_LAB" verifier-token >/dev/null
+  cp "$REPOSITORY/infra/kubernetes-lab/.secrets/verifier/kubernetes_token" "$REMEDIATION_SECRETS_DIR/verifier/kubernetes_token_$K8S_SOURCE"
+  IDENTIVYR_VERIFIER_CONFIG="$(native_path "$REMEDIATION_WORK_DIR/verifier.properties")" \
+    IDENTIVYR_VERIFIER_SECRETS_DIR="$(native_path "$REMEDIATION_SECRETS_DIR/verifier")" \
+    java -jar "$(native_path "$(app_jar access-verifier-app)")" 2>&1 | tee -a "$REMEDIATION_WORK_DIR/verifier.log" | sed 's/^/     /'
+  return "${PIPESTATUS[0]}"
+}
+
+remediation_findings() { # the open findings of the scenario: name of the binding -> key
+  platform_sql "select coalesce(json_object_agg(v.facts->>'name', f.finding_key), '{}'::json)
+                from identivyr.governance_finding f
+                join identivyr.source_object o on o.source_system = f.object_source and o.object_type = f.object_type and o.native_id = f.object_id
+                join identivyr.source_object_version v on v.object_id = o.object_id and v.version = o.current_version
+                where f.open and f.rule = 'G03' and v.facts->>'name' like 'idv-rem-%'"
+}
+
+cmd_remediation_discover() {
+  require_secrets
+  cmd_service_pki
+  read_plane_jar >/dev/null
+  local jar namespace namespaces name file operations="$REMEDIATION_WORK_DIR/operations.json" findings="$REMEDIATION_WORK_DIR/findings.json"
+  for jar in executor-app access-verifier-app; do app_jar "$jar" >/dev/null; done
+  local core="$SECRETS_DIR/core-runtime" authority="$SECRETS_DIR/approval-runtime" executor="$SECRETS_DIR/executor-runtime" verifier="$REMEDIATION_SECRETS_DIR/verifier"
+  service_identity core-client "$CORE_IDENTITY" clientAuth "$core"/identivyr_authority_client_{keystore,truststore}_password
+  service_identity approval-authority "$AUTHORITY_IDENTITY" serverAuth "$authority"/approval_channel_{keystore,truststore}_password
+  service_identity executor "$EXECUTOR_IDENTITY" clientAuth "$executor"/service_{keystore,truststore}_password
+  service_identity access-verifier "$VERIFIER_IDENTITY" clientAuth "$verifier"/service_{keystore,truststore}_password
+  cmd_hr_export
+  "$KUBERNETES_LAB" fixtures
+  "$KUBERNETES_LAB" identity
+  "$KUBERNETES_LAB" token >/dev/null
+  "$KUBERNETES_LAB" executor-identity
+  "$KUBERNETES_LAB" verifier-identity
+  "$KUBERNETES_LAB" verifier-denials
+  cmd_executor_db
+
+  mkdir -p "$GOVERNANCE_WORK_DIR" "$REMEDIATION_WORK_DIR"
+  rm -f "$REMEDIATION_WORK_DIR"/*.log
+  "$(python_cmd)" "$(native_path "$REPOSITORY/tools/synthetic-org/generate.py")" export-governance-lab "$(native_path "$DATASET_DIR")" \
+    --output "$(native_path "$GOVERNANCE_SCENARIO_DIR")" --evaluation "$(native_path "$GOVERNANCE_WORK_DIR/evaluation")" \
+    --directory-source "$AD_SOURCE" --cluster-source "$K8S_SOURCE" --force
+  # No directory in this lab, so no rule that correlates its accounts: governance refuses a rule for an unknown source.
+  mkdir -p "$IDENTITY_WORK_DIR"
+  printf 'identivyr:\n  identity:\n    authoritative-source: hr\n    laboratory: true\n' > "$IDENTITY_WORK_DIR/core-identity.yml"
+  write_discovery_configuration
+  cp "$READ_PLANE_WORK_DIR/read-plane.properties" "$REMEDIATION_WORK_DIR/hr.properties"
+  write_kubernetes_configuration
+  namespaces="$(k8s_setting namespaces)"
+  write_remediation_configuration "$namespaces"
+  remediation_lab scenario "$(native_path "$GOVERNANCE_SCENARIO_DIR/declarations.json")" "$K8S_SOURCE" "$namespaces" "$(native_path "$REMEDIATION_WORK_DIR")"
+  namespace="${namespaces%%,*}"
+  "$KUBERNETES_LAB" apply-remediation "$REMEDIATION_WORK_DIR/bindings.json"
+
+  local rp_out
+  rp_out="$(mktemp)"
+  start_authority
+  CORE_CONFIGURATION="$REMEDIATION_WORK_DIR/core.yml"
+  start_core
+  abort() { stop_core; tail -n 40 "$CORE_LOG" >&2; tail -n 20 "$AUTHORITY_LOG" >&2; rm -f "$rp_out"; fail "$1"; }
+  pass "core and Approval Authority ready, each with its own certificate"
+  discover_cluster() {
+    k8s_discover_once "$rp_out" || abort "Kubernetes discovery failed (exit $?)"
+    [[ "$(run_status "$K8S_SOURCE")" == "PUBLISHED COMPLETE" ]] || abort "the Kubernetes run was not published complete"
+  }
+  cp "$READ_PLANE_WORK_DIR/read-plane.properties" "$REMEDIATION_WORK_DIR/kubernetes.properties"
+  cp "$REMEDIATION_WORK_DIR/hr.properties" "$READ_PLANE_WORK_DIR/read-plane.properties"
+  run_read_plane_discovery >"$rp_out" 2>&1 || abort "HR discovery failed (exit $?)"
+  cp "$REMEDIATION_WORK_DIR/kubernetes.properties" "$READ_PLANE_WORK_DIR/read-plane.properties"
+  discover_cluster
+  governance_evaluate remediation-before "$REMEDIATION_WORK_DIR/declarations.json" || abort "governance-evaluate failed (exit $?)"
+  remediation_findings > "$findings"
+
+  # Two people decide on what the core wrote. Nothing is executed before.
+  remediation_lab propose "$(native_path "$findings")" "$(native_path "$operations")" || abort "the deletions could not be proposed"
+  executor_pass || abort "the executor failed with nothing to do (exit $?)"
+  for name in idv-rem-only idv-rem-second idv-rem-again idv-rem-any idv-rem-part; do
+    "$KUBERNETES_LAB" binding-exists "$namespace" "$name" || abort "$name was deleted without an approval"
+  done
+  pass "proposed, and nothing deleted: a proposal gives the executor nothing to do"
+  remediation_lab approve "$(native_path "$operations")" || abort "the operations could not be approved"
+  executor_pass || abort "the executor failed (exit $?)"
+  for name in idv-rem-only idv-rem-second idv-rem-again idv-rem-any idv-rem-part; do
+    ! "$KUBERNETES_LAB" binding-exists "$namespace" "$name" || abort "$name is still there"
+  done
+  "$KUBERNETES_LAB" binding-exists "$namespace" idv-rem-kept || abort "the rejected deletion was executed"
+  "$KUBERNETES_LAB" binding-exists "$(cut -d, -f2 <<<"$namespaces")" idv-rem-protected || abort "a protected binding was deleted"
+  pass "approved by two people, then deleted by the executor; the rejected and the protected binding are still there"
+
+  # An outcome is not a result. The core is started again in the middle, and goes on from there.
+  remediation_lab check "$(native_path "$operations")" verifying || abort "the outcomes were not taken over"
+  stop_core
+  start_core
+  "$KUBERNETES_LAB" recreate-binding "$REMEDIATION_WORK_DIR/bindings.json" idv-rem-again
+  sleep 11  # what is asked or observed within the clock margin (10 s) does not count
+  verifier_pass || abort "the access verifier failed (exit $?)"
+  discover_cluster
+  remediation_lab check "$(native_path "$operations")" closed || abort "the conclusions are not the expected ones"
+  pass "verified at the cluster and by a new discovery, with the core started again in between"
+
+  # The finding is closed by governance only, on the new discovery; the binding created again is a new finding.
+  governance_evaluate remediation-after "$REMEDIATION_WORK_DIR/declarations.json" || abort "governance-evaluate failed (exit $?)"
+  remediation_findings > "$REMEDIATION_WORK_DIR/after.json"
+  "$(python_cmd)" -c 'import json,sys
+before, after = (json.load(open(p)) for p in sys.argv[1:3])
+same = {n for n in after if after[n] == before.get(n)}
+sys.exit(set(after) - same != {"idv-rem-again"} or same != {"idv-rem-kept", "idv-rem-protected"})' \
+    "$(native_path "$findings")" "$(native_path "$REMEDIATION_WORK_DIR/after.json")" || abort "the findings after the remediation: $(cat "$REMEDIATION_WORK_DIR/after.json")"
+  pass "the findings of the deleted bindings are closed; the binding created again is a new finding; what was not deleted stays open"
+
+  # FR-097: which of the changes came from this path. One more is made outside it, on the binding whose deletion was rejected.
+  remediation_lab changes "$(native_path "$operations")" corrected || abort "the changes are not told apart"
+  "$KUBERNETES_LAB" delete-binding "$namespace" idv-rem-kept >/dev/null
+  discover_cluster
+  governance_evaluate remediation-by-hand "$REMEDIATION_WORK_DIR/declarations.json" || abort "governance-evaluate failed (exit $?)"
+  remediation_lab changes "$(native_path "$operations")" by-hand || abort "a deletion by hand is not told apart"
+  pass "the changes made by the executor are told apart from the creation and the deletion that others made at the cluster"
+
+  # Both ledgers are intact, and the authority knows a position of the core's.
+  [[ "$(platform_sql "select count(*) from identivyr.remediation_event e where not exists (select 1 from identivyr.ledger_event l where l.event_id = e.ledger_event_id)")" == 0 ]] \
+    || abort "a state of a remediation is not in the ledger"
+  local sequence hash
+  read -r sequence hash <<<"$(approval_sql "select sequence || ' ' || encode(hash, 'hex') from approval.core_checkpoint order by sequence desc limit 1")"
+  [[ "$(platform_sql "select encode(hash, 'hex') from identivyr.ledger_event where sequence = ${sequence:-0}")" == "$hash" && -n "$hash" ]] \
+    || abort "the authority's checkpoint does not match the core's ledger"
+  pass "every state is in the core's ledger; the authority holds position $sequence of it, with the same hash"
+  stop_core
+  stop_authority_service
+
+  for file in "$CORE_LOG" "$AUTHORITY_LOG" "$REMEDIATION_WORK_DIR/executor.log" "$REMEDIATION_WORK_DIR/verifier.log"; do
+    for name in "${SECRET_NAMES[@]}" "${SERVICE_SECRET_NAMES[@]}" core-runtime/identivyr_authority_client_{keystore,truststore}_password \
+        approval-runtime/approval_channel_{keystore,truststore}_password executor-runtime/{service_keystore_password,service_truststore_password,kubernetes_token} \
+        remediation/verifier/{service_keystore_password,service_truststore_password,"kubernetes_token_$K8S_SOURCE"} read-plane/kubernetes_token; do
+      if grep -qF -f "$SECRETS_DIR/$name" "$file"; then fail "secret '$name' appears in $file"; fi
+    done
+  done
+  pass "no secret or token in the logs of the four services"
+  rm -f "$CORE_LOG" "$AUTHORITY_LOG" "$rp_out" "$READ_PLANE_SECRETS_DIR/kubernetes_token" "$executor/kubernetes_token" "$verifier/kubernetes_token_$K8S_SOURCE"
+  echo "M4-C verified: finding -> proposal -> two people -> deletion -> verification at the cluster (project $PROJECT)."
+}
+
+cmd_remediation_lifecycle() {
+  cmd_bootstrap
+  cmd_up
+  cmd_migrate
+  cmd_seed
+  "$KUBERNETES_LAB" bootstrap
+  cmd_remediation_discover
+  "$KUBERNETES_LAB" teardown
+  cmd_teardown
+  echo "Remediation lab lifecycle completed (project $PROJECT)."
+}
+
 cmd_status() {
   compose ps
 }
@@ -2127,6 +3173,8 @@ cmd_down() {
 }
 
 remove_dataset() {
+  # What the people of the remediation lab chose at the first sign-in goes with the realm that knew it.
+  rm -f "$SECRETS_DIR/people.json"
   # Deletes the generated dataset only: the directory must hold a generated dataset (manifest), or be empty.
   if [[ -d "$DATASET_DIR" ]]; then
     if [[ -f "$DATASET_DIR/manifest.json" || -z "$(ls -A "$DATASET_DIR")" ]]; then
@@ -2167,6 +3215,31 @@ cmd_reset() {
   cmd_seed
 }
 
+# Keycloak imports the realm only into an empty database. Can be repeated if it was interrupted.
+cmd_renew_keycloak() {
+  require_secrets
+  local volume="${PROJECT}_pg-data" unread known sessions waiting
+  unread="the authority's database cannot be read, so nobody knows whether a correction waits for an approval: run '$0 up' first"
+  # People get new identifiers: whoever asked for a correction would no longer be recognized as the one who may not approve it.
+  known="$(approval_sql "select to_regclass('approval.operation') is not null")" || fail "$unread"
+  if [[ "$known" != f ]]; then
+    # While it runs, a request could still be confirmed between this check and the deletion.
+    sessions="$(approval_sql "select count(*) from pg_stat_activity where usename = 'approval_app'")" || fail "$unread"
+    [[ "$sessions" == 0 ]] || fail "the Approval Authority is running: stop it first"
+    waiting="$(approval_sql "select count(*) from approval.operation where state = 'PENDING_APPROVAL' and expires_at > now()")" || fail "$unread"
+    [[ "$waiting" == 0 ]] || fail "$waiting correction(s) wait for an approval: withdraw or reject them first"
+  fi
+  echo "Scope of 'renew-keycloak': the volume $volume, with every account, password and TOTP device of this lab."
+  echo "  Not touched: the databases of the platform, of the Approval Authority and of the executor; .secrets/; the dataset."
+  compose rm --stop --force keycloak postgres
+  if docker volume inspect "$volume" >/dev/null 2>&1; then
+    docker volume rm "$volume" >/dev/null
+  fi
+  cmd_up
+  echo "Realm imported again. Both people start from the temporary passwords in .secrets/ and enrol a new TOTP device."
+  echo "Their identifiers are new: before starting the authority, add them under 'people' in its configuration, to the same person, next to the old ones."
+}
+
 cmd_teardown() {
   print_scope teardown
   compose down --volumes --remove-orphans
@@ -2192,6 +3265,7 @@ cmd_lifecycle() {
   [[ "$(platform_sql "select count(*) from identivyr.observation_run")" == "0" ]] || fail "observations remain after reset"
   pass "reset started from an empty observation store"
   cmd_verify
+  "$(python_cmd)" "$(native_path "$HERE/interrupted_restore.py")" || fail "a restore that is interrupted does not leave the database whole"
   cmd_teardown
   [[ -z "$(docker volume ls --quiet --filter "label=com.docker.compose.project=$PROJECT")" ]] || fail "volumes of $PROJECT remain after teardown"
   pass "teardown removed every volume of $PROJECT"
@@ -2209,21 +3283,29 @@ case "${1:-}" in
   hr-export) cmd_hr_export ;;
   discover) cmd_discover ;;
   kubernetes-discover) cmd_kubernetes_discover ;;
+  executor-db) cmd_executor_db ;;
+  kubernetes-executor) cmd_kubernetes_executor ;;
   kubernetes-lifecycle) cmd_kubernetes_lifecycle ;;
   postgresql-discover) cmd_postgresql_discover ;;
   postgresql-lifecycle) cmd_postgresql_lifecycle ;;
   active-directory-discover) cmd_active_directory_discover ;;
   active-directory-lifecycle) cmd_active_directory_lifecycle ;;
+  active-directory-membership) cmd_active_directory_membership ;;
   identity-discover) cmd_identity_discover ;;
   identity-adversarial) cmd_identity_adversarial ;;
   identity-lifecycle) cmd_identity_lifecycle ;;
+  governance-discover) cmd_governance_discover ;;
+  governance-lifecycle) cmd_governance_lifecycle ;;
+  remediation-discover) cmd_remediation_discover ;;
+  remediation-lifecycle) cmd_remediation_lifecycle ;;
   status) cmd_status ;;
   down) cmd_down ;;
   reset) cmd_reset ;;
+  renew-keycloak) cmd_renew_keycloak ;;
   teardown) cmd_teardown ;;
   lifecycle) cmd_lifecycle ;;
   *)
-    sed -n '2,80p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,118p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
     ;;
 esac

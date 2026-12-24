@@ -38,7 +38,7 @@ public record AdminApiEndpoints(Set<String> paths) {
         int last = 0;
         Matcher variable = VARIABLE.matcher(template);
         while (variable.find()) {
-            regex.append(Pattern.quote(template.substring(last, variable.start()))).append("[A-Za-z0-9-]{1,64}");
+            regex.append(Pattern.quote(template.substring(last, variable.start()))).append("(?:[A-Za-z0-9-]{1,64}|G0[1-5](?::|%3[Aa])[0-9a-f]{64})");
             last = variable.end();
         }
         regex.append(Pattern.quote(template.substring(last)));

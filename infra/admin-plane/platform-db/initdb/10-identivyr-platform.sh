@@ -70,8 +70,19 @@ cat > "$PGDATA/pg_hba.conf" <<'HBA'
 # Administration: the superuser, through the Unix socket inside the container, as OS user postgres.
 local   all        postgres                                   peer
 # The IDENTIVYR core: migration and runtime roles, password (SCRAM) over TCP, identivyr database only.
-host    identivyr  identivyr_migrator,identivyr_app  all      scram-sha-256
+hostssl identivyr  identivyr_migrator,identivyr_app  all      scram-sha-256
 # Everything else, including the superuser over TCP, is rejected.
 host    all        all                               all      reject
 local   all        all                                        reject
 HBA
+
+# TLS only (SR-014), with a certificate that the clients of this database are given and no other. The key is copied
+# because PostgreSQL wants one that only its own user can read.
+install -m 600 /run/secrets/database_server_key "$PGDATA/server.key"
+install -m 644 /run/secrets/database_server_certificate "$PGDATA/server.crt"
+cat >> "$PGDATA/postgresql.conf" <<'CONF'
+ssl = on
+ssl_min_protocol_version = 'TLSv1.3'
+ssl_cert_file = 'server.crt'
+ssl_key_file = 'server.key'
+CONF

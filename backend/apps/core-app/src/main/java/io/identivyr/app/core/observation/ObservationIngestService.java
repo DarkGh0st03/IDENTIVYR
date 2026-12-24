@@ -1,6 +1,6 @@
 package io.identivyr.app.core.observation;
 
-import io.identivyr.app.core.observation.JdbcObservationStore.Closed;
+import io.identivyr.app.core.observation.JdbcObservationStore.Completed;
 import io.identivyr.app.core.observation.JdbcObservationStore.Stored;
 import io.identivyr.observation.CanonicalJson;
 import io.identivyr.observation.ObservationBatch;
@@ -23,6 +23,9 @@ import org.slf4j.LoggerFactory;
  * only from the peer that started it. Content is identified by the SHA-256 of its canonical JSON, so a
  * repeated delivery is recognised whatever its formatting. Logs carry run ids and counts only.
  *
+ * <p>A completion with something to publish is only received here; {@link ObservationPublisher} publishes it
+ * and is told through {@code received} (ADR-047).
+ *
  * <p>A completion refused for its source identity alone closes the run {@code REJECTED} (committed) and
  * is then answered {@code 403} with the same code as before V6; a repeated identical completion gets the
  * same answer, and the run does not change.
@@ -35,13 +38,15 @@ public final class ObservationIngestService {
     private final ObservationIngestProperties properties;
     private final ConnectorAuthorization authorization;
     private final Clock clock;
+    private final Runnable received;
 
     public ObservationIngestService(JdbcObservationStore store, ObservationIngestProperties properties,
-            ConnectorAuthorization authorization, Clock clock) {
+            ConnectorAuthorization authorization, Clock clock, Runnable received) {
         this.store = store;
         this.properties = properties;
         this.authorization = authorization;
         this.clock = clock;
+        this.received = received;
     }
 
     public Stored start(String peer, String pathRun, RunStart start) {
@@ -68,27 +73,32 @@ public final class ObservationIngestService {
         return stored;
     }
 
-    public Closed complete(String peer, String pathRun, RunCompletion completion) {
+    /**
+     * Receives a completion. {@code COMPLETING} means that it is stored and will be published or rejected
+     * later; the same completion, sent again, asks for the outcome (ADR-047).
+     */
+    public Completed complete(String peer, String pathRun, RunCompletion completion) {
         if (!completion.run().toString().equals(pathRun)) {
             throw IngestRejection.badRequest("path-mismatch");
         }
-        Closed closed = store.complete(completion, peer,
-                Digests.sha256(CanonicalJson.write(ObservationWireFormat.encode(completion))), clock.instant(),
+        String document = CanonicalJson.write(ObservationWireFormat.encode(completion));
+        Completed completed = store.complete(completion, peer, Digests.sha256(document), document, clock.instant(),
                 run -> authorization.authorizeCompletionClaims(peer, run, completion));
-        if (closed.rejection().isPresent()) {
+        if (completed.rejection().isPresent()) {
             // The run is already closed REJECTED, and committed: the refusal is answered only now, so that
             // the error response can never roll the record back (M1.4a).
-            throw IngestRejection.forbidden(closed.rejection().get());
+            String code = completed.rejection().get();
+            throw code.equals("publication-failed") ? IngestRejection.conflict(code) : IngestRejection.forbidden(code);
         }
-        closed.publication().ifPresent(p -> {
-            LOG.info("Observation run {} {} (outcome {}, consistency {}): objects new {}, changed {}, unchanged {}, "
-                    + "not observed {}; relationships new {}, not observed {}; negative observations {} ({} of {} entries "
-                    + "eligible); {} problem(s)",
-                    completion.run(), closed.status(), completion.outcome(), completion.consistency(), p.newObjects(),
-                    p.changedObjects(), p.unchangedObjects(), p.objectsNotObserved(), p.newRelationships(),
-                    p.relationshipsNotObserved(), p.negativeObservations().code(), p.eligibleEntries(),
-                    completion.coverage().size(), completion.problems().size());
-        });
-        return closed;
+        if (!completed.duplicate()) {
+            LOG.info("Observation run {} {} (outcome {}, consistency {}): {} batch(es), {} object(s), {} relationship(s), "
+                    + "{} coverage entries, {} problem(s)", completion.run(), completed.pending() ? "received" : completed.status(),
+                    completion.outcome(), completion.consistency(), completion.batchCount(), completion.objectCount(),
+                    completion.relationshipCount(), completion.coverage().size(), completion.problems().size());
+        }
+        if (completed.pending()) {
+            received.run();
+        }
+        return completed;
     }
 }

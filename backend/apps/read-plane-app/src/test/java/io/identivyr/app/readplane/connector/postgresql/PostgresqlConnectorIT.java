@@ -97,6 +97,8 @@ class PostgresqlConnectorIT {
             ALTER TABLE ledger.entries FORCE ROW LEVEL SECURITY;
             CREATE POLICY p_read ON ledger.entries FOR SELECT TO it_readers USING (note <> 'idv-it-canary-policy');
             CREATE POLICY p_all ON ledger.entries AS RESTRICTIVE USING (true) WITH CHECK (amount > 0);
+            CREATE POLICY p_twice ON ledger.entries FOR DELETE TO it_readers, it_bob, it_readers USING (false);
+            GRANT SELECT ON ledger.entries TO it_readers WITH GRANT OPTION;
             ALTER DEFAULT PRIVILEGES IN SCHEMA ledger GRANT SELECT ON TABLES TO it_readers;
             ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
             CREATE FUNCTION ledger.f() RETURNS text LANGUAGE sql AS $$ SELECT 'idv-it-canary-function' $$;
@@ -201,6 +203,9 @@ class PostgresqlConnectorIT {
                         relationships.add(r);
                     }
                 });
+        // One batch refuses the whole discovery if anything is in it twice, however the source came to say it twice.
+        assertThat(objects).extracting(ObjectObservation::object).doesNotHaveDuplicates();
+        assertThat(relationships).extracting(RelationshipObservation::key).doesNotHaveDuplicates();
         return new Run(result, objects, relationships);
     }
 
@@ -340,6 +345,9 @@ class PostgresqlConnectorIT {
         assertThat(all.facts().values()).containsEntry("command", "all").containsEntry("permissive", "false")
                 .containsEntry("applies_to_public", "true").containsEntry("role_count", "0").containsEntry("has_with_check", "true");
         assertThat(run.targets("pg.policy-role", run.id(all))).isEmpty();
+        ObjectObservation twice = run.object("pg.policy", "name", "p_twice").orElseThrow();
+        assertThat(twice.facts().values()).as("a role that is named twice is one role").containsEntry("role_count", "2").containsEntry("applies_to_public", "false");
+        assertThat(run.targets("pg.policy-role", run.id(twice))).containsExactlyInAnyOrder(run.id(run.role("it_readers")), run.id(run.role("it_bob")));
         // No row, function body or policy expression is carried anywhere.
         String everything = run.objects().stream().map(o -> o.facts().values() + " " + o.locator()).collect(Collectors.joining("\n"))
                 + run.relationships().stream().map(r -> r.locator().value()).collect(Collectors.joining("\n"));
@@ -674,6 +682,61 @@ class PostgresqlConnectorIT {
         assertThat(run.objects()).noneMatch(o -> o.object().type().value().equals("pg.role"));
         assertThat(run.relationships()).filteredOn(r -> r.to().type().value().equals("pg.role"))
                 .isNotEmpty().allMatch(r -> r.uncertainties().contains(Uncertainty.UNRESOLVED_REFERENCE));
+    }
+
+    /** Names that a careless reader, or a trimming, folding or normalizing one, would take for another. As in {@code U&"..."}. */
+    private static final List<String> LOOKALIKES = List.of("it_twin", "It_Twin", "it_twin ", " it_twin", "it_twin  ", "it  twin", "it twin",
+            "it_twin\\200B", "it_t\\0456in", "it_tw\\00EDn", "it_twi\\0301n", "it_twin\\00A0", "\\202Eit_twin",
+            "it\"\"twin", "it'twin", "it_twin; DROP ROLE it_bob", "it.twin", "it_twin\\\\", "it_twin=r/it_owner,public=r", " ");
+    /** Names that the observation model refuses: said, and never shown as another name. */
+    private static final List<String> REFUSED = List.of("it_twin\\0009", "it_twin\\000A", "it_twin\\007F");
+
+    @Test
+    @Order(19)
+    @DisplayName("Hostile names of roles and tables: two different names stay two objects, exactly as written, each with its own grant")
+    void hostileNames() throws ConnectorException {
+        List<String> before = names(run(standard()));
+        StringBuilder sql = new StringBuilder("\\connect it_app\n");
+        for (String n : java.util.stream.Stream.concat(LOOKALIKES.stream(), REFUSED.stream()).toList()) {
+            String name = "U&\"" + n + "\"";
+            sql.append("CREATE ROLE ").append(name).append(";\nCREATE TABLE ledger.").append(name).append(" (id int);\nGRANT SELECT ON ledger.")
+                    .append(name).append(" TO ").append(name).append(";\n");
+        }
+        target.superuser(sql.toString());
+        Run run = run(standard());
+        assertThat(run.result().problems()).extracting(p -> p.code()).containsOnly("postgresql.invalid-item");
+        assertThat(run.coverage(new Partition("cluster"), PostgresqlConnector.ROLE).status()).as("absence proves nothing").isEqualTo(CoverageStatus.PARTIAL);
+        assertThat(run.coverage(new Partition("schema:it_app.ledger"), PostgresqlConnector.RELATION).status()).isEqualTo(CoverageStatus.PARTIAL);
+        assertThat(LOOKALIKES.stream().map(PostgresqlConnectorIT::asStored)).doesNotHaveDuplicates();
+        List<String> added = new ArrayList<>(names(run));
+        added.removeAll(before);
+        assertThat(added).as("the readable ones, and nothing made of the others")
+                .containsExactlyInAnyOrderElementsOf(LOOKALIKES.stream().map(PostgresqlConnectorIT::asStored).toList());
+        Set<String> roles = new TreeSet<>();
+        Set<String> tables = new TreeSet<>();
+        for (String n : LOOKALIKES) {
+            String name = asStored(n);
+            ObjectObservation role = run.role(name);
+            ObjectObservation table = run.relation(name);
+            roles.add(run.id(role));
+            tables.add(run.id(table));
+            assertThat(run.acl(run.id(table))).as(n).contains(name + "/postgres -> SELECT");
+            assertThat(run.acl(run.id(table)).stream().filter(e -> !e.startsWith("postgres/"))).as("nobody else: " + n).hasSize(1);
+        }
+        assertThat(roles).hasSameSizeAs(LOOKALIKES);
+        assertThat(tables).hasSameSizeAs(LOOKALIKES);
+        assertThat(run.role("it_bob")).as("a name is never a statement").isNotNull();
+    }
+
+    private static List<String> names(Run run) {
+        return run.objects().stream().filter(o -> o.object().type().equals(PostgresqlConnector.ROLE)).map(o -> o.facts().values().get("name")).toList();
+    }
+
+    /** What {@code U&"name"} is in the catalog. */
+    private static String asStored(String name) {
+        return java.util.regex.Pattern.compile("\\\\([0-9A-F]{4})").matcher(name)
+                .replaceAll(m -> java.util.regex.Matcher.quoteReplacement(Character.toString(Integer.parseInt(m.group(1), 16))))
+                .replace("\\\\", "\\").replace("\"\"", "\"");
     }
 
     @Test

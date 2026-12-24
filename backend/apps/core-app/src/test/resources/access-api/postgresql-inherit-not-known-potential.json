@@ -1,0 +1,239 @@
+{
+  "format" : "access-evaluation/1",
+  "question" : {
+    "format" : "access-question/1",
+    "domain" : "postgresql-privileges",
+    "source" : "database-steps-7-4ppvy",
+    "subject" : {
+      "kind" : "role",
+      "nativeId" : "16393"
+    },
+    "request" : {
+      "privilege" : "SELECT",
+      "type" : "pg.relation",
+      "nativeId" : "schema:app.s/5.17000"
+    },
+    "hypotheses" : { }
+  },
+  "layer" : "L1",
+  "outcome" : "POTENTIAL",
+  "currency" : "UNCERTAIN",
+  "definitive" : false,
+  "conditionalOn" : [ ],
+  "reasons" : [ {
+    "code" : "cross-consistency-scope",
+    "detail" : "database-steps-7-4ppvy/pg.relation/5.17000>database-steps-7-4ppvy/pg.relation/schema:app.s/5.17000"
+  }, {
+    "code" : "cross-consistency-scope",
+    "detail" : "database-steps-7-4ppvy/pg.role/16390>database-steps-7-4ppvy/pg.acl-entry/relation:5.17000/16390/10"
+  } ],
+  "path" : [ {
+    "kind" : "MEMBERSHIP",
+    "name" : "pg.member",
+    "from" : {
+      "source" : "database-steps-7-4ppvy",
+      "type" : "pg.role",
+      "nativeId" : "16393"
+    },
+    "to" : {
+      "source" : "database-steps-7-4ppvy",
+      "type" : "pg.membership",
+      "nativeId" : "m3"
+    },
+    "applicability" : "CONTEMPORARY",
+    "findings" : [ ],
+    "run" : "4a753b1b-936d-4654-9767-e2c1db1fca28",
+    "observation" : "4f70d967-077f-4ce8-b084-c4f12ec37f51"
+  }, {
+    "kind" : "MEMBERSHIP",
+    "name" : "pg.membership",
+    "from" : {
+      "source" : "database-steps-7-4ppvy",
+      "type" : "pg.membership",
+      "nativeId" : "m3"
+    },
+    "to" : {
+      "source" : "database-steps-7-4ppvy",
+      "type" : "pg.membership",
+      "nativeId" : "m3"
+    },
+    "applicability" : "CONTEMPORARY",
+    "findings" : [ ],
+    "run" : "4a753b1b-936d-4654-9767-e2c1db1fca28",
+    "observation" : "82357794-cd12-4d2a-94fa-b599e0999ce7"
+  }, {
+    "kind" : "MEMBERSHIP",
+    "name" : "pg.granted-role",
+    "from" : {
+      "source" : "database-steps-7-4ppvy",
+      "type" : "pg.membership",
+      "nativeId" : "m3"
+    },
+    "to" : {
+      "source" : "database-steps-7-4ppvy",
+      "type" : "pg.role",
+      "nativeId" : "16390"
+    },
+    "applicability" : "CONTEMPORARY",
+    "findings" : [ ],
+    "run" : "4a753b1b-936d-4654-9767-e2c1db1fca28",
+    "observation" : "583681da-9167-40a3-856f-600886d999b0"
+  }, {
+    "kind" : "MEMBERSHIP",
+    "name" : "pg.role",
+    "from" : {
+      "source" : "database-steps-7-4ppvy",
+      "type" : "pg.role",
+      "nativeId" : "16390"
+    },
+    "to" : {
+      "source" : "database-steps-7-4ppvy",
+      "type" : "pg.role",
+      "nativeId" : "16390"
+    },
+    "applicability" : "CONTEMPORARY",
+    "findings" : [ ],
+    "run" : "4a753b1b-936d-4654-9767-e2c1db1fca28",
+    "observation" : "adf76999-638b-40e3-9194-fa5599876a19"
+  }, {
+    "kind" : "IDENTITY_SWITCH",
+    "name" : "set-role",
+    "from" : {
+      "source" : "database-steps-7-4ppvy",
+      "type" : "pg.role",
+      "nativeId" : "16390"
+    },
+    "to" : {
+      "source" : "database-steps-7-4ppvy",
+      "type" : "pg.role",
+      "nativeId" : "16390"
+    },
+    "applicability" : "UNCERTAIN",
+    "findings" : [ ],
+    "run" : "4a753b1b-936d-4654-9767-e2c1db1fca28",
+    "observation" : "adf76999-638b-40e3-9194-fa5599876a19"
+  }, {
+    "kind" : "DECLARATION",
+    "name" : "pg.role",
+    "from" : {
+      "source" : "database-steps-7-4ppvy",
+      "type" : "pg.role",
+      "nativeId" : "16390"
+    },
+    "to" : {
+      "source" : "database-steps-7-4ppvy",
+      "type" : "pg.role",
+      "nativeId" : "16390"
+    },
+    "applicability" : "CONTEMPORARY",
+    "findings" : [ ],
+    "run" : "4a753b1b-936d-4654-9767-e2c1db1fca28",
+    "observation" : "adf76999-638b-40e3-9194-fa5599876a19"
+  }, {
+    "kind" : "DECLARATION",
+    "name" : "pg.acl-grantee",
+    "from" : {
+      "source" : "database-steps-7-4ppvy",
+      "type" : "pg.role",
+      "nativeId" : "16390"
+    },
+    "to" : {
+      "source" : "database-steps-7-4ppvy",
+      "type" : "pg.acl-entry",
+      "nativeId" : "relation:5.17000/16390/10"
+    },
+    "applicability" : "UNCERTAIN",
+    "findings" : [ "cross-consistency-scope" ],
+    "run" : "4a753b1b-936d-4654-9767-e2c1db1fca28",
+    "observation" : "132f7689-f605-49a7-8744-441d208d787d"
+  }, {
+    "kind" : "DECLARATION",
+    "name" : "pg.acl-entry",
+    "from" : {
+      "source" : "database-steps-7-4ppvy",
+      "type" : "pg.acl-entry",
+      "nativeId" : "relation:5.17000/16390/10"
+    },
+    "to" : {
+      "source" : "database-steps-7-4ppvy",
+      "type" : "pg.acl-entry",
+      "nativeId" : "relation:5.17000/16390/10"
+    },
+    "applicability" : "CONTEMPORARY",
+    "findings" : [ ],
+    "run" : "4a753b1b-936d-4654-9767-e2c1db1fca28",
+    "observation" : "efd25429-11de-4e56-a395-173f6fd9ac57"
+  }, {
+    "kind" : "DECLARATION",
+    "name" : "pg.acl-on",
+    "from" : {
+      "source" : "database-steps-7-4ppvy",
+      "type" : "pg.acl-entry",
+      "nativeId" : "relation:5.17000/16390/10"
+    },
+    "to" : {
+      "source" : "database-steps-7-4ppvy",
+      "type" : "pg.relation",
+      "nativeId" : "5.17000"
+    },
+    "applicability" : "CONTEMPORARY",
+    "findings" : [ ],
+    "run" : "4a753b1b-936d-4654-9767-e2c1db1fca28",
+    "observation" : "d4e97566-2f76-45fe-9779-7f6f3da6d236"
+  }, {
+    "kind" : "DECLARATION",
+    "name" : "pg.relation",
+    "from" : {
+      "source" : "database-steps-7-4ppvy",
+      "type" : "pg.relation",
+      "nativeId" : "5.17000"
+    },
+    "to" : {
+      "source" : "database-steps-7-4ppvy",
+      "type" : "pg.relation",
+      "nativeId" : "schema:app.s/5.17000"
+    },
+    "applicability" : "UNCERTAIN",
+    "findings" : [ "cross-consistency-scope" ],
+    "run" : "4a753b1b-936d-4654-9767-e2c1db1fca28",
+    "observation" : "03657c6e-7af9-4356-922c-44213c0973c1"
+  } ],
+  "residualConditions" : [ {
+    "code" : "session-runs-set-role",
+    "detail" : "16390"
+  } ],
+  "directAccess" : {
+    "outcome" : "UNKNOWN",
+    "currency" : null,
+    "definitive" : false,
+    "conditionalOn" : [ ],
+    "reasons" : [ {
+      "code" : "facts-not-readable",
+      "detail" : "pg.membership/m3"
+    } ],
+    "evaluator" : "postgresql-privileges",
+    "evaluatorVersion" : "1",
+    "contentDigest" : "5000663d9aab5a9307e23ae809930a6503d72f27e72f08437dbf9e4da9216864"
+  },
+  "provenance" : {
+    "evaluatedAt" : "2026-12-23T21:50:11.052355679Z",
+    "configurationDigest" : "83d3f5f5607c88b576755a97058170ab",
+    "epochs" : {
+      "database-steps-7-4ppvy" : "228eb6ceda421f5ba1ee2456c0b627b7"
+    },
+    "evaluator" : "postgresql-privileges-potential",
+    "evaluatorVersion" : "1",
+    "domain" : {
+      "access-hooks" : "none",
+      "server" : "PostgreSQL 16 to 19, unmodified"
+    },
+    "assumptions" : { }
+  },
+  "digests" : {
+    "question" : "d513f8b608f400020a90cfa6f5c33c30dcbf9003a86183e74cd02e3b4476465e",
+    "semantic" : "de3a97e03daed23840e666dc9a13605989fa4e80f0af70076bebb3e9090b9108",
+    "content" : "8f34d0efc40e0581258a733d32e5e6d7c2b287a85c5c487b71b6a15382de6022",
+    "context" : "e9d708627ce3788af5df5062ca7511a78fab563d14ef78fe448010ae34d23e51"
+  },
+  "limits" : [ "layer L1 only: one privilege on one object, not whether the role can log in, connect or read any row", "USAGE on the schema and CONNECT on the database are separate questions: a privilege on a table alone does not make it readable", "row security is not evaluated", "views, functions of another role and triggers are not evaluated, nor what a role may do on the machine of the server", "PostgreSQL 16 to 19, unmodified: extensions that change the checks are not known", "system catalogs are not evaluated", "roles are read apart from the objects of a database: no decided answer about a schema, relation or column is contemporary", "another role is looked at in one step only, which gives POTENTIAL: SET ROLE to a role that has the privilege, or the grant to itself of one that it administers; other ways and longer chains are not evaluated, and a DENIED names them", "POTENTIAL says that the permissions allow the step, not that it was made or would succeed; whether the access exists already is in directAccess" ]
+}

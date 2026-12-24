@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>io.identivyr</groupId>
+    <artifactId>identivyr-backend</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+    <relativePath>../../pom.xml</relativePath>
+  </parent>
+
+  <artifactId>access-verifier-app</artifactId>
+  <name>IDENTIVYR :: access-verifier-app</name>
+  <description>Asks a cluster, after a remediation, whether the access is gone (M4-C). One command, no server, no target it can change.</description>
+
+  <dependencies>
+    <dependency>
+      <groupId>io.identivyr</groupId>
+      <artifactId>remediation</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>io.identivyr</groupId>
+      <artifactId>security-baseline</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>io.identivyr</groupId>
+      <artifactId>test-support</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-test</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-maven-plugin</artifactId>
+        <executions>
+          <execution>
+            <id>repackage</id>
+            <configuration>
+              <!-- Keep the plain jar as the main artifact so architecture-tests can analyse it. -->
+              <classifier>exec</classifier>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-enforcer-plugin</artifactId>
+        <executions>
+          <execution>
+            <id>enforce-module-boundaries</id>
+            <configuration>
+              <rules>
+                <bannedDependencies>
+                  <includes>
+                    <include>io.identivyr:model</include>
+                    <include>io.identivyr:approval</include>
+                    <include>io.identivyr:remediation</include>
+                    <include>io.identivyr:security-baseline</include>
+                    <include>io.identivyr:test-support</include>
+                  </includes>
+                </bannedDependencies>
+              </rules>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+    </plugins>
+  </build>
+</project>

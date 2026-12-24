@@ -36,6 +36,11 @@ export KC_DB_PASSWORD
 # first import; the password is temporary and must be changed at first login.
 IDV_INITIAL_ADMIN_PASSWORD="$(read_secret initial_admin_password)"
 export IDV_INITIAL_ADMIN_PASSWORD
+# Same use: the first approver (a different person, ADR-052) and the Approval Authority's client secret.
+IDV_INITIAL_APPROVER_PASSWORD="$(read_secret initial_approver_password)"
+export IDV_INITIAL_APPROVER_PASSWORD
+IDV_APPROVAL_CLIENT_SECRET="$(read_secret approval_oidc_client_secret)"
+export IDV_APPROVAL_CLIENT_SECRET
 
 # --import-realm skips realms that already exist, so restarts never overwrite runtime changes.
 exec /opt/keycloak/bin/kc.sh start --import-realm "$@"

@@ -1,6 +1,6 @@
 # identivyr-core configuration.
 # No secrets belong in this file. Override values with environment variables (see
-# docs/08-engineering/configuration.md); Spring Boot relaxed binding maps, for example,
+# docs/configuration.md); Spring Boot relaxed binding maps, for example,
 # SERVER_PORT to server.port.
 spring:
   application:
@@ -26,6 +26,11 @@ spring:
       # fails closed with 503.
       connection-timeout: 5000
       validation-timeout: 3000
+      # Only the server with this certificate, and only SCRAM: never the password itself (DatabaseChannel).
+      data-source-properties:
+        requireAuth: scram-sha-256
+        sslmode: verify-full
+        sslrootcert: ${IDENTIVYR_CORE_SECRETS_DIR:/run/secrets/identivyr-core}/database_certificate.pem
   flyway:
     # Validate only (PersistenceConfiguration): the runtime role cannot migrate.
     schemas: identivyr
@@ -46,6 +51,12 @@ server:
     whitelabel:
       enabled: false
 
+logging:
+  structured:
+    format:
+      # One JSON object per line. LOGGING_STRUCTURED_FORMAT_CONSOLE= (empty) gives plain text.
+      console: ecs
+
 management:
   endpoints:
     web:
@@ -64,6 +75,13 @@ management:
           include: readinessState,db
 
 identivyr:
+  # Operational measures, GET /metrics on 127.0.0.1 and this port. Not served unless set.
+  metrics:
+    port: ${IDENTIVYR_METRICS_PORT:}
+  # The production build of the console (ConsoleConfiguration), served at this address: "frontend/dist/identivyr-web/browser".
+  # Not served unless set.
+  console:
+    directory: ${IDENTIVYR_CONSOLE_DIRECTORY:}
   security:
     # Administrative access tokens (ADR-034). Defaults match the local admin plane in
     # infra/admin-plane (Keycloak on 127.0.0.1:8180). Non-loopback endpoints must use https.
@@ -101,3 +119,26 @@ identivyr:
     truststore-password: ${identivyr_ingest_truststore_password:}
     max-request-bytes: 4194304
     abandon-open-runs-after: 15m
+  # Publication of received runs (ADR-047): by this process, after the read plane was answered 202.
+  observation-publication:
+    workers: 1
+    poll-interval: 2s
+    retry-pause: 10s
+    max-attempts: 3
+  # Remediation (M4-C, ADR-054): proposals to the Approval Authority, their course and their verification. Disabled by
+  # default. The clusters, their executors and the verifier are deployment configuration, like the ingest clients.
+  remediation:
+    enabled: ${IDENTIVYR_REMEDIATION_ENABLED:false}
+    authority:
+      endpoint: ${IDENTIVYR_AUTHORITY_ENDPOINT:https://127.0.0.1:8444}
+      identity: ${IDENTIVYR_AUTHORITY_IDENTITY:spiffe://identivyr.lab/approval-authority}
+      keystore: ${IDENTIVYR_AUTHORITY_CLIENT_KEYSTORE:}
+      keystore-password: ${identivyr_authority_client_keystore_password:}
+      truststore: ${IDENTIVYR_AUTHORITY_CLIENT_TRUSTSTORE:}
+      truststore-password: ${identivyr_authority_client_truststore_password:}
+      timeout: 10s
+    authority-page: ${IDENTIVYR_AUTHORITY_PAGE:http://approval.localhost:8083/approval}
+    operation-lifetime: 8h
+    clock-margin: 10s
+    verification-timeout: 24h
+    poll-interval: 5s

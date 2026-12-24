@@ -33,6 +33,7 @@ import java.time.Clock;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -65,9 +66,15 @@ import java.util.regex.Pattern;
  *       {@link Uncertainty#CONCURRENT_CHANGE_POSSIBLE}.
  *   <li><b>Memberships as stored.</b> Direct {@code member} values only, retrieved in ranges, never
  *       expanded or made transitive; the primary group is a separate relationship. A member outside the
- *       scanned subtrees is resolved by one bounded base read; a member that is not a user, computer or
- *       group (a contact, a foreign security principal) is not representable: the relationship is
- *       rejected and the entry PARTIAL, never silently dropped.
+ *       scanned subtrees is resolved by one bounded base read. A contact and a foreign security principal are
+ *       recorded as members with a type of their own, and are not objects of this source. A member of any
+ *       other class, or one that could not be read, is rejected and the entry PARTIAL, never silently dropped.
+ *   <li><b>A denied read is not an absence.</b> The directory answers a read of a denied attribute as if the
+ *       attribute did not exist. For every attribute that is not returned the connector checks, in the
+ *       object's security descriptor and with its own token ({@link ReadAccess}), that it was allowed to
+ *       read it; for every container, that it was allowed to list the children. What is not proven makes the
+ *       entries it concerns PARTIAL, with an {@code active-directory.unreadable.*} problem, so nothing can
+ *       be concluded from the absence. Descriptors are evaluated and dropped, never emitted.
  *   <li><b>Minimal content.</b> No credential attribute is requested (password hashes, history,
  *       supplemental credentials, managed passwords, keys) and no free text (description, info,
  *       comments). No deleted object is read.
@@ -83,11 +90,15 @@ import java.util.regex.Pattern;
 public final class ActiveDirectoryConnector implements Connector {
 
     public static final String TYPE = "active-directory";
-    public static final String VERSION = "0.1.0";
+    public static final String VERSION = "0.3.0";
 
     public static final ObjectType USER = new ObjectType("ad.user");
     public static final ObjectType COMPUTER = new ObjectType("ad.computer");
     public static final ObjectType GROUP = new ObjectType("ad.group");
+    /** Only the end of a membership, never an object of its own: who it stands for belongs to another domain or to the server. */
+    public static final ObjectType FOREIGN_PRINCIPAL = new ObjectType("ad.foreign-security-principal");
+    /** Only the end of a membership: a contact has no SID and cannot sign in. */
+    public static final ObjectType CONTACT = new ObjectType("ad.contact");
     public static final ObjectType ORGANIZATIONAL_UNIT = new ObjectType("ad.organizational-unit");
     public static final RelationshipType MEMBER_OF = new RelationshipType("ad.member-of");
     public static final RelationshipType PRIMARY_GROUP = new RelationshipType("ad.primary-group");
@@ -109,6 +120,26 @@ public final class ActiveDirectoryConnector implements Connector {
     static final List<String> ENTRY_ATTRIBUTES = List.of("objectGUID", "objectSid", "objectClass", "distinguishedName",
             "sAMAccountName", "userPrincipalName", "userAccountControl", "employeeID", "employeeNumber", "primaryGroupID",
             "groupType", "dNSHostName", "servicePrincipalName", "adminCount", "ou");
+    /** Attributes the directory keeps on every object of the type: one that is not returned was not readable. */
+    private static final Map<ObjectType, List<String>> MANDATORY = Map.of(
+            USER, List.of("objectSid", "sAMAccountName", "userAccountControl", "primaryGroupID"),
+            COMPUTER, List.of("objectSid", "sAMAccountName", "userAccountControl", "primaryGroupID"),
+            GROUP, List.of("objectSid", "sAMAccountName", "groupType"),
+            ORGANIZATIONAL_UNIT, List.of("ou"));
+    /** Attributes an object may lack: one that is not returned is absent only if it was readable. */
+    private static final Map<ObjectType, List<String>> OPTIONAL = Map.of(
+            USER, List.of("userPrincipalName", "employeeID", "employeeNumber", "servicePrincipalName", "adminCount"),
+            COMPUTER, List.of("dNSHostName", "adminCount"),
+            GROUP, List.of("adminCount"),
+            ORGANIZATIONAL_UNIT, List.of());
+    private static final String DESCRIPTOR = "nTSecurityDescriptor";
+    /**
+     * Every object of the subtree, whatever its class: an object whose class the identity may not read
+     * matches no filter on {@code objectClass} but its negation, and must not be missed silently.
+     */
+    static final String SCAN_FILTER = "(|(objectClass=*)(!(objectClass=*)))";
+    /** {@code searchFlags}: reading a confidential attribute also needs CONTROL_ACCESS. */
+    private static final long CONFIDENTIAL = 0x80;
     private static final int ACCOUNT_DISABLED = 0x2;
 
     private final SourceSystemKey source;
@@ -243,7 +274,8 @@ public final class ActiveDirectoryConnector implements Connector {
     public DiscoveryResult discoverFull(DiscoveryRequest request, ObservationSink sink) throws ConnectorException {
         CoveragePlan plan = new CoveragePlan(clock, ConsistencyClass.BRACKETED);
         try (Directory d = directories.open()) {
-            Entry root = d.read("", List.of("highestCommittedUSN", "dsServiceName", "defaultNamingContext"))
+            Entry root = d.read("", List.of("highestCommittedUSN", "dsServiceName", "defaultNamingContext",
+                    "schemaNamingContext", "tokenGroups"))
                     .orElseThrow(() -> new DirectoryException(ErrorClass.INVALID_SOURCE_DATA, "active-directory.no-root-dse"));
             String namingContext = root.text("defaultNamingContext")
                     .orElseThrow(() -> new DirectoryException(ErrorClass.INVALID_SOURCE_DATA, "active-directory.no-root-dse"));
@@ -255,18 +287,20 @@ public final class ActiveDirectoryConnector implements Connector {
             if (expectedDomain.isPresent() && !expectedDomain.get().equals(domainSid)) {
                 throw new ConnectorException(ErrorClass.CONFIGURATION, "active-directory.domain-mismatch");
             }
-            String context = namingContext.toLowerCase(Locale.ROOT).replace(", ", ",");
+            String context = normalize(namingContext);
             for (String base : bases) {
                 if (!base.equals(context) && !base.endsWith("," + context)) {
                     throw new ConnectorException(ErrorClass.CONFIGURATION, "active-directory.base-outside-domain");
                 }
             }
             checkIdentity(d, namingContext, domainSid);
+            Unread unread = new Unread(readAccess(d, root), plan);
 
             Map<String, Scanned> byDn = new HashMap<>();
             Map<String, Scanned> bySid = new HashMap<>();
             Map<Partition, List<Entry>> groups = new LinkedHashMap<>();
             Map<Partition, List<Entry>> accounts = new LinkedHashMap<>();
+            Set<SourceObjectRef> unreadLists = new HashSet<>();
             int[] count = {0};
             for (String base : bases) {
                 Partition p = Partition.subtree(base);
@@ -276,19 +310,29 @@ public final class ActiveDirectoryConnector implements Connector {
                 try {
                     List<String> attributes = new ArrayList<>(ENTRY_ATTRIBUTES);
                     attributes.add("member;range=0-" + (memberRange - 1));
-                    d.search(base, "(|(objectClass=user)(objectClass=group)(objectClass=organizationalUnit))", attributes, pageSize,
-                            e -> {
+                    attributes.add(DESCRIPTOR);
+                    d.search(base, SCAN_FILTER, attributes, pageSize,
+                            read -> {
+                                unread.visibility(p, read);
+                                if (type(classes(read)).isEmpty()) {
+                                    return;
+                                }
                                 if (++count[0] > maxObjects) {
                                     throw new DirectoryException(ErrorClass.INVALID_SOURCE_DATA, "active-directory.limit-reached");
                                 }
-                                Optional<Scanned> s = object(plan, p, e, domainSid);
+                                Optional<Scanned> s = object(plan, p, read, unread);
                                 if (s.isEmpty()) {
                                     return;
                                 }
-                                byDn.put(normalize(e.dn()), s.get());
+                                // One name twice: the first object was renamed during the scan, and the last one has the name now.
+                                byDn.put(read.dn(), s.get());
                                 s.get().sid().ifPresent(sid -> bySid.put(sid, s.get()));
+                                Entry e = read.without(DESCRIPTOR);
                                 if (s.get().ref().type().equals(GROUP)) {
                                     groupEntries.add(e);
+                                    if (memberKey(read).isEmpty() && !unread.mayRead(read, "member")) {
+                                        unreadLists.add(s.get().ref());
+                                    }
                                 } else if (!s.get().ref().type().equals(ORGANIZATIONAL_UNIT)) {
                                     accountEntries.add(e);
                                 }
@@ -309,9 +353,10 @@ public final class ActiveDirectoryConnector implements Connector {
             }
 
             Lookups lookups = new Lookups(d, byDn, bySid, maxLookups);
+            unread.report();
             for (var g : groups.entrySet()) {
                 for (Entry e : g.getValue()) {
-                    members(d, plan, g.getKey(), e, lookups);
+                    members(d, plan, g.getKey(), e, unreadLists, lookups);
                 }
             }
             for (var a : accounts.entrySet()) {
@@ -389,20 +434,9 @@ public final class ActiveDirectoryConnector implements Connector {
     }
 
     /** Plans one scanned entry as an object; empty for an object class this connector does not observe. */
-    private Optional<Scanned> object(CoveragePlan plan, Partition p, Entry e, String domainSid) {
-        List<String> classes = e.values("objectClass").stream().map(o -> o.toString().toLowerCase(Locale.ROOT)).toList();
-        ObjectType type;
-        if (classes.contains("computer")) {
-            type = COMPUTER;
-        } else if (classes.contains("user") && !classes.contains("foreignsecurityprincipal")) {
-            type = USER;
-        } else if (classes.contains("group")) {
-            type = GROUP;
-        } else if (classes.contains("organizationalunit")) {
-            type = ORGANIZATIONAL_UNIT;
-        } else {
-            return Optional.empty();
-        }
+    private Optional<Scanned> object(CoveragePlan plan, Partition p, Entry e, Unread unread) {
+        List<String> classes = classes(e);
+        ObjectType type = type(classes).orElseThrow();
         Optional<byte[]> guid = e.binary("objectGUID");
         if (guid.isEmpty() || guid.get().length != 16) {
             plan.reject(p, type, Problem.at(ErrorClass.INVALID_SOURCE_DATA, "active-directory.no-object-guid",
@@ -428,7 +462,9 @@ public final class ActiveDirectoryConnector implements Connector {
             e.text("userPrincipalName").ifPresent(v -> f.put("user_principal_name", v));
             e.text("employeeID").ifPresent(v -> f.put("employee_id", v));
             e.text("employeeNumber").ifPresent(v -> f.put("employee_number", v));
-            f.put("has_service_principal_name", Boolean.toString(!e.values("servicePrincipalName").isEmpty()));
+            if (!e.values("servicePrincipalName").isEmpty() || unread.mayRead(e, "servicePrincipalName")) {
+                f.put("has_service_principal_name", Boolean.toString(!e.values("servicePrincipalName").isEmpty()));
+            }
         } else if (type.equals(COMPUTER)) {
             e.text("dNSHostName").ifPresent(v -> f.put("dns_host_name", v));
             f.put("managed_service_account", Boolean.toString(classes.contains("msds-groupmanagedserviceaccount")
@@ -452,8 +488,154 @@ public final class ActiveDirectoryConnector implements Connector {
             plan.reject(p, type, Problem.at(ErrorClass.INVALID_SOURCE_DATA, "active-directory.invalid-record", locator(id)));
             return Optional.empty();
         }
+        unread.attributes(p, type, e);
         return Optional.of(new Scanned(ref, p, sid));
     }
+
+    private static List<String> classes(Entry e) {
+        return e.values("objectClass").stream().map(o -> o.toString().toLowerCase(Locale.ROOT)).toList();
+    }
+
+    /** The observed type of an object with these classes; empty for a class this connector does not observe. */
+    private static Optional<ObjectType> type(List<String> classes) {
+        if (classes.contains("computer")) {
+            return Optional.of(COMPUTER);
+        }
+        if (classes.contains("user") && !classes.contains("foreignsecurityprincipal")) {
+            return Optional.of(USER);
+        }
+        if (classes.contains("group")) {
+            return Optional.of(GROUP);
+        }
+        return classes.contains("organizationalunit") ? Optional.of(ORGANIZATIONAL_UNIT) : Optional.empty();
+    }
+
+    /**
+     * The access rules of this connection: its token, and the schema of what is read. A part that cannot be
+     * read leaves the rules without it, and then nothing that depends on it is proven.
+     */
+    private ReadAccess readAccess(Directory d, Entry root) throws DirectoryException {
+        Set<String> token = new HashSet<>();
+        for (Object v : root.values("tokenGroups")) {
+            if (v instanceof byte[] b) {
+                token.add(AdValues.sid(b));
+            }
+        }
+        Map<String, ReadAccess.AttributeSchema> attributes = new HashMap<>();
+        Map<String, String> classes = new HashMap<>();
+        StringBuilder filter = new StringBuilder("(|(objectClass=classSchema)(lDAPDisplayName=member)");
+        ENTRY_ATTRIBUTES.forEach(a -> filter.append("(lDAPDisplayName=").append(a).append(')'));
+        Optional<String> schema = root.text("schemaNamingContext");
+        if (schema.isPresent()) {
+            try {
+                d.search(schema.get(), filter.append(')').toString(),
+                        List.of("lDAPDisplayName", "objectClass", "schemaIDGUID", "attributeSecurityGUID", "searchFlags"), pageSize, e -> {
+                            Optional<String> name = e.text("lDAPDisplayName").map(n -> n.toLowerCase(Locale.ROOT));
+                            Optional<String> guid = e.binary("schemaIDGUID").map(AdValues::guid);
+                            if (name.isEmpty() || guid.isEmpty()) {
+                                return;
+                            }
+                            if (classes(e).contains("classschema")) {
+                                classes.put(name.get(), guid.get());
+                            } else {
+                                // Unreadable flags are taken as confidential: the stricter rule.
+                                boolean confidential = e.text("searchFlags").flatMap(AdValues::number)
+                                        .map(flags -> (flags & CONFIDENTIAL) != 0).orElse(true);
+                                attributes.put(name.get(), new ReadAccess.AttributeSchema(guid.get(),
+                                        e.binary("attributeSecurityGUID").map(AdValues::guid), confidential));
+                            }
+                        });
+            } catch (DirectoryException e) {
+                if (e.errorClass() != ErrorClass.AUTHORIZATION && e.errorClass() != ErrorClass.CONFIGURATION) {
+                    throw e;
+                }
+            }
+        }
+        return new ReadAccess(token, attributes, classes);
+    }
+
+    /** What the scan could not read, counted by partition and kind, and the entries that lose completeness for it. */
+    private static final class Unread {
+        private final ReadAccess access;
+        private final CoveragePlan plan;
+        private final Map<Partition, Map<String, Long>> found = new LinkedHashMap<>();
+
+        Unread(ReadAccess access, CoveragePlan plan) {
+            this.access = access;
+            this.plan = plan;
+        }
+
+        boolean mayRead(Entry e, String attribute) {
+            return access.mayRead(e.binary(DESCRIPTOR).orElse(null), attribute, structuralClass(e), sid(e));
+        }
+
+        /**
+         * An object whose class is hidden may be of any type. A container whose children the identity may not
+         * list may hold any: every entry of the partition stops being complete.
+         */
+        void visibility(Partition p, Entry e) {
+            List<String> classes = classes(e);
+            if (classes.isEmpty()) {
+                all(p, "object");
+            } else if (type(classes).filter(t -> !t.equals(ORGANIZATIONAL_UNIT)).isEmpty()
+                    && !access.mayList(e.binary(DESCRIPTOR).orElse(null), structuralClass(e), sid(e))) {
+                all(p, "children");
+            }
+        }
+
+        /** The attributes of one object that were not returned and are not proven to be absent. */
+        void attributes(Partition p, ObjectType type, Entry e) {
+            for (String a : MANDATORY.get(type)) {
+                if (e.values(a).isEmpty()) {
+                    attribute(p, type, a);
+                }
+            }
+            for (String a : OPTIONAL.get(type)) {
+                if (e.values(a).isEmpty() && !mayRead(e, a)) {
+                    attribute(p, type, a);
+                }
+            }
+        }
+
+        private void attribute(Partition p, ObjectType type, String name) {
+            plan.partial(p, type);
+            count(p, CODES.get(name));
+        }
+
+        private void all(Partition p, String what) {
+            SUBTREE_TYPES.forEach(t -> plan.partial(p, t));
+            count(p, what);
+        }
+
+        private void count(Partition p, String what) {
+            found.computeIfAbsent(p, k -> new TreeMap<>()).merge(what, 1L, Long::sum);
+        }
+
+        /** One problem for each kind and partition, with how many objects it concerns. */
+        void report() {
+            found.forEach((p, kinds) -> kinds.forEach((what, n) -> plan.problem(new Problem(ErrorClass.AUTHORIZATION,
+                    "active-directory.unreadable." + what, Optional.of(new SourceLocator("ldap:" + p.value())), n))));
+        }
+
+        /** The most specific class: the directory returns the classes from {@code top} down to it. */
+        private static String structuralClass(Entry e) {
+            List<String> classes = classes(e);
+            return classes.get(classes.size() - 1);
+        }
+
+        private static Optional<String> sid(Entry e) {
+            return e.binary("objectSid").map(AdValues::sid);
+        }
+    }
+
+    /** The problem code of an unreadable attribute, after {@code active-directory.unreadable.}. */
+    private static final Map<String, String> CODES = Map.ofEntries(
+            Map.entry("objectSid", "object-sid"), Map.entry("sAMAccountName", "sam-account-name"),
+            Map.entry("userAccountControl", "user-account-control"), Map.entry("primaryGroupID", "primary-group"),
+            Map.entry("groupType", "group-type"), Map.entry("ou", "name"),
+            Map.entry("userPrincipalName", "user-principal-name"), Map.entry("employeeID", "employee-id"),
+            Map.entry("employeeNumber", "employee-number"), Map.entry("servicePrincipalName", "service-principal-name"),
+            Map.entry("adminCount", "admin-count"), Map.entry("dNSHostName", "dns-host-name"));
 
     /** Resolves DNs and SIDs that were not scanned with one bounded base read each. */
     private static final class Lookups {
@@ -461,6 +643,8 @@ public final class ActiveDirectoryConnector implements Connector {
         private final Map<String, Scanned> byDn;
         private final Map<String, Scanned> bySid;
         private final Map<String, Optional<SourceObjectRef>> resolved = new HashMap<>();
+        /** What was read, class and identifier, and is of a class that is not recorded. */
+        private final Set<String> unsupported = new HashSet<>();
         private int remaining;
 
         Lookups(Directory directory, Map<String, Scanned> byDn, Map<String, Scanned> bySid, int max) {
@@ -470,9 +654,15 @@ public final class ActiveDirectoryConnector implements Connector {
             this.remaining = max;
         }
 
-        /** The object a DN names; empty if it is not a user, computer or group, or the lookup budget is spent. */
+        /**
+         * The object a DN names, exactly as the domain controller writes it, for every entry and every member value alike.
+         * Names are never compared by folding case or dropping a space: two objects may differ by nothing else, and
+         * one of them may be a contact or an object that could not be recorded, which nobody would miss here. What is not
+         * found letter by letter is asked for; the directory knows which names are equal. Empty if it is of a class that is
+         * not recorded, could not be read, or the lookup budget is spent.
+         */
         Optional<SourceObjectRef> dn(String dn, SourceSystemKey source) throws DirectoryException {
-            Scanned s = byDn.get(normalize(dn));
+            Scanned s = byDn.get(dn);
             if (s != null) {
                 return Optional.of(s.ref());
             }
@@ -487,14 +677,19 @@ public final class ActiveDirectoryConnector implements Connector {
             return lookup("<SID=" + sid + ">", source);
         }
 
+        /** Why a member has no reference. The three causes are told apart: only one of them says what the member is. */
+        String problem(String name) {
+            return unsupported.contains(name) ? "active-directory.unsupported-member"
+                    : resolved.containsKey(name) ? "active-directory.unreadable.member" : "active-directory.lookup-limit";
+        }
+
         boolean exhausted() {
             return remaining <= 0;
         }
 
         private Optional<SourceObjectRef> lookup(String name, SourceSystemKey source) throws DirectoryException {
-            String key = normalize(name);
-            if (resolved.containsKey(key)) {
-                return resolved.get(key);
+            if (resolved.containsKey(name)) {
+                return resolved.get(name);
             }
             if (remaining <= 0) {
                 return Optional.empty();
@@ -504,31 +699,46 @@ public final class ActiveDirectoryConnector implements Connector {
                 List<String> classes = e.values("objectClass").stream().map(o -> o.toString().toLowerCase(Locale.ROOT)).toList();
                 ObjectType type = classes.contains("computer") ? COMPUTER
                         : classes.contains("group") ? GROUP
-                        : classes.contains("user") && !classes.contains("foreignsecurityprincipal") ? USER : null;
-                Optional<byte[]> guid = e.binary("objectGUID");
-                return type == null || guid.isEmpty() || guid.get().length != 16 ? Optional.empty()
+                        : classes.contains("foreignsecurityprincipal") ? FOREIGN_PRINCIPAL
+                        : classes.contains("user") ? USER
+                        : classes.contains("contact") ? CONTACT : null;
+                Optional<byte[]> guid = e.binary("objectGUID").filter(g -> g.length == 16);
+                if (type == null && guid.isPresent() && !classes.isEmpty()) {
+                    unsupported.add(name);
+                }
+                return type == null || guid.isEmpty() ? Optional.empty()
                         : Optional.of(new SourceObjectRef(source, type, new NativeId(AdValues.guid(guid.get()))));
             });
-            resolved.put(key, ref);
+            resolved.put(name, ref);
             return ref;
         }
     }
 
+    /** The attribute that carries the entry's members, whole or a range of them. */
+    private static Optional<String> memberKey(Entry e) {
+        return e.attributes().keySet().stream().filter(k -> k.equals("member") || k.startsWith("member;range=")).findFirst();
+    }
+
     /** The direct members of one group, every range of its {@code member} attribute. */
-    private void members(Directory d, CoveragePlan plan, Partition p, Entry group, Lookups lookups) throws DirectoryException {
+    private void members(Directory d, CoveragePlan plan, Partition p, Entry group, Set<SourceObjectRef> unreadLists, Lookups lookups)
+            throws DirectoryException {
         SourceObjectRef to = new SourceObjectRef(source, GROUP, new NativeId(AdValues.guid(group.binary("objectGUID").orElseThrow())));
+        if (unreadLists.contains(to)) {
+            plan.reject(p, MEMBER_OF, Problem.at(ErrorClass.AUTHORIZATION, "active-directory.unreadable.members", locator(to.nativeId().value())));
+            return;
+        }
         List<String> values = new ArrayList<>();
         Entry current = group;
         int guard = 0;
         while (true) {
-            String rangeKey = null;
-            for (String key : current.attributes().keySet()) {
-                if (key.equals("member") || key.startsWith("member;range=")) {
-                    rangeKey = key;
-                }
-            }
+            String rangeKey = memberKey(current).orElse(null);
             if (rangeKey == null) {
-                break;
+                if (current == group) {
+                    // Readable, and not returned: the group has no member.
+                    break;
+                }
+                plan.reject(p, MEMBER_OF, Problem.at(ErrorClass.INVALID_SOURCE_DATA, "active-directory.invalid-range", locator(to.nativeId().value())));
+                return;
             }
             current.values(rangeKey).forEach(v -> values.add(v.toString()));
             if (rangeKey.equals("member")) {
@@ -558,9 +768,9 @@ public final class ActiveDirectoryConnector implements Connector {
         for (String member : values) {
             Optional<SourceObjectRef> from = lookups.dn(member, source);
             if (from.isEmpty()) {
-                plan.reject(p, MEMBER_OF, Problem.at(ErrorClass.INVALID_SOURCE_DATA,
-                        lookups.exhausted() ? "active-directory.lookup-limit" : "active-directory.unsupported-member",
-                        locator(to.nativeId().value())));
+                String problem = lookups.problem(member);
+                plan.reject(p, MEMBER_OF, Problem.at(problem.contains(".unreadable.") ? ErrorClass.AUTHORIZATION : ErrorClass.INVALID_SOURCE_DATA,
+                        problem, locator(to.nativeId().value())));
                 continue;
             }
             plan.relationship(p, MEMBER_OF, from.get(), to, locator(to.nativeId().value()), Set.of());
@@ -571,12 +781,13 @@ public final class ActiveDirectoryConnector implements Connector {
     private void primaryGroup(CoveragePlan plan, Partition p, Entry account, String domainSid, Lookups lookups) throws DirectoryException {
         Optional<Long> rid = account.text("primaryGroupID").flatMap(AdValues::number);
         Optional<byte[]> guid = account.binary("objectGUID");
-        if (rid.isEmpty() || guid.isEmpty()) {
+        SourceObjectRef from = new SourceObjectRef(source, type(classes(account)).orElseThrow(),
+                new NativeId(AdValues.guid(guid.orElseThrow())));
+        if (rid.isEmpty()) {
+            plan.reject(p, PRIMARY_GROUP, Problem.at(ErrorClass.AUTHORIZATION, "active-directory.unreadable.primary-group",
+                    locator(from.nativeId().value())));
             return;
         }
-        List<String> classes = account.values("objectClass").stream().map(o -> o.toString().toLowerCase(Locale.ROOT)).toList();
-        SourceObjectRef from = new SourceObjectRef(source, classes.contains("computer") ? COMPUTER : USER,
-                new NativeId(AdValues.guid(guid.get())));
         Optional<SourceObjectRef> group = lookups.sid(domainSid + "-" + rid.get(), source);
         if (group.isEmpty()) {
             plan.reject(p, PRIMARY_GROUP, Problem.at(ErrorClass.INVALID_SOURCE_DATA,
@@ -587,8 +798,9 @@ public final class ActiveDirectoryConnector implements Connector {
         plan.relationship(p, PRIMARY_GROUP, from, group.get(), locator(from.nativeId().value()), Set.of());
     }
 
+    /** Only to compare a configured base with the naming context. Members are never matched by it. */
     static String normalize(String dn) {
-        return dn.toLowerCase(Locale.ROOT).replace(", ", ",");
+        return dn.toLowerCase(Locale.ROOT);
     }
 
     private static SourceLocator locator(String guid) {

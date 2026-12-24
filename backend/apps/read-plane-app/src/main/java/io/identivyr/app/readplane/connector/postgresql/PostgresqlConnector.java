@@ -42,6 +42,7 @@ import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -740,7 +741,8 @@ public final class PostgresqlConnector implements Connector {
                     long relation = r.getLong(3);
                     SourceObjectRef policy = ref(POLICY, dbOid + "." + oid);
                     SourceLocator at = at(db, "pg_policy", oid);
-                    List<Long> targets = new ArrayList<>();
+                    // The server keeps a role as often as the policy names it; the relationship is one.
+                    Set<Long> targets = new LinkedHashSet<>();
                     boolean publicRole = false;
                     for (String role : r.getString(6).split(",")) {
                         long id = Long.parseLong(role.strip());

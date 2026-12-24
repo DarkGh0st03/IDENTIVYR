@@ -1,0 +1,137 @@
+{
+  "format" : "access-evaluation/1",
+  "question" : {
+    "format" : "access-question/1",
+    "domain" : "postgresql-privileges",
+    "source" : "database-4-c16x",
+    "subject" : {
+      "kind" : "role",
+      "nativeId" : "16390"
+    },
+    "request" : {
+      "privilege" : "SELECT",
+      "type" : "pg.relation",
+      "nativeId" : "schema:app.s/5.17000"
+    },
+    "hypotheses" : { }
+  },
+  "layer" : "L1",
+  "outcome" : "CONFIRMED",
+  "currency" : "UNCERTAIN",
+  "definitive" : false,
+  "conditionalOn" : [ ],
+  "reasons" : [ {
+    "code" : "cross-consistency-scope",
+    "detail" : "database-4-c16x/pg.relation/5.17000>database-4-c16x/pg.relation/schema:app.s/5.17000"
+  }, {
+    "code" : "cross-consistency-scope",
+    "detail" : "database-4-c16x/pg.role/16390>database-4-c16x/pg.acl-entry/relation:5.17000/16390/10"
+  } ],
+  "path" : [ {
+    "kind" : "DECLARATION",
+    "name" : "pg.role",
+    "from" : {
+      "source" : "database-4-c16x",
+      "type" : "pg.role",
+      "nativeId" : "16390"
+    },
+    "to" : {
+      "source" : "database-4-c16x",
+      "type" : "pg.role",
+      "nativeId" : "16390"
+    },
+    "applicability" : "CONTEMPORARY",
+    "findings" : [ ],
+    "run" : "744e753c-de0d-4281-9c7c-622d7559a855",
+    "observation" : "3affabee-431c-4102-979b-475484eb21fb"
+  }, {
+    "kind" : "DECLARATION",
+    "name" : "pg.acl-grantee",
+    "from" : {
+      "source" : "database-4-c16x",
+      "type" : "pg.role",
+      "nativeId" : "16390"
+    },
+    "to" : {
+      "source" : "database-4-c16x",
+      "type" : "pg.acl-entry",
+      "nativeId" : "relation:5.17000/16390/10"
+    },
+    "applicability" : "UNCERTAIN",
+    "findings" : [ "cross-consistency-scope" ],
+    "run" : "744e753c-de0d-4281-9c7c-622d7559a855",
+    "observation" : "6b50b601-609d-4774-83ca-f178c5b719c6"
+  }, {
+    "kind" : "DECLARATION",
+    "name" : "pg.acl-entry",
+    "from" : {
+      "source" : "database-4-c16x",
+      "type" : "pg.acl-entry",
+      "nativeId" : "relation:5.17000/16390/10"
+    },
+    "to" : {
+      "source" : "database-4-c16x",
+      "type" : "pg.acl-entry",
+      "nativeId" : "relation:5.17000/16390/10"
+    },
+    "applicability" : "CONTEMPORARY",
+    "findings" : [ ],
+    "run" : "744e753c-de0d-4281-9c7c-622d7559a855",
+    "observation" : "01babe5a-c2a7-4043-a846-d6e78bfa2551"
+  }, {
+    "kind" : "DECLARATION",
+    "name" : "pg.acl-on",
+    "from" : {
+      "source" : "database-4-c16x",
+      "type" : "pg.acl-entry",
+      "nativeId" : "relation:5.17000/16390/10"
+    },
+    "to" : {
+      "source" : "database-4-c16x",
+      "type" : "pg.relation",
+      "nativeId" : "5.17000"
+    },
+    "applicability" : "CONTEMPORARY",
+    "findings" : [ ],
+    "run" : "744e753c-de0d-4281-9c7c-622d7559a855",
+    "observation" : "243a62dd-3288-4945-9fe3-8b7256cc7782"
+  }, {
+    "kind" : "DECLARATION",
+    "name" : "pg.relation",
+    "from" : {
+      "source" : "database-4-c16x",
+      "type" : "pg.relation",
+      "nativeId" : "5.17000"
+    },
+    "to" : {
+      "source" : "database-4-c16x",
+      "type" : "pg.relation",
+      "nativeId" : "schema:app.s/5.17000"
+    },
+    "applicability" : "UNCERTAIN",
+    "findings" : [ "cross-consistency-scope" ],
+    "run" : "744e753c-de0d-4281-9c7c-622d7559a855",
+    "observation" : "b56bbaff-d77a-44fa-9ac6-07ff261641c0"
+  } ],
+  "provenance" : {
+    "evaluatedAt" : "2026-12-23T21:50:11.304100589Z",
+    "configurationDigest" : "83d3f5f5607c88b576755a97058170ab",
+    "epochs" : {
+      "database-4-c16x" : "5341e9a90cf99a8661ff760770f04e4f"
+    },
+    "evaluator" : "postgresql-privileges-potential",
+    "evaluatorVersion" : "1",
+    "domain" : {
+      "access-hooks" : "none",
+      "server" : "PostgreSQL 16 to 19, unmodified"
+    },
+    "assumptions" : { }
+  },
+  "digests" : {
+    "question" : "5c6311eb28bcf953bcab8c370a722a7874fdc7919567f0bde65a0d644fd371de",
+    "semantic" : "5eb93ca2439b49acefbb77c7b4f5b2be5f99dd21f9ec03480688b5ef93d61f0a",
+    "content" : "2183423891d069785ec988f84d86a46f14d33260ceab69fbf35215b548d718be",
+    "context" : "603e200adc1797e77b32e7b0e37888cc0a97d316271a0c4330099c9ab479f29a"
+  },
+  "limits" : [ "layer L1 only: one privilege on one object, not whether the role can log in, connect or read any row", "USAGE on the schema and CONNECT on the database are separate questions: a privilege on a table alone does not make it readable", "row security is not evaluated", "views, functions of another role and triggers are not evaluated, nor what a role may do on the machine of the server", "PostgreSQL 16 to 19, unmodified: extensions that change the checks are not known", "system catalogs are not evaluated", "roles are read apart from the objects of a database: no decided answer about a schema, relation or column is contemporary", "another role is looked at in one step only, which gives POTENTIAL: SET ROLE to a role that has the privilege, or the grant to itself of one that it administers; other ways and longer chains are not evaluated, and a DENIED names them", "POTENTIAL says that the permissions allow the step, not that it was made or would succeed; whether the access exists already is in directAccess" ]
+}

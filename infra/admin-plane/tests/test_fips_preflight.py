@@ -34,15 +34,16 @@ class FipsPreflightTest(unittest.TestCase):
         r = subprocess.run([find_bash(), "-c", script], capture_output=True, text=True, timeout=60)
         return r.returncode, r.stdout + r.stderr
 
-    def preflight(self, answer, status=0, installed=None):
+    def preflight(self, answer, status=0, installed=None, image=True):
         """The real preflight, with the containers' answers replaced. `answer` is that of the first container;
-        `installed` that of the second, which reads /boot/config-<release>: None if the file does not exist."""
+        `installed` that of the second, which reads /boot/config-<release>: None if the file does not exist.
+        `image`: whether the image of these containers exists."""
         second = "return 125" if installed is None else f"printf '%s\\n' '{installed}'; return 0"
         assignment = re.search(r"^FIPS_SUPPORT='.*?'$", SCRIPT, re.M | re.S).group(0)
         return self.bash("set -euo pipefail\n" + assignment + "\n" + "".join(function(f) for f in ("fail", "pass", "fips_state",
                          "fips_probe", "fips_facts", "require_non_fips_host"))
                          + "compose() { echo image; }\n"
-                         + f"docker() {{ case \"$*\" in *source=/boot/config-6.1-test,*) {second} ;; *source=*) echo no ;; "
+                         + f"docker() {{ case \"$*\" in 'image inspect image') return {0 if image else 1} ;; *source=/boot/config-6.1-test,*) {second} ;; *source=*) echo no ;; "
                          + f"*) printf '%s\\n' '{answer}'; return {status} ;; esac; }}\n"
                          + "require_non_fips_host\necho started\n")
 
@@ -120,8 +121,18 @@ class FipsPreflightTest(unittest.TestCase):
                 self.assertNotEqual(0, code)
                 self.assertNotIn("started", out)
 
+    def test_a_missing_image_is_refused_and_not_called_a_problem_of_fips(self):
+        for answer in ("0 no r", "1 yes r"):
+            with self.subTest(answer):
+                code, out = self.preflight(answer, image=False)
+                self.assertNotEqual(0, code)
+                self.assertIn("image is missing", out)
+                self.assertNotIn("in FIPS mode", out)
+                self.assertNotIn("started", out)
+
     def test_every_start_goes_through_the_preflight(self):
         up = function("cmd_up")
+        self.assertLess(up.index("build_postgresql_image"), up.index("require_non_fips_host"), "the preflight needs the image")
         self.assertLess(up.index("require_non_fips_host"), up.index("compose up"))
         self.assertEqual(1, len(re.findall(r"^\s*compose (?:up|start|run|create)\b", SCRIPT, re.M)))
 

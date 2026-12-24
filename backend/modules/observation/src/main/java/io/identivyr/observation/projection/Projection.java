@@ -227,17 +227,18 @@ public final class Projection {
     /**
      * A run as evidence: its state and the core's times. Read-plane times are claims. For a REJECTED run,
      * the reason, the basis, the claimed and expected identities are the stored evidence of V6.
+     * {@code connectorVersion} is the version the connector gave; {@code null} if it is not known.
      */
     public record RunRef(UUID runId, String status, String outcome, String consistency, String connectorInstance,
             String connectorType, Instant receivedAt, Instant closedAt, Instant lastActivityAt, String closeReason,
             String rejectionBasis, String claimedSourceIdentity, String expectedSourceIdentity, String sourceIdentity,
-            Instant startedAtClaim, Instant finishedAtClaim) {
+            Instant startedAtClaim, Instant finishedAtClaim, String connectorVersion) {
 
         public static RunRef of(ProjectionEvidence.Run run) {
             return new RunRef(run.runId(), run.status(), run.outcome(), run.consistency(), run.connectorInstance(),
                     run.connectorType(), run.receivedAt(), run.closedAt(), run.lastActivityAt(), run.closeReason(),
                     run.rejectionBasis(), run.claimedSourceIdentity(), run.expectedSourceIdentity(), run.sourceIdentity(),
-                    run.startedAtClaim(), run.finishedAtClaim());
+                    run.startedAtClaim(), run.finishedAtClaim(), run.connectorVersion());
         }
     }
 
@@ -289,11 +290,28 @@ public final class Projection {
     public record EntryCoverage(RunRef run, String status, String consistency) {
     }
 
-    /** The projected state of one coverage entry (ADR-042 §7). Requested and observed coverage are kept apart. */
+    /**
+     * The consistency scope of the latest coverage of an entry (ADR-042 §8, amendment of M2-1): the run that
+     * recorded it and, within that run, the scope the entry was read in. Two entries of a source were read under
+     * one consistency claim if and only if their scopes are equal. {@code key} is opaque: compare it, never
+     * parse it. Equal scopes are still not an atomic snapshot where the claim itself is only bracketed.
+     */
+    public record EvidenceScope(UUID runId, String key) {
+
+        public EvidenceScope {
+            Objects.requireNonNull(runId, "run id");
+            Objects.requireNonNull(key, "key");
+        }
+    }
+
+    /**
+     * The projected state of one coverage entry (ADR-042 §7). Requested and observed coverage are kept apart.
+     * {@code scope} is the consistency scope of {@code latestCoverage}, and {@code null} without one.
+     */
     public record CoverageEntryState(EntryKey entry, boolean inConfiguredScope, Boolean requestedByLatestAttempt,
             EntryResult latestResult, RunRef latestAttempt, EntryCoverage latestCoverage, EntryCoverage latestPositive,
             EntryCoverage latestEligibleForAbsence, String latestPositiveEligibility, Freshness freshness,
-            List<Finding> findings) {
+            List<Finding> findings, EvidenceScope scope) {
 
         public CoverageEntryState {
             Objects.requireNonNull(entry, "entry");
@@ -310,9 +328,17 @@ public final class Projection {
         }
     }
 
-    /** The latest positive observation of an object or relationship. */
+    /**
+     * The latest positive observation of an object or relationship. {@code connectorVersion} is the version of the
+     * connector that made it; {@code null} if it is not known, which a consumer that needs it takes as too old.
+     */
     public record LatestObservation(UUID runId, UUID observationId, Instant runReceivedAt, Instant observedAtClaim,
-            List<String> uncertainties) {
+            List<String> uncertainties, String connectorVersion) {
+
+        /** An observation of a connector whose version is not known. */
+        public LatestObservation(UUID runId, UUID observationId, Instant runReceivedAt, Instant observedAtClaim, List<String> uncertainties) {
+            this(runId, observationId, runReceivedAt, observedAtClaim, uncertainties, null);
+        }
 
         public LatestObservation {
             uncertainties = List.copyOf(uncertainties);

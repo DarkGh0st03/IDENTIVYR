@@ -42,6 +42,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
@@ -52,6 +53,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.UUID;
+import java.util.stream.Stream;
 import javax.sql.DataSource;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.json.JsonMapper;
@@ -77,7 +79,7 @@ public final class JdbcCurrentStateProjection implements CurrentStateProjection 
     private static final String RUN_COLUMNS = "r.run_id, r.status, r.outcome, r.consistency, r.mode, r.connector_instance, "
             + "r.connector_type, r.boundary::text, r.source_identity, r.close_reason, r.rejection_basis, "
             + "r.claimed_source_identity, r.expected_source_identity, r.received_at, r.last_activity_at, r.closed_at, "
-            + "r.started_at, r.finished_at";
+            + "r.started_at, r.finished_at, r.connector_version";
 
     /**
      * Newest first, as ProjectionEvidence.Run.NEWEST_FIRST: receipt, then an open run, then the later close;
@@ -91,30 +93,39 @@ public final class JdbcCurrentStateProjection implements CurrentStateProjection 
      * coverage of the item's entry) and the run that recorded its presence (for a negative observation).
      */
     private static final String ITEM_RUNS = "lr.connector_instance, lr.connector_type, lr.received_at, lr.closed_at, "
-            + "lc.status, lc.consistency, pr.received_at, pr.closed_at ";
+            + "lc.status, lc.consistency, pr.received_at, pr.closed_at, lr.connector_version ";
 
-    private static final String OBJECT_SELECT = "SELECT o.object_id, o.object_type, o.native_id, o.partition, o.presence, "
+    /*
+     * The shape of these queries does not depend on the planner's statistics (ADR-042, amendment of 2026-12-23). A source that
+     * was published a moment ago is not in them yet: PostgreSQL then expects one row of it, and a plain join may read the whole
+     * source once for every row of the page. So the page is chosen first, and each of its rows looks up its own observation and
+     * coverage: at most one, by a unique constraint, which is what LIMIT 1 states without changing the result.
+     */
+    private static final String OBJECT_COLUMNS = "SELECT o.object_id, o.object_type, o.native_id, o.partition, o.presence, "
             + "o.presence_run_id, o.first_run_id, o.last_run_id, o.first_observed_at, o.last_observed_at, o.current_version, "
-            + "v.run_id, v.observation_id, v.recorded_at, v.facts::text, lo.observation_id, lo.uncertainties, " + ITEM_RUNS
-            + "FROM source_object o "
-            + "JOIN source_object_version v ON v.object_id = o.object_id AND v.version = o.current_version "
-            + "LEFT JOIN object_observation lo ON lo.run_id = o.last_run_id AND lo.source_system = o.source_system "
-            + "AND lo.object_type = o.object_type AND lo.native_id = o.native_id "
+            + "v.run_id, v.observation_id, v.recorded_at, v.facts::text, lo.observation_id, lo.uncertainties, " + ITEM_RUNS;
+
+    /** After the objects {@code o} of a page. */
+    private static final String OBJECT_JOINS = "JOIN source_object_version v ON v.object_id = o.object_id AND v.version = o.current_version "
+            + "LEFT JOIN LATERAL (SELECT x.observation_id, x.uncertainties FROM object_observation x WHERE x.run_id = o.last_run_id "
+            + "AND x.source_system = o.source_system AND x.object_type = o.object_type AND x.native_id = o.native_id LIMIT 1) lo ON true "
             + "LEFT JOIN observation_run lr ON lr.run_id = o.last_run_id "
-            + "LEFT JOIN observation_coverage lc ON lc.run_id = o.last_run_id AND lc.kind = 'object' "
-            + "AND lc.observed_type = o.object_type AND lc.partition = o.partition "
+            + "LEFT JOIN LATERAL (SELECT x.status, x.consistency FROM observation_coverage x WHERE x.run_id = o.last_run_id "
+            + "AND x.kind = 'object' AND x.observed_type = o.object_type AND x.partition = o.partition LIMIT 1) lc ON true "
             + "LEFT JOIN observation_run pr ON pr.run_id = o.presence_run_id ";
 
-    private static final String RELATIONSHIP_SELECT = "SELECT s.relationship_id, s.relationship_type, s.from_type, "
+    private static final String RELATIONSHIP_COLUMNS = "SELECT s.relationship_id, s.relationship_type, s.from_type, "
             + "s.from_native_id, s.to_type, s.to_native_id, s.partition, s.presence, s.presence_run_id, s.first_run_id, "
-            + "s.last_run_id, s.first_observed_at, s.last_observed_at, lo.observation_id, lo.uncertainties, " + ITEM_RUNS
-            + "FROM source_relationship s "
-            + "LEFT JOIN relationship_observation lo ON lo.run_id = s.last_run_id AND lo.source_system = s.source_system "
-            + "AND lo.relationship_type = s.relationship_type AND lo.from_type = s.from_type "
-            + "AND lo.from_native_id = s.from_native_id AND lo.to_type = s.to_type AND lo.to_native_id = s.to_native_id "
+            + "s.last_run_id, s.first_observed_at, s.last_observed_at, lo.observation_id, lo.uncertainties, " + ITEM_RUNS;
+
+    /** After the relationships {@code s} of a page. */
+    private static final String RELATIONSHIP_JOINS = "LEFT JOIN LATERAL (SELECT x.observation_id, x.uncertainties "
+            + "FROM relationship_observation x WHERE x.run_id = s.last_run_id AND x.source_system = s.source_system "
+            + "AND x.relationship_type = s.relationship_type AND x.from_type = s.from_type AND x.from_native_id = s.from_native_id "
+            + "AND x.to_type = s.to_type AND x.to_native_id = s.to_native_id LIMIT 1) lo ON true "
             + "LEFT JOIN observation_run lr ON lr.run_id = s.last_run_id "
-            + "LEFT JOIN observation_coverage lc ON lc.run_id = s.last_run_id AND lc.kind = 'relationship' "
-            + "AND lc.observed_type = s.relationship_type AND lc.partition = s.partition "
+            + "LEFT JOIN LATERAL (SELECT x.status, x.consistency FROM observation_coverage x WHERE x.run_id = s.last_run_id "
+            + "AND x.kind = 'relationship' AND x.observed_type = s.relationship_type AND x.partition = s.partition LIMIT 1) lc ON true "
             + "LEFT JOIN observation_run pr ON pr.run_id = s.presence_run_id ";
 
     private final DataSource dataSource;
@@ -204,6 +215,12 @@ public final class JdbcCurrentStateProjection implements CurrentStateProjection 
         private final Map<String, Policy> policies = new TreeMap<>();
         private final Map<String, Loaded> loaded = new HashMap<>();
         private EvaluationContext context;
+        /**
+         * The objects of {@code objectsOf} that this session has read. The relationships that follow name the same objects, many
+         * times each, and in one snapshot an object is always the same. Of one source at a time, and gone with the session.
+         */
+        private final Map<ObjectKey, ObjectRecord> objects = new HashMap<>();
+        private String objectsOf;
         private volatile boolean closed;
 
         Session(Connection c, Instant at) {
@@ -271,9 +288,9 @@ public final class JdbcCurrentStateProjection implements CurrentStateProjection 
             }
             Loaded l = load(source);
             int n = Math.min(Math.max(limit, 0), properties.maxPageSize());
-            List<ObjectRecord> records = query(OBJECT_SELECT + "WHERE o.source_system = ? "
-                    + (after.isPresent() ? "AND (o.object_type, o.native_id) > (?, ?) " : "")
-                    + "ORDER BY o.object_type, o.native_id LIMIT ?", s -> {
+            List<ObjectRecord> records = query(OBJECT_COLUMNS + "FROM (SELECT * FROM source_object WHERE source_system = ? "
+                    + (after.isPresent() ? "AND (object_type, native_id) > (?, ?) " : "")
+                    + "ORDER BY object_type, native_id LIMIT ?) o " + OBJECT_JOINS + "ORDER BY o.object_type, o.native_id", s -> {
                         int i = 1;
                         set(s, i++, source);
                         if (after.isPresent()) {
@@ -282,6 +299,7 @@ public final class JdbcCurrentStateProjection implements CurrentStateProjection 
                         }
                         set(s, i, n);
                     }, JdbcCurrentStateProjection::objectRecord);
+            remember(source, records);
             return records.stream().map(o -> ProjectionRules.object(l.evidence(), l.state(), l.coverage(), o, at)).toList();
         }
 
@@ -293,12 +311,13 @@ public final class JdbcCurrentStateProjection implements CurrentStateProjection 
             }
             Loaded l = load(source);
             int n = Math.min(Math.max(limit, 0), properties.maxPageSize());
-            List<RelationshipRow> rows = query(RELATIONSHIP_SELECT + "WHERE s.source_system = ? "
+            List<RelationshipRow> rows = query(RELATIONSHIP_COLUMNS + "FROM (SELECT * FROM source_relationship WHERE source_system = ? "
                     + (after.isPresent()
-                            ? "AND (s.relationship_type, s.from_type, s.from_native_id, s.to_type, s.to_native_id) "
+                            ? "AND (relationship_type, from_type, from_native_id, to_type, to_native_id) "
                                     + "> (?, ?, ?, ?, ?) "
                             : "")
-                    + "ORDER BY s.relationship_type, s.from_type, s.from_native_id, s.to_type, s.to_native_id LIMIT ?",
+                    + "ORDER BY relationship_type, from_type, from_native_id, to_type, to_native_id LIMIT ?) s " + RELATIONSHIP_JOINS
+                    + "ORDER BY s.relationship_type, s.from_type, s.from_native_id, s.to_type, s.to_native_id",
                     s -> {
                         int i = 1;
                         set(s, i++, source);
@@ -322,30 +341,37 @@ public final class JdbcCurrentStateProjection implements CurrentStateProjection 
             return result;
         }
 
-        /** The published objects a page of relationships names, in one query. */
+        private void remember(String source, List<ObjectRecord> read) {
+            if (!source.equals(objectsOf)) {
+                objects.clear();
+                objectsOf = source;
+            }
+            read.forEach(o -> objects.put(new ObjectKey(o.type(), o.nativeId()), o));
+        }
+
+        /** The published objects a page of relationships names: those not read yet, in one query. */
         private Map<ObjectKey, ObjectRecord> endpoints(String source, List<RelationshipRow> rows) {
+            remember(source, List.of());
             Set<ObjectKey> keys = new TreeSet<>(java.util.Comparator.comparing(ObjectKey::type)
                     .thenComparing(ObjectKey::nativeId));
             for (RelationshipRow r : rows) {
-                keys.add(new ObjectKey(r.fromType, r.fromNativeId));
-                keys.add(new ObjectKey(r.toType, r.toNativeId));
+                Stream.of(new ObjectKey(r.fromType, r.fromNativeId), new ObjectKey(r.toType, r.toNativeId))
+                        .filter(k -> !objects.containsKey(k)).forEach(keys::add);
             }
             if (keys.isEmpty()) {
-                return Map.of();
+                return objects;
             }
             String[] types = keys.stream().map(ObjectKey::type).toArray(String[]::new);
             String[] ids = keys.stream().map(ObjectKey::nativeId).toArray(String[]::new);
-            List<ObjectRecord> found = query(OBJECT_SELECT + "WHERE o.source_system = ? AND (o.object_type, o.native_id) IN "
-                    + "(SELECT * FROM unnest(?::text[], ?::text[]))", s -> {
-                        set(s, 1, source);
-                        array(s, 2, types);
-                        array(s, 3, ids);
+            List<ObjectRecord> found = query(OBJECT_COLUMNS + "FROM unnest(?::text[], ?::text[]) k(object_type, native_id) "
+                    + "CROSS JOIN LATERAL (SELECT * FROM source_object WHERE source_system = ? AND object_type = k.object_type "
+                    + "AND native_id = k.native_id LIMIT 1) o " + OBJECT_JOINS, s -> {
+                        array(s, 1, types);
+                        array(s, 2, ids);
+                        set(s, 3, source);
                     }, JdbcCurrentStateProjection::objectRecord);
-            Map<ObjectKey, ObjectRecord> result = new HashMap<>();
-            for (ObjectRecord o : found) {
-                result.put(new ObjectKey(o.type(), o.nativeId()), o);
-            }
-            return result;
+            remember(source, found);
+            return objects;
         }
 
         // --- Sources ---------------------------------------------------------------------------------
@@ -367,7 +393,7 @@ public final class JdbcCurrentStateProjection implements CurrentStateProjection 
         /** Per source with runs: the number of closed runs and the latest close, which change with every closure. */
         private Map<String, String> closedRunSummaries() {
             Map<String, String> result = new HashMap<>();
-            query("SELECT source_system, count(*), max(closed_at) FROM observation_run WHERE status <> 'OPEN' "
+            query("SELECT source_system, count(*), max(closed_at) FROM observation_run WHERE status NOT IN ('OPEN', 'COMPLETING') "
                     + "GROUP BY source_system", s -> { }, r -> {
                         result.put(r.getString(1), r.getLong(2) + "|" + instant(r, 3));
                         return null;
@@ -394,17 +420,13 @@ public final class JdbcCurrentStateProjection implements CurrentStateProjection 
         private Source evidence(String source) {
             Map<UUID, Run> runs = new HashMap<>();
             int max = properties.maxRunsPerSource();
-            List<Run> recent = query("SELECT " + RUN_COLUMNS + " FROM observation_run r WHERE r.source_system = ? "
-                    + "ORDER BY " + NEWEST_FIRST + " LIMIT ?", s -> {
-                        set(s, 1, source);
-                        set(s, 2, max + 1);
-                    }, r -> run(r, 1, runs));
+            List<Run> recent = newest(source, "true", max + 1, runs);
             boolean truncated = recent.size() > max;
             if (truncated) {
                 recent = recent.subList(0, max);
             }
-            Optional<Run> open = latestRun(source, "r.status = 'OPEN'", runs);
-            Optional<Run> latestClosed = latestRun(source, "r.status <> 'OPEN'", runs);
+            Optional<Run> open = latestRun(source, "r.status IN ('OPEN', 'COMPLETING')", runs);
+            Optional<Run> latestClosed = latestRun(source, "r.status NOT IN ('OPEN', 'COMPLETING')", runs);
             Optional<Run> latestPublished = latestRun(source, "r.status = 'PUBLISHED'", runs);
             Optional<Run> latestComplete = latestRun(source, "r.status = 'PUBLISHED' AND r.outcome = 'COMPLETE'", runs);
             Optional<Run> binding = latestRun(source, "r.status = 'PUBLISHED' AND r.source_identity IS NOT NULL", runs);
@@ -420,21 +442,21 @@ public final class JdbcCurrentStateProjection implements CurrentStateProjection 
             Object[] confirmationArgs = confirmation.map(c -> new Object[] {utc(c.receivedAt()), c.runId()}).orElse(new Object[0]);
             Optional<Run> conflict = latestRun(source, "r.status = 'REJECTED' AND r.close_reason IN "
                     + "('SOURCE_IDENTITY_MISMATCH', 'SOURCE_IDENTITY_CHANGED')" + sinceConfirmation, runs, confirmationArgs);
-            long closedSinceConfirmation = count(source, "r.status <> 'OPEN'" + sinceConfirmation, confirmationArgs);
-            boolean rejections = count(source, "r.status = 'REJECTED'") > 0;
-            long unsuccessful = count(source, "r.status NOT IN ('OPEN', 'PUBLISHED')"
+            long closedSinceConfirmation = count(source, "r.status NOT IN ('OPEN', 'COMPLETING')" + sinceConfirmation, confirmationArgs);
+            // Only a refusal of the identity is evidence about it; a run is refused for other reasons too (V8).
+            boolean identityRejections = count(source, "r.status = 'REJECTED' AND r.close_reason IN "
+                    + "('SOURCE_IDENTITY_MISMATCH', 'SOURCE_IDENTITY_CHANGED', 'SOURCE_IDENTITY_ABSENT')") > 0;
+            long unsuccessful = count(source, "r.status NOT IN ('OPEN', 'COMPLETING', 'PUBLISHED')"
                     + (latestPublished.isPresent() ? " AND r.received_at >= ? AND r.run_id <> ?" : ""),
                     latestPublished.map(p -> new Object[] {utc(p.receivedAt()), p.runId()}).orElse(new Object[0]));
-            boolean ambiguous = !query("SELECT 1 FROM observation_run r WHERE r.source_system = ? AND r.status <> 'OPEN' "
+            boolean ambiguous = !query("SELECT 1 FROM observation_run r WHERE r.source_system = ? AND r.status NOT IN ('OPEN', 'COMPLETING') "
                     + "GROUP BY r.received_at, r.closed_at HAVING count(*) > 1 LIMIT 1", s -> set(s, 1, source),
                     r -> r.getInt(1)).isEmpty();
 
-            Map<EntryKey, Coverage> covering = entries(source, "r.status IN ('PUBLISHED', 'FAILED')", runs);
-            Map<EntryKey, Coverage> positive = entries(source, "r.status = 'PUBLISHED' AND c.status IN ('COMPLETE', 'PARTIAL')",
-                    runs);
-            Map<EntryKey, Coverage> candidate = entries(source, "r.status = 'PUBLISHED' AND c.status = 'COMPLETE' "
-                    + "AND r.outcome = 'COMPLETE' AND r.mode = 'FULL' AND c.consistency IS NOT NULL "
-                    + "AND c.consistency <> 'FUZZY'", runs);
+            List<Map<EntryKey, Coverage>> latestCoverage = latestCoverage(source, runs);
+            Map<EntryKey, Coverage> covering = latestCoverage.get(0);
+            Map<EntryKey, Coverage> positive = latestCoverage.get(1);
+            Map<EntryKey, Coverage> candidate = latestCoverage.get(2);
             Map<EntryKey, Run> requested = requestedWithoutCoverage(source, runs);
             Map<EntryKey, Set<UUID>> tied = tiedAtLatest(source, covering);
             Set<EntryKey> keys = new TreeSet<>(covering.keySet());
@@ -455,7 +477,7 @@ public final class JdbcCurrentStateProjection implements CurrentStateProjection 
                     ConnectorTypeRules.of(type).consistencyScope(), ConnectorTypeRules.of(type).limitations(),
                     openRunIdleLimit);
             return new Source(source, configuration, recent, truncated, open, latestClosed, latestPublished, latestComplete,
-                    confirmation, binding, new IdentityEvidence(conflict, closedSinceConfirmation, rejections), unsuccessful,
+                    confirmation, binding, new IdentityEvidence(conflict, closedSinceConfirmation, identityRejections), unsuccessful,
                     ambiguous, entries, defaults);
         }
 
@@ -493,10 +515,27 @@ public final class JdbcCurrentStateProjection implements CurrentStateProjection 
 
         /** The latest run (in the order of attempts) matching a fixed condition; {@code args} bind its parameters. */
         private Optional<Run> latestRun(String source, String condition, Map<UUID, Run> runs, Object... args) {
-            List<Run> found = query("SELECT " + RUN_COLUMNS + " FROM observation_run r WHERE r.source_system = ? AND "
-                    + condition + " ORDER BY " + NEWEST_FIRST + " LIMIT 1", s -> bindAll(s, source, args),
-                    r -> run(r, 1, runs));
-            return found.stream().findFirst();
+            return newest(source, condition, 1, runs, args).stream().findFirst();
+        }
+
+        /**
+         * The newest runs matching a fixed condition. A source keeps every run it ever had, and the boundary of a run is long: so
+         * the runs are chosen first, by what the order needs, and only those are read.
+         */
+        private List<Run> newest(String source, String condition, int limit, Map<UUID, Run> runs, Object... args) {
+            List<UUID> ids = query("SELECT r.run_id FROM observation_run r WHERE r.source_system = ? AND " + condition
+                    + " ORDER BY " + NEWEST_FIRST + " LIMIT " + limit, s -> bindAll(s, source, args), r -> r.getObject(1, UUID.class));
+            read(ids, runs);
+            return ids.stream().map(runs::get).toList();
+        }
+
+        /** Reads the runs that {@code runs} does not have yet, each once. */
+        private void read(Collection<UUID> wanted, Map<UUID, Run> runs) {
+            UUID[] missing = wanted.stream().filter(id -> !runs.containsKey(id)).distinct().toArray(UUID[]::new);
+            if (missing.length > 0) {
+                query("SELECT " + RUN_COLUMNS + " FROM observation_run r WHERE r.run_id = ANY (?)",
+                        s -> s.setArray(1, c.createArrayOf("uuid", missing)), r -> run(r, 1, runs));
+            }
         }
 
         /** The number of runs of the source matching a fixed condition. */
@@ -511,28 +550,30 @@ public final class JdbcCurrentStateProjection implements CurrentStateProjection 
          * decoded again as for every run, and an entry counts only if the decoded boundary requests it.
          */
         private Map<EntryKey, Run> requestedWithoutCoverage(String source, Map<UUID, Run> runs) {
-            Map<EntryKey, Run> result = new HashMap<>();
-            query("SELECT DISTINCT ON (p.value->>'partition', t.value->>'kind', t.value->>'type') p.value->>'partition', "
-                    + "t.value->>'kind', t.value->>'type', " + RUN_COLUMNS + " FROM observation_run r "
+            record Latest(String partition, String kind, String type, UUID run) {
+            }
+            List<Latest> latest = query("WITH runs AS MATERIALIZED (SELECT r.run_id, r.boundary, "
+                    + "row_number() OVER (ORDER BY " + NEWEST_FIRST + ") AS n FROM observation_run r "
+                    + "WHERE r.source_system = ? AND r.status IN ('REJECTED', 'ABANDONED') AND r.boundary IS NOT NULL "
+                    + "AND jsonb_typeof(r.boundary->'partitions') = 'array') "
+                    + "SELECT l.partition, l.kind, l.type, r.run_id FROM (SELECT p.value->>'partition' AS partition, "
+                    + "t.value->>'kind' AS kind, t.value->>'type' AS type, min(r.n) AS n FROM runs r "
                     + "CROSS JOIN LATERAL jsonb_array_elements(r.boundary->'partitions') p "
                     + "CROSS JOIN LATERAL jsonb_array_elements(p.value->'types') t "
-                    + "WHERE r.source_system = ? AND r.status IN ('REJECTED', 'ABANDONED') AND r.boundary IS NOT NULL "
-                    + "AND jsonb_typeof(r.boundary->'partitions') = 'array' AND jsonb_typeof(p.value->'types') = 'array' "
-                    + "ORDER BY p.value->>'partition', t.value->>'kind', t.value->>'type', " + NEWEST_FIRST,
-                    s -> set(s, 1, source), r -> {
-                        String kind = r.getString(2);
-                        if (r.getString(1) == null || r.getString(3) == null
-                                || !("object".equals(kind) || "relationship".equals(kind))) {
-                            return null;
-                        }
-                        EntryKey key = new EntryKey(r.getString(1), kind.equals("object") ? Kind.OBJECT : Kind.RELATIONSHIP,
-                                r.getString(3));
-                        Run run = run(r, 4, runs);
-                        if (run.hasBoundary() && run.requested().contains(key)) {
-                            result.put(key, run);
-                        }
-                        return null;
-                    });
+                    + "WHERE jsonb_typeof(p.value->'types') = 'array' GROUP BY 1, 2, 3) l JOIN runs r ON r.n = l.n",
+                    s -> set(s, 1, source), r -> new Latest(r.getString(1), r.getString(2), r.getString(3), r.getObject(4, UUID.class)));
+            read(latest.stream().map(Latest::run).toList(), runs);
+            Map<EntryKey, Run> result = new HashMap<>();
+            for (Latest l : latest) {
+                if (l.partition() == null || l.type() == null || !("object".equals(l.kind()) || "relationship".equals(l.kind()))) {
+                    continue;
+                }
+                EntryKey key = new EntryKey(l.partition(), l.kind().equals("object") ? Kind.OBJECT : Kind.RELATIONSHIP, l.type());
+                Run run = runs.get(l.run());
+                if (run.hasBoundary() && run.requested().contains(key)) {
+                    result.put(key, run);
+                }
+            }
             return result;
         }
 
@@ -550,20 +591,15 @@ public final class JdbcCurrentStateProjection implements CurrentStateProjection 
          */
         private Map<EntryKey, Set<UUID>> tiedAtLatest(String source, Map<EntryKey, Coverage> covering) {
             Map<EntryKey, Set<UUID>> result = new HashMap<>();
-            query("SELECT c.partition, c.kind, c.observed_type, r.run_id, r.received_at, r.closed_at "
-                    + "FROM observation_coverage c JOIN observation_run r ON r.run_id = c.run_id "
-                    + "WHERE r.source_system = ? AND r.status IN ('PUBLISHED', 'FAILED') "
-                    + "AND (c.partition, c.kind, c.observed_type, r.received_at, r.closed_at) IN ("
-                    + "SELECT c2.partition, c2.kind, c2.observed_type, r2.received_at, r2.closed_at "
-                    + "FROM observation_coverage c2 JOIN observation_run r2 ON r2.run_id = c2.run_id "
-                    + "WHERE r2.source_system = ? AND r2.status IN ('PUBLISHED', 'FAILED') "
-                    + "GROUP BY 1, 2, 3, 4, 5 HAVING count(*) > 1)",
-                    s -> {
-                        set(s, 1, source);
-                        set(s, 2, source);
-                    }, r -> {
-                        EntryKey key = new EntryKey(r.getString(1), r.getString(2).equals("object") ? Kind.OBJECT
-                                : Kind.RELATIONSHIP, r.getString(3));
+            // Two runs of one instant are rare: they are looked for first, and only their coverage is read.
+            query("WITH tied AS MATERIALIZED (SELECT * FROM (SELECT r.run_id, r.received_at, r.closed_at, "
+                    + "count(*) OVER (PARTITION BY r.received_at, r.closed_at) AS runs FROM observation_run r "
+                    + "WHERE r.source_system = ? AND r.status IN ('PUBLISHED', 'FAILED') AND r.closed_at IS NOT NULL) t WHERE t.runs > 1) "
+                    + "SELECT * FROM (SELECT c.partition, c.kind, c.observed_type, t.run_id, t.received_at, t.closed_at, "
+                    + "count(*) OVER (PARTITION BY c.partition, c.kind, c.observed_type, t.received_at, t.closed_at) AS runs "
+                    + "FROM tied t JOIN observation_coverage c ON c.run_id = t.run_id WHERE c.partition IS NOT NULL) e WHERE e.runs > 1",
+                    s -> set(s, 1, source), r -> {
+                        EntryKey key = entryKey(r, 1);
                         Coverage latest = covering.get(key);
                         if (latest != null && latest.run().receivedAt().equals(instant(r, 5))
                                 && latest.run().closedAt().equals(instant(r, 6))) {
@@ -575,19 +611,33 @@ public final class JdbcCurrentStateProjection implements CurrentStateProjection 
             return result;
         }
 
-        /** Per entry, the coverage of the latest run that matches {@code condition}. */
-        private Map<EntryKey, Coverage> entries(String source, String condition, Map<UUID, Run> runs) {
-            Map<EntryKey, Coverage> result = new LinkedHashMap<>();
-            query("SELECT DISTINCT ON (c.partition, c.kind, c.observed_type) c.partition, c.kind, c.observed_type, c.status, "
-                    + "c.consistency, " + RUN_COLUMNS + " FROM observation_coverage c "
-                    + "JOIN observation_run r ON r.run_id = c.run_id WHERE r.source_system = ? AND " + condition
-                    + " ORDER BY c.partition, c.kind, c.observed_type, " + NEWEST_FIRST,
-                    s -> set(s, 1, source), r -> {
-                        EntryKey key = new EntryKey(r.getString(1), r.getString(2).equals("object") ? Kind.OBJECT
-                                : Kind.RELATIONSHIP, r.getString(3));
-                        result.put(key, new Coverage(run(r, 6, runs), r.getString(4), r.getString(5)));
-                        return null;
-                    });
+        /**
+         * Per entry, its coverage by the latest run that covered it, by the latest that observed something of it, and by the latest
+         * that can say what is absent. The query looks at the coverage of every run of the source once, without sorting it. The
+         * runs that are the latest of some entry are read afterwards.
+         */
+        private List<Map<EntryKey, Coverage>> latestCoverage(String source, Map<UUID, Run> runs) {
+            record Latest(int which, EntryKey key, UUID run, String status, String consistency) {
+            }
+            List<Latest> latest = query("WITH runs AS MATERIALIZED (SELECT r.run_id, r.status, r.outcome, r.mode, "
+                    + "row_number() OVER (ORDER BY " + NEWEST_FIRST + ") AS n FROM observation_run r "
+                    + "WHERE r.source_system = ? AND r.status IN ('PUBLISHED', 'FAILED')), "
+                    + "latest AS MATERIALIZED (SELECT c.partition, c.kind, c.observed_type, min(r.n) AS covering, "
+                    + "min(r.n) FILTER (WHERE r.status = 'PUBLISHED' AND c.status IN ('COMPLETE', 'PARTIAL')) AS positive, "
+                    + "min(r.n) FILTER (WHERE r.status = 'PUBLISHED' AND c.status = 'COMPLETE' AND r.outcome = 'COMPLETE' "
+                    + "AND r.mode = 'FULL' AND c.consistency <> 'FUZZY') AS candidate "
+                    + "FROM runs r JOIN observation_coverage c ON c.run_id = r.run_id GROUP BY c.partition, c.kind, c.observed_type) "
+                    + "SELECT w.which, l.partition, l.kind, l.observed_type, r.run_id, x.status, x.consistency FROM latest l "
+                    + "CROSS JOIN LATERAL (VALUES (0, l.covering), (1, l.positive), (2, l.candidate)) w(which, n) "
+                    // Coverage of before V3 has no partition. Each half finds one row at most, by the unique key.
+                    + "JOIN runs r ON r.n = w.n CROSS JOIN LATERAL (SELECT c.status, c.consistency FROM observation_coverage c "
+                    + "WHERE c.run_id = r.run_id AND c.partition = l.partition AND c.observed_type = l.observed_type "
+                    + "UNION ALL SELECT c.status, c.consistency FROM observation_coverage c "
+                    + "WHERE l.partition IS NULL AND c.run_id = r.run_id AND c.partition IS NULL AND c.observed_type = l.observed_type) x",
+                    s -> set(s, 1, source), r -> new Latest(r.getInt(1), entryKey(r, 2), r.getObject(5, UUID.class), r.getString(6), r.getString(7)));
+            read(latest.stream().map(Latest::run).toList(), runs);
+            List<Map<EntryKey, Coverage>> result = List.of(new HashMap<>(), new HashMap<>(), new HashMap<>());
+            latest.forEach(l -> result.get(l.which()).put(l.key(), new Coverage(runs.get(l.run()), l.status(), l.consistency())));
             return result;
         }
 
@@ -656,13 +706,18 @@ public final class JdbcCurrentStateProjection implements CurrentStateProjection 
         Run run = new Run(id, r.getString(i + 1), r.getString(i + 2), r.getString(i + 3), r.getString(i + 4),
                 r.getString(i + 5), r.getString(i + 6), hasBoundary, requested, r.getString(i + 8), r.getString(i + 9),
                 r.getString(i + 10), r.getString(i + 11), r.getString(i + 12), instant(r, i + 13), instant(r, i + 14),
-                instant(r, i + 15), instant(r, i + 16), instant(r, i + 17));
+                instant(r, i + 15), instant(r, i + 16), instant(r, i + 17), r.getString(i + 18));
         cache.put(id, run);
         return run;
     }
 
     private static EntryKey entryKey(Partition partition, ObservedType type) {
         return new EntryKey(partition.value(), type instanceof ObjectType ? Kind.OBJECT : Kind.RELATIONSHIP, type.value());
+    }
+
+    /** The key whose partition, kind and type are the columns from {@code i}. */
+    private static EntryKey entryKey(ResultSet r, int i) throws SQLException {
+        return new EntryKey(r.getString(i), r.getString(i + 1).equals("object") ? Kind.OBJECT : Kind.RELATIONSHIP, r.getString(i + 2));
     }
 
     private static ObjectRecord objectRecord(ResultSet r) throws SQLException {
@@ -676,7 +731,7 @@ public final class JdbcCurrentStateProjection implements CurrentStateProjection 
     /** The ITEM_RUNS columns from {@code i} (after connector instance and type). */
     private static ItemRuns itemRuns(ResultSet r, int i) throws SQLException {
         return new ItemRuns(instant(r, i), instant(r, i + 1), r.getString(i + 2), r.getString(i + 3), instant(r, i + 4),
-                instant(r, i + 5));
+                instant(r, i + 5), r.getString(i + 6));
     }
 
     private static OffsetDateTime utc(Instant t) {

@@ -1,0 +1,81 @@
+{
+  "format" : "access-evaluation/1",
+  "question" : {
+    "format" : "access-question/1",
+    "domain" : "active-directory-membership",
+    "source" : "directory-5-25cqd",
+    "subject" : {
+      "kind" : "account",
+      "type" : "ad.user",
+      "nativeId" : "7e0d7f8a-5d96-324f-bcc8-40f31bce72b2"
+    },
+    "request" : {
+      "action" : "member",
+      "type" : "ad.group",
+      "nativeId" : "50c9b5e7-cf3a-331e-a31c-43f9a14c781b"
+    },
+    "hypotheses" : { }
+  },
+  "layer" : "L1",
+  "outcome" : "CONFIRMED",
+  "currency" : "CONTEMPORARY",
+  "definitive" : true,
+  "conditionalOn" : [ ],
+  "reasons" : [ ],
+  "path" : [ {
+    "kind" : "MEMBERSHIP",
+    "name" : "ad.member-of",
+    "from" : {
+      "source" : "directory-5-25cqd",
+      "type" : "ad.user",
+      "nativeId" : "7e0d7f8a-5d96-324f-bcc8-40f31bce72b2"
+    },
+    "to" : {
+      "source" : "directory-5-25cqd",
+      "type" : "ad.group",
+      "nativeId" : "f894427c-c1c5-31f7-9da4-9605ef8b112f"
+    },
+    "applicability" : "CONTEMPORARY",
+    "findings" : [ ],
+    "run" : "9edd1e18-bd8d-452e-8098-473e6d80509c",
+    "observation" : "c9c94e3f-9357-499d-88ab-04c6def531df"
+  }, {
+    "kind" : "MEMBERSHIP",
+    "name" : "ad.member-of",
+    "from" : {
+      "source" : "directory-5-25cqd",
+      "type" : "ad.group",
+      "nativeId" : "f894427c-c1c5-31f7-9da4-9605ef8b112f"
+    },
+    "to" : {
+      "source" : "directory-5-25cqd",
+      "type" : "ad.group",
+      "nativeId" : "50c9b5e7-cf3a-331e-a31c-43f9a14c781b"
+    },
+    "applicability" : "CONTEMPORARY",
+    "findings" : [ ],
+    "run" : "9edd1e18-bd8d-452e-8098-473e6d80509c",
+    "observation" : "5d424d41-549c-4166-bd62-adb6d139c67e"
+  } ],
+  "provenance" : {
+    "evaluatedAt" : "2026-12-23T21:50:12.009745136Z",
+    "configurationDigest" : "83d3f5f5607c88b576755a97058170ab",
+    "epochs" : {
+      "directory-5-25cqd" : "ea927ed2d2ad0cf9cba17790acd4c861"
+    },
+    "evaluator" : "active-directory-membership",
+    "evaluatorVersion" : "2",
+    "domain" : {
+      "member-lists" : "proven readable by the connector, version 0.2.0 or later",
+      "membership" : "stored values of member and primaryGroupID"
+    },
+    "assumptions" : { }
+  },
+  "digests" : {
+    "question" : "344450897162f02bd20057ffbb37cb0487a61fa1ed574394bc53d8e8dc557b01",
+    "semantic" : "6fc3678318c679721eeb893185a9c23ec988f92e60bc18e19956b31ba46d8546",
+    "content" : "bac315a9d2992b1b74b14ec61d84375192b1404edfa1bb9101f95ff4646c7d51",
+    "context" : "6fa19f7b67c605879747d4fb988760c295aae7af0cbac51277147c3322da1e34"
+  },
+  "limits" : [ "layer L1 only: the membership the directory stores, not the token of a logon and not access to anything", "one domain: members and groups of other domains, trusts and SID history are not evaluated", "what a connector before 0.2.0 read decides nothing: evidence-from-superseded-connector until a later one has completed a discovery", "a disabled account is still a member", "groups that nobody maintains, such as Authenticated Users, are not evaluated", "a person has an answer only through a trusted binding, and today only the synthetic laboratory has one: no real person can be asked about", "a question about a person is answered for the one associated account: another account of the same person that nothing links to them is not known" ]
+}

@@ -1,0 +1,88 @@
+{
+  "format" : "access-evaluation/1",
+  "question" : {
+    "format" : "access-question/1",
+    "domain" : "kubernetes-rbac",
+    "source" : "k8s-a",
+    "subject" : {
+      "kind" : "user",
+      "name" : "alice"
+    },
+    "request" : {
+      "verb" : "get",
+      "apiGroup" : "",
+      "resource" : "pods",
+      "subresource" : null,
+      "namespace" : "a",
+      "name" : null,
+      "url" : null
+    },
+    "hypotheses" : {
+      "declaredGroups" : null
+    }
+  },
+  "layer" : "L1",
+  "outcome" : "POTENTIAL",
+  "currency" : "UNCERTAIN",
+  "definitive" : false,
+  "conditionalOn" : [ ],
+  "reasons" : [ {
+    "code" : "evidence-stale",
+    "detail" : "k8s-a/k8s.user/alice>k8s-a/k8s.resource-request/[\"\",\"pods\",\"\",\"a\",\"\"]"
+  } ],
+  "path" : [ {
+    "kind" : "DECLARATION",
+    "name" : "k8s.role-binding",
+    "from" : {
+      "source" : "k8s-a",
+      "type" : "k8s.user",
+      "nativeId" : "alice"
+    },
+    "to" : {
+      "source" : "k8s-a",
+      "type" : "k8s.resource-request",
+      "nativeId" : "[\"\",\"pods\",\"\",\"a\",\"\"]"
+    },
+    "applicability" : "UNCERTAIN",
+    "findings" : [ "evidence-stale" ],
+    "run" : "a2b0cfae-96be-481b-bbaa-68df9675d0b7",
+    "observation" : "374bc55c-c9a8-4a4b-a68c-7e4277ca05f0"
+  } ],
+  "residualConditions" : [ {
+    "code" : "may-create",
+    "detail" : "pods"
+  } ],
+  "directAccess" : {
+    "outcome" : "DENIED",
+    "currency" : "UNCERTAIN",
+    "definitive" : false,
+    "conditionalOn" : [ ],
+    "reasons" : [ {
+      "code" : "coverage-not-fresh",
+      "detail" : "k8s-a/cluster/k8s.cluster-role"
+    } ],
+    "evaluator" : "kubernetes-rbac",
+    "evaluatorVersion" : "1",
+    "contentDigest" : "a6421f1674abd2ff7803930506d194f3dcdcb2e3b37f905fc80115d2c6085fc4"
+  },
+  "provenance" : {
+    "evaluatedAt" : "2026-12-23T10:00:00Z",
+    "configurationDigest" : "cfg",
+    "epochs" : {
+      "k8s-a" : "e1"
+    },
+    "evaluator" : "kubernetes-rbac",
+    "evaluatorVersion" : "1",
+    "domain" : {
+      "authorizers" : "Node,RBAC"
+    },
+    "assumptions" : { }
+  },
+  "digests" : {
+    "question" : "241e63cc00af6f5bb0a8015b6fb9a0f093684b6969a0de7552e80313ed6d38af",
+    "semantic" : "4d8cfc894d0c39bb726475d2aaa04c71e9e068191b2fb28e1c2dbc8f9a0adee9",
+    "content" : "ccb2d6730bdfa175c4196e82d5870c3f3fea011c3713c2cdb7d3b216aff29e92",
+    "context" : "2530b66ada36dc25f231643c3cb1016a77edf00d57a9ce939896ff429a966cbb"
+  },
+  "limits" : [ "layer L1 only: what the RBAC objects grant, not whether the subject can log in or reach the API server", "clusters whose authorizers are Node,RBAC: webhooks, ABAC and other authorizers are not evaluated", "admission control and object validation are not evaluated: a granted request can still be refused", "whether a resource that is not part of Kubernetes itself is namespaced is not known: an answer that depends on it says so", "a ServiceAccount is assumed to authenticate with its own tokens: a client certificate with its name can carry other groups", "the groups of a user are not observed; a declared group is a hypothesis of the query and not a fact", "roles, bindings, rules and subjects are read in separate lists: no decided answer is contemporary", "another identity is looked for in one step only, which gives POTENTIAL: running a pod as a ServiceAccount that has the access, or impersonating it; other ways and longer chains are not evaluated, and a DENIED names them", "POTENTIAL says that the permissions allow the step, not that it was made or would succeed; whether the access exists already is in directAccess" ]
+}

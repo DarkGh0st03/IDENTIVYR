@@ -1,0 +1,177 @@
+{
+  "format" : "inverse-access-evaluation/1",
+  "question" : {
+    "format" : "inverse-access-question/1",
+    "domain" : "active-directory-membership",
+    "source" : "directory-old-8-8mmy4",
+    "request" : {
+      "action" : "member",
+      "type" : "ad.group",
+      "nativeId" : "f894427c-c1c5-31f7-9da4-9605ef8b112f"
+    }
+  },
+  "layer" : "L1",
+  "subjectSet" : {
+    "enumerable" : false,
+    "notice" : "subject-set-not-enumerable",
+    "reasons" : [ {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "directory-old-8-8mmy4/subtree:ou=corp/ad.group"
+    }, {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "directory-old-8-8mmy4/subtree:ou=corp/ad.member-of"
+    }, {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "directory-old-8-8mmy4/subtree:ou=corp/ad.user"
+    }, {
+      "code" : "coverage-not-reported",
+      "detail" : "directory-old-8-8mmy4/subtree:ou=corp/ad.computer"
+    }, {
+      "code" : "evidence-from-superseded-connector",
+      "detail" : "directory-old-8-8mmy4/subtree:ou=corp/ad.group"
+    }, {
+      "code" : "evidence-from-superseded-connector",
+      "detail" : "directory-old-8-8mmy4/subtree:ou=corp/ad.member-of"
+    }, {
+      "code" : "evidence-from-superseded-connector",
+      "detail" : "directory-old-8-8mmy4/subtree:ou=corp/ad.user"
+    }, {
+      "code" : "primary-group-not-observed",
+      "detail" : "ad.user/unlisted"
+    } ]
+  },
+  "counts" : {
+    "candidates" : 4,
+    "CONFIRMED" : 0,
+    "POTENTIAL" : 0,
+    "UNKNOWN" : 4,
+    "DENIED" : 0,
+    "NOT_EVALUATED" : 0
+  },
+  "deniedReasons" : { },
+  "confirmed" : [ ],
+  "potential" : [ ],
+  "unknown" : [ {
+    "subject" : {
+      "source" : "directory-old-8-8mmy4",
+      "type" : "ad.group",
+      "nativeId" : "50c9b5e7-cf3a-331e-a31c-43f9a14c781b"
+    },
+    "askedAs" : null,
+    "notes" : [ ],
+    "currency" : null,
+    "definitive" : false,
+    "conditionalOn" : [ ],
+    "reasons" : [ {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "directory-old-8-8mmy4/subtree:ou=corp/ad.group"
+    }, {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "directory-old-8-8mmy4/subtree:ou=corp/ad.member-of"
+    }, {
+      "code" : "evidence-from-superseded-connector",
+      "detail" : "directory-old-8-8mmy4/subtree:ou=corp/ad.group"
+    }, {
+      "code" : "evidence-from-superseded-connector",
+      "detail" : "directory-old-8-8mmy4/subtree:ou=corp/ad.member-of"
+    } ],
+    "residualConditions" : [ ]
+  }, {
+    "subject" : {
+      "source" : "directory-old-8-8mmy4",
+      "type" : "ad.group",
+      "nativeId" : "88150d7d-1739-3010-ba62-22de68bfafb5"
+    },
+    "askedAs" : null,
+    "notes" : [ ],
+    "currency" : null,
+    "definitive" : false,
+    "conditionalOn" : [ ],
+    "reasons" : [ {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "directory-old-8-8mmy4/subtree:ou=corp/ad.group"
+    }, {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "directory-old-8-8mmy4/subtree:ou=corp/ad.member-of"
+    }, {
+      "code" : "evidence-from-superseded-connector",
+      "detail" : "directory-old-8-8mmy4/subtree:ou=corp/ad.group"
+    }, {
+      "code" : "evidence-from-superseded-connector",
+      "detail" : "directory-old-8-8mmy4/subtree:ou=corp/ad.member-of"
+    } ],
+    "residualConditions" : [ ]
+  }, {
+    "subject" : {
+      "source" : "directory-old-8-8mmy4",
+      "type" : "ad.group",
+      "nativeId" : "f894427c-c1c5-31f7-9da4-9605ef8b112f"
+    },
+    "askedAs" : null,
+    "notes" : [ ],
+    "currency" : null,
+    "definitive" : false,
+    "conditionalOn" : [ ],
+    "reasons" : [ {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "directory-old-8-8mmy4/subtree:ou=corp/ad.group"
+    }, {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "directory-old-8-8mmy4/subtree:ou=corp/ad.member-of"
+    }, {
+      "code" : "evidence-from-superseded-connector",
+      "detail" : "directory-old-8-8mmy4/subtree:ou=corp/ad.group"
+    }, {
+      "code" : "evidence-from-superseded-connector",
+      "detail" : "directory-old-8-8mmy4/subtree:ou=corp/ad.member-of"
+    } ],
+    "residualConditions" : [ ]
+  }, {
+    "subject" : {
+      "source" : "directory-old-8-8mmy4",
+      "type" : "ad.user",
+      "nativeId" : "9180b4da-3f0c-3e80-975f-ad685f7f134e"
+    },
+    "askedAs" : null,
+    "notes" : [ ],
+    "currency" : null,
+    "definitive" : false,
+    "conditionalOn" : [ ],
+    "reasons" : [ {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "directory-old-8-8mmy4/subtree:ou=corp/ad.group"
+    }, {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "directory-old-8-8mmy4/subtree:ou=corp/ad.member-of"
+    }, {
+      "code" : "evidence-from-superseded-connector",
+      "detail" : "ad.primary-group/9180b4da-3f0c-3e80-975f-ad685f7f134e>88150d7d-1739-3010-ba62-22de68bfafb5"
+    }, {
+      "code" : "evidence-from-superseded-connector",
+      "detail" : "directory-old-8-8mmy4/subtree:ou=corp/ad.group"
+    }, {
+      "code" : "evidence-from-superseded-connector",
+      "detail" : "directory-old-8-8mmy4/subtree:ou=corp/ad.member-of"
+    } ],
+    "residualConditions" : [ ]
+  } ],
+  "notEvaluated" : [ ],
+  "provenance" : {
+    "evaluatedAt" : "2026-12-23T21:50:19.626308947Z",
+    "configurationDigest" : "83d3f5f5607c88b576755a97058170ab",
+    "epochs" : {
+      "directory-old-8-8mmy4" : "2d7ca2e6d1994d90bc5290d22242c516"
+    },
+    "evaluator" : "active-directory-membership",
+    "evaluatorVersion" : "2",
+    "domain" : {
+      "member-lists" : "proven readable by the connector, version 0.2.0 or later",
+      "membership" : "stored values of member and primaryGroupID"
+    },
+    "assumptions" : { }
+  },
+  "digests" : {
+    "question" : "d1952edd8c54fc459e7e0cf9d22934dfb10a6f6f3480b4ac54aa533efd8275f1"
+  },
+  "limits" : [ "a list says nothing about a subject that is not in it: subjectSet says whether there can be one", "subjects are those the source names: a group is one subject, and no subject is matched to a person", "denied subjects are counted, not listed", "nothing is known about the subjects in notEvaluated: the work of one question is bounded", "POTENTIAL is not evaluated: that list is empty whatever a subject could give itself", "layer L1 only: the membership the directory stores, not the token of a logon and not access to anything", "one domain: members and groups of other domains, trusts and SID history are not evaluated", "what a connector before 0.2.0 read decides nothing: evidence-from-superseded-connector until a later one has completed a discovery", "a disabled account is still a member", "groups that nobody maintains, such as Authenticated Users, are not evaluated", "a person has an answer only through a trusted binding, and today only the synthetic laboratory has one: no real person can be asked about", "a question about a person is answered for the one associated account: another account of the same person that nothing links to them is not known" ]
+}

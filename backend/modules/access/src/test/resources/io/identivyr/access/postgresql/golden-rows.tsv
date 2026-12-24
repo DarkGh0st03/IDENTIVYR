@@ -1,0 +1,25 @@
+# Written by privileges.sh rows-golden: the cases of golden-rows.tsv, run again by the role itself on PostgreSQL 16, 17, 18, 19. Do not edit.
+# id	topic	role	relation	answer	what
+Q01	composite	u_direct	s.plain	rows	login, schema, table
+Q02	composite	u_none	s.plain	denied	no privilege on the table
+Q03	composite	u_none	h.t	denied	the table is granted, its schema is not (P43)
+Q04	composite	u_usage	h.t	rows	both are
+Q05	login	u_nologin	s.plain	no-login	NOLOGIN, although the privilege exists
+Q06	login	u_zero	s.plain	no-login	CONNECTION LIMIT 0
+Q07	login	u_expired	s.plain	rows	VALID UNTIL concerns passwords, and none is used here
+Q08	rls	u_none	s.rls	zero	a policy exists, for another role: default deny
+Q09	rls	u_pol	s.rls	some	the policy applies: how many rows depends on its expression
+Q10	rls	u_byp	s.rls	rows	BYPASSRLS
+Q11	rls	u_in_byp	s.rls	zero	BYPASSRLS is not inherited
+Q12	rls	u_member_owner	s.rls	rows	a member of the owner is not subject to the policies
+Q13	rls	u_member_owner	s.forced	zero	FORCE: the owner is
+Q14	rls	u_none	s.restr	zero	only a restrictive policy: no permissive one, no row
+Q15	rls	u_none	s.wrongcmd	zero	the policy is for UPDATE
+Q16	rls	u_readall	s.rls	zero	pg_read_all_data does not bypass policies
+Q17	rls	u_super	s.forced	rows	a superuser always does
+Q18	partition	u_direct	s.parent	rows	through the parent, although P52 is false
+Q19	view	u_direct	s.v	allowed	the view reads with the rights of its owner
+Q20	view	u_direct	s.vi	denied	security_invoker: with the rights of the caller. The connector does not record the option
+Q21	composite	u_member_owner	s.dflt	allowed	owner by membership
+Q22	columns	u_col	s.cols	rows	every column granted, two by name and one to PUBLIC: SELECT * works without a table grant (P39). Expected 'denied' before the server was asked: the expectation was wrong
+Q23	columns	u_none	s.cols	denied	one column of three

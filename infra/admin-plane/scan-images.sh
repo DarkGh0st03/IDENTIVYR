@@ -2,7 +2,7 @@
 # Vulnerability scan of the lab container images (ADR-033, review item R05; M1.2 adds the Kind node image;
 # M1.3 adds the read plane's runtime image and the locally built Samba AD DC image).
 #
-# Scans every digest-pinned image in compose.yaml, the runtime images in infra/read-plane/images.env and
+# Scans every image in compose.yaml (pinned by digest, or built here), the runtime images in infra/read-plane/images.env and
 # the images built from this repository (built-images.env), both gated like the Compose images, and the
 # lab images pinned in infra/kubernetes-lab/versions.env, with Trivy, OS packages and language
 # packages (for example the Java libraries inside Keycloak):
@@ -46,6 +46,8 @@
 # gate scan, the check that both scans are of the same image and platform, the reconciliation or the lab gate check is OPERATIONAL: an ::error:: annotation and a
 # failing job, for every image, report-only or not. It is never downgraded to a warning.
 #
+# Every run downloads the vulnerability database again and prints its date. If that fails, nothing is scanned.
+#
 # Usage: scan-images.sh <trivy-binary> <report-directory>
 set -euo pipefail
 export TRIVY_DISABLE_VEX_NOTICE=true
@@ -66,11 +68,19 @@ mapfile -t images < <(grep -E '^\s*image:\s*\S+@sha256:[0-9a-f]{64}\s*$' "$here/
 # Several services may share one image (the admin PostgreSQL and platform-db do): scan each once.
 pinned_lines="$(grep -cE '^\s*image:\s*\S+@sha256:[0-9a-f]{64}\s*$' "$here/compose.yaml")"
 total_images="$(grep -cE '^\s*image:' "$here/compose.yaml")"
-if [ "${#images[@]}" -eq 0 ] || [ "$pinned_lines" -ne "$total_images" ]; then
-  echo "Every image in compose.yaml must be pinned by digest (found $pinned_lines pinned of $total_images)." >&2
+# A Compose image may also be one built here: then built-images.env names it exactly, and it is built, scanned
+# and gated below, with no exception possible.
+built_lines=0
+if [ -f "$here/built-images.env" ]; then
+  while read -r image; do
+    if grep -qxE '[A-Z_]+_IMAGE='"${image//./\\.}" "$here/built-images.env"; then built_lines=$((built_lines + 1)); fi
+  done < <(sed -nE 's/^\s*image:\s*(identivyr-[a-z0-9-]+:[a-z0-9.-]+)\s*$/\1/p' "$here/compose.yaml")
+fi
+if [ "${#images[@]}" -eq 0 ] || [ "$((pinned_lines + built_lines))" -ne "$total_images" ]; then
+  echo "Every image in compose.yaml must be pinned by digest or listed in built-images.env (found $pinned_lines pinned and $built_lines built of $total_images)." >&2
   exit 1
 fi
-echo "Images: ${#images[@]} distinct, used by $total_images service(s)"
+echo "Images: ${#images[@]} distinct pinned by digest, for $pinned_lines of $total_images service(s); $built_lines service(s) use an image built here"
 # Runtime images beside the targets, pinned by digest (read-plane/images.env; none at present: the read
 # plane's JRE image is built, see built-images.env). They are gated exactly like the Compose images:
 # failing gate, never report-only.
@@ -101,9 +111,15 @@ if [ -f "$built_env" ]; then
           echo "built-images.env: $key must name identivyr-<name>:<tag> with a ${key%_IMAGE}_CONTEXT holding a Dockerfile." >&2
           exit 1
         fi
-        rc=0; docker build -q -t "$value" "$here/../../$context" >/dev/null || rc=$?
+        rc=0
+        if [ "${IDV_LAB_PREBUILT_IMAGES:-}" = 1 ]; then
+          # tools/validation/cloud.sh built the same Dockerfile beforehand: the labs run that image, so it is the one gated.
+          docker image inspect "$value" >/dev/null || rc=$?
+        else
+          docker build -q -t "$value" "$here/../../$context" >/dev/null || rc=$?
+        fi
         if [ "$rc" -ne 0 ]; then
-          echo "::error title=Image scan operational failure::$value: docker build of $context failed (exit $rc). The image could not be scanned, so the job fails."
+          echo "::error title=Image scan operational failure::$value: docker build of $context failed, or its prebuilt image is missing (exit $rc). The image could not be scanned, so the job fails."
           exit 1
         fi
         built_images+=("$value")
@@ -140,6 +156,18 @@ if [ "$rc" -ne 0 ]; then
   exit 1
 fi
 
+# Trivy keeps a downloaded database for a day, and a day is enough to miss a fix published since. So the copy is
+# removed and downloaded again: without network nothing is scanned, and no older copy can take its place.
+database="$reports/vulnerability-database.json"
+rm -f "$database"
+rc=0
+{ "$trivy" clean --vuln-db && "$trivy" image --no-progress --download-db-only \
+    && "$trivy" --version --format json > "$database" && "${exceptions[@]}" database --report "$database"; } || rc=$?
+if [ "$rc" -ne 0 ]; then
+  echo "::error title=Image scan operational failure::the vulnerability database could not be downloaded, or it is not current (exit $rc). No image was scanned."
+  exit 1
+fi
+
 status=0
 operational_failures=0
 gated_findings=0
@@ -173,7 +201,7 @@ for image in "${images[@]}" "${lab_images[@]}"; do
   fi
 
   echo "::group::Full report: $image"
-  rc=0; "$trivy" image --quiet --scanners vuln --format json --output "$reports/$name.json" "$image" || rc=$?
+  rc=0; "$trivy" image --quiet --skip-db-update --scanners vuln --format json --output "$reports/$name.json" "$image" || rc=$?
   if [ "$rc" -ne 0 ]; then echo "::endgroup::"; operational "$image" "Trivy full scan" "$rc"; continue; fi
   rc=0; "${exceptions[@]}" summary --report "$reports/$name.json" || rc=$?
   if [ "$rc" -ne 0 ]; then echo "::endgroup::"; operational "$image" "report summary (validation of the JSON report)" "$rc"; continue; fi

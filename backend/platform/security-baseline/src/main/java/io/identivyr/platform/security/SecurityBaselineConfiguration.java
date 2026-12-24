@@ -34,6 +34,10 @@ public class SecurityBaselineConfiguration {
         http.authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.GET, PUBLIC_PROBE_PATHS).permitAll()
                         .anyRequest().denyAll())
+                // A refused request must leave no state behind. This chain denies everything but the probes and is
+                // stateless, so it holds no CSRF token; keeping CSRF on would only have the token repository open a
+                // session that the request never uses. Disabling it changes no behaviour the baseline relies on.
+                .csrf(AbstractHttpConfigurer::disable)
                 .httpBasic(AbstractHttpConfigurer::disable)
                 .formLogin(AbstractHttpConfigurer::disable)
                 .logout(AbstractHttpConfigurer::disable)

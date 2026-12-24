@@ -1,0 +1,39 @@
+{
+ "nothing": {},
+ "resource names are not recorded": {
+  "FALSE-CONFIRMATION": 14
+ },
+ "the empty resource name is dropped": {
+  "FALSE-CONFIRMATION": 2,
+  "FALSE-DENIAL": 3
+ },
+ "the core API group is dropped": {
+  "FALSE-DENIAL": 69,
+  "MISSED-CONFIRMATION": 16
+ },
+ "URLs are not recorded": {
+  "FALSE-DENIAL": 10,
+  "MISSED-CONFIRMATION": 5
+ },
+ "only the first verb is recorded": {
+  "FALSE-DENIAL": 33,
+  "MISSED-CONFIRMATION": 10
+ },
+ "only the first page of a list is read": {
+  "FALSE-DENIAL": 2,
+  "MISSED-CONFIRMATION": 1
+ },
+ "the namespace of a ServiceAccount is the one of its binding": {
+  "FALSE-CONFIRMATION": 2,
+  "FALSE-DENIAL": 6
+ },
+ "the kind of the role is recorded wrong": {
+  "FALSE-DENIAL": 83,
+  "MISSED-CONFIRMATION": 15
+ },
+ "the link to the role is wrong": {},
+ "groups are recorded as users": {
+  "FALSE-DENIAL": 44,
+  "MISSED-CONFIRMATION": 2
+ }
+}

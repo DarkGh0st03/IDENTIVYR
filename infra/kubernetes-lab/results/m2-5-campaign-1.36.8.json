@@ -1,0 +1,146 @@
+{
+ "server": "v1.36.8",
+ "evaluator": "kubernetes-rbac/1",
+ "seed": 20261224,
+ "samples": 1000,
+ "questions_per_sample": 100,
+ "invalid_samples": [
+  "20261224/55",
+  "20261224/58",
+  "20261224/64",
+  "20261224/70",
+  "20261224/75",
+  "20261224/92",
+  "20261224/101",
+  "20261224/120",
+  "20261224/130",
+  "20261224/147",
+  "20261224/194",
+  "20261224/205",
+  "20261224/208",
+  "20261224/216",
+  "20261224/243",
+  "20261224/266",
+  "20261224/279",
+  "20261224/285",
+  "20261224/299",
+  "20261224/316",
+  "20261224/353",
+  "20261224/379",
+  "20261224/399",
+  "20261224/409",
+  "20261224/436",
+  "20261224/439",
+  "20261224/485",
+  "20261224/487",
+  "20261224/491",
+  "20261224/498",
+  "20261224/534",
+  "20261224/576",
+  "20261224/616",
+  "20261224/647",
+  "20261224/678",
+  "20261224/704",
+  "20261224/745",
+  "20261224/762",
+  "20261224/763",
+  "20261224/788",
+  "20261224/823",
+  "20261224/829",
+  "20261224/830",
+  "20261224/910",
+  "20261224/915",
+  "20261224/918",
+  "20261224/956",
+  "20261224/962",
+  "20261224/989"
+ ],
+ "disturbed_samples": 49,
+ "disturbances_not_noticed": 0,
+ "generated_objects": 12073,
+ "asked": 95100,
+ "compared": 87955,
+ "distinct_questions": 27326,
+ "reviews": 106750,
+ "by_class": {
+  "decided": {
+   "agreement:confirmed": 7473,
+   "agreement:denied": 52735
+  },
+  "groups-unknown": {
+   "agreement:confirmed": 1074,
+   "unknown": 10478
+  },
+  "name-open": {
+   "agreement:confirmed": 529,
+   "agreement:denied": 4447,
+   "unknown": 122
+  },
+  "name-unseen": {
+   "agreement:confirmed": 57,
+   "agreement:denied": 611,
+   "unknown": 33
+  },
+  "no-request": {
+   "not-compared:answered": 2650,
+   "not-compared:refused": 1541
+  },
+  "oracle-artefact": {
+   "not-compared": 2954
+  },
+  "out-of-domain": {
+   "out-of-domain-unknown": 3023
+  },
+  "uncovered": {
+   "agreement:confirmed": 210,
+   "unknown": 7163
+  }
+ },
+ "currencies": {
+  "UNCERTAIN": 71442,
+  "-": 23658
+ },
+ "definitive": 0,
+ "end_to_end": {
+  "samples": 19,
+  "samples with a namespace that the source does not cover": 4,
+  "name-open agreement:denied": 66,
+  "decided agreement:denied": 1038,
+  "uncovered unknown": 102,
+  "groups-unknown unknown": 207,
+  "name-unseen agreement:denied": 20,
+  "no-request not-compared:answered": 43,
+  "out-of-domain out-of-domain-unknown": 68,
+  "no-request not-compared:refused": 39,
+  "oracle-artefact not-compared": 63,
+  "decided agreement:confirmed": 229,
+  "name-open unknown": 3,
+  "groups-unknown agreement:confirmed": 15,
+  "name-open agreement:confirmed": 6,
+  "name-unseen unknown": 1,
+  "objects": {
+   "aggregated roles": 6,
+   "rules with the empty name": 13,
+   "roles with a repeated rule": 12,
+   "bindings to a role that does not exist": 23
+  },
+  "runs": 20,
+  "most_items_loaded": 2350,
+  "seconds_per_discovery_and_load": 4.3
+ },
+ "real_requests": {
+  "allowed": 4155,
+  "refused": 35516,
+  "status 200": 1180,
+  "status 400": 584,
+  "status 403": 35526,
+  "status 404": 2052,
+  "status 405": 21,
+  "status 422": 308,
+  "contradictions": 0,
+  "examples": []
+ },
+ "findings": 0,
+ "examples": [],
+ "seconds": 687
+}

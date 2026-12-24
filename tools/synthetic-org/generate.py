@@ -9,6 +9,8 @@
   generate.py export-kubernetes DIR --output FIXTURES_DIR --evaluation EVALUATION_DIR [--namespaces N] [--force]
   generate.py export-postgresql DIR --output FIXTURES_DIR --evaluation EVALUATION_DIR [--force]
   generate.py export-active-directory DIR --output FIXTURES_DIR --evaluation EVALUATION_DIR [--force]
+  generate.py export-governance DIR --output SCENARIO_DIR --evaluation EVALUATION_DIR [--force]
+  generate.py export-governance-lab DIR --output SCENARIO_DIR --evaluation EVALUATION_DIR --directory-source KEY --cluster-source KEY [--force]
 
 The seed is mandatory: the same seed and configuration always give byte-identical files.
 Exit status: 0 success, 1 validation failure, 2 invalid configuration or usage.
@@ -23,6 +25,7 @@ import synthetic_org as so  # noqa: E402
 import kubernetes_fixtures as kf  # noqa: E402
 import ad_fixtures as af  # noqa: E402
 import postgresql_fixtures as pf  # noqa: E402
+import governance_fixtures as gf  # noqa: E402
 
 
 def main(argv=None) -> int:
@@ -64,6 +67,22 @@ def main(argv=None) -> int:
     ad.add_argument("--evaluation", type=Path, required=True,
                     help="directory for evaluation.json (ground truth for comparison; never given to discovery)")
     ad.add_argument("--force", action="store_true", help="replace existing files")
+    gov = commands.add_parser("export-governance",
+                              help="export the governance scenario (observations, declarations) and, separately, its evaluation manifest")
+    gov.add_argument("directory", type=Path)
+    gov.add_argument("--output", type=Path, required=True, help="directory for observations.json and declarations.json")
+    gov.add_argument("--evaluation", type=Path, required=True,
+                     help="directory for evaluation.json (ground truth for comparison; never given to the rules)")
+    gov.add_argument("--force", action="store_true", help="replace existing files")
+    lab = commands.add_parser("export-governance-lab",
+                              help="export the same scenario for the lab targets (declarations, changes to the cluster) and its manifest")
+    lab.add_argument("directory", type=Path)
+    lab.add_argument("--output", type=Path, required=True, help="directory for declarations.json, drift.json and correction.json")
+    lab.add_argument("--evaluation", type=Path, required=True,
+                     help="directory for evaluation.json (ground truth for comparison; never given to the rules)")
+    lab.add_argument("--directory-source", required=True, help="the source key of the lab's directory")
+    lab.add_argument("--cluster-source", required=True, help="the source key of the lab's cluster")
+    lab.add_argument("--force", action="store_true", help="replace existing files")
     args = parser.parse_args(argv)
 
     if args.command == "generate":
@@ -117,6 +136,20 @@ def main(argv=None) -> int:
             return 2
         for name, digest in digests.items():
             print(f"export-active-directory: {name} sha256 {digest}")
+        return 0
+
+    if args.command in ("export-governance", "export-governance-lab"):
+        try:
+            if args.command == "export-governance":
+                digests = gf.export_governance(args.directory, args.output, args.evaluation, force=args.force)
+            else:
+                digests = gf.export_governance_lab(args.directory, args.output, args.evaluation, args.directory_source,
+                                                   args.cluster_source, force=args.force)
+        except so.ConfigurationError as e:
+            print(f"{args.command}: {e}", file=sys.stderr)
+            return 2
+        for name, digest in digests.items():
+            print(f"{args.command}: {name} sha256 {digest}")
         return 0
 
     problems = so.validate_directory(args.directory)

@@ -13,7 +13,7 @@
 
   <artifactId>executor-app</artifactId>
   <name>IDENTIVYR :: executor-app</name>
-  <description>Privileged execution plane: target-specific write executor (future).</description>
+  <description>Privileged execution plane: deletes one approved Kubernetes RoleBinding (M4-B).</description>
 
   <dependencies>
     <dependency>
@@ -35,6 +35,28 @@
     <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-actuator</artifactId>
+    </dependency>
+    <!--
+      The executor's own ledger database (ADR-053, amending ADR-035): the PostgreSQL driver and Flyway, on one plain
+      JDBC connection. No pool, no Spring JDBC: the persistence guard below still bans them, and an architecture
+      test confines JDBC and Flyway to the ledger package.
+    -->
+    <dependency>
+      <groupId>org.postgresql</groupId>
+      <artifactId>postgresql</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.flywaydb</groupId>
+      <artifactId>flyway-core</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.flywaydb</groupId>
+      <artifactId>flyway-database-postgresql</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.testcontainers</groupId>
+      <artifactId>testcontainers</artifactId>
+      <scope>test</scope>
     </dependency>
     <dependency>
       <groupId>io.identivyr</groupId>
@@ -82,6 +104,25 @@
                     <include>io.identivyr:security-baseline</include>
                     <include>io.identivyr:test-support</include>
                   </includes>
+                </bannedDependencies>
+              </rules>
+            </configuration>
+          </execution>
+          <execution>
+            <!--
+              ADR-035 persistence guard, narrowed for this module by ADR-053: the PostgreSQL driver and Flyway, for the
+              executor's own ledger database. Pools and Spring JDBC stay banned (boundary probe).
+            -->
+            <id>enforce-no-persistence</id>
+            <configuration>
+              <rules>
+                <bannedDependencies>
+                  <includes combine.self="override">
+                    <include>org.postgresql:postgresql</include>
+                    <include>org.flywaydb:flyway-core</include>
+                    <include>org.flywaydb:flyway-database-postgresql</include>
+                  </includes>
+                  <message>Only the PostgreSQL JDBC driver and Flyway are allowed in the executor, for its own ledger; pools and Spring JDBC are allowed in the core runtime only (ADR-035, ADR-053).</message>
                 </bannedDependencies>
               </rules>
             </configuration>

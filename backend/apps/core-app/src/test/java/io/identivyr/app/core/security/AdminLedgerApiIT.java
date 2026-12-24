@@ -242,6 +242,8 @@ class AdminLedgerApiIT {
     @DisplayName("SR-030: verification reports VERIFIED, matches a checkpoint taken earlier, and fails a wrong checkpoint")
     void verification() throws Exception {
         String token = adminToken();
+        // A checkpoint needs an event: without this one, the test passed only after another class had written to the ledger.
+        send("GET", SESSION, token, Map.of());
         JsonNode first = json(send("GET", VERIFICATION, token, Map.of()));
         assertThat(first.get("status").asString()).isEqualTo("VERIFIED");
         assertThat(first.get("checkpoint").asString()).isEqualTo("NOT_PROVIDED");

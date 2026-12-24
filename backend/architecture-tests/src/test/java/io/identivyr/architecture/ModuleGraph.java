@@ -33,7 +33,9 @@ final class ModuleGraph {
         // ADR-043 §9 (proposed amendment of ADR-032): correlation over the projection contract, read-only.
         domain("identity", "io.identivyr.identity", "model", "observation");
         domain("connector-spi", "io.identivyr.connector.spi", "model", "observation");
-        domain("access", "io.identivyr.access", "model");
+        // ADR-046 (amendment of ADR-032): access reads the projection contract. Governance receives observation
+        // through access, so its POM allows it, but its own code must not use it: no edge here, on purpose.
+        domain("access", "io.identivyr.access", "model", "observation");
         domain("governance", "io.identivyr.governance", "model", "access");
         domain("approval", "io.identivyr.approval", "model");
         domain("remediation", "io.identivyr.remediation", "model", "approval");
@@ -51,6 +53,9 @@ final class ModuleGraph {
                 "model", "observation", "connector-spi", "approval", "remediation", "evidence", "security-baseline");
         add("approval-authority-app", "io.identivyr.app.approvalauthority", Kind.RUNTIME,
                 "model", "approval", "evidence", "security-baseline");
+        // ADR-054: it knows the questions and nothing of findings, observations or evidence.
+        add("access-verifier-app", "io.identivyr.app.accessverifier", Kind.RUNTIME,
+                "model", "approval", "remediation", "security-baseline");
     }
 
     private ModuleGraph() {

@@ -1,0 +1,113 @@
+#role	kind	namespace	name
+#rule	kind	namespace	name	verbs	api_groups	resources	resource_names	urls
+#binding	kind	namespace	name	role_kind	role	subject_kind	subject_namespace	subject
+role	ClusterRole	-	idv-agg
+rule	ClusterRole	-	idv-agg	list	core	services	-	-
+role	ClusterRole	-	idv-agg-part
+rule	ClusterRole	-	idv-agg-part	list	core	services	-	-
+role	ClusterRole	-	idv-deploy-viewer
+rule	ClusterRole	-	idv-deploy-viewer	get,list	apps	deployments	-	-
+role	ClusterRole	-	idv-exact-url
+rule	ClusterRole	-	idv-exact-url	get	-	-	-	/idv-exact
+role	ClusterRole	-	idv-get-everything
+rule	ClusterRole	-	idv-get-everything	get	*	*	-	-
+role	ClusterRole	-	idv-healthz
+rule	ClusterRole	-	idv-healthz	get	-	-	-	/idv-health/*
+role	ClusterRole	-	idv-impersonate-alice
+rule	ClusterRole	-	idv-impersonate-alice	impersonate	core	users	alice	-
+role	ClusterRole	-	idv-leases-reader
+rule	ClusterRole	-	idv-leases-reader	get	coordination.k8s.io	leases	-	-
+role	ClusterRole	-	idv-same-name
+rule	ClusterRole	-	idv-same-name	get	core	secrets	-	-
+role	ClusterRole	-	idv-signers
+rule	ClusterRole	-	idv-signers	approve	certificates.k8s.io	signers	example.com/*	-
+role	ClusterRole	-	idv-url-list
+rule	ClusterRole	-	idv-url-list	list	-	-	-	/idv-exact
+role	ClusterRole	-	system:basic-user
+rule	ClusterRole	-	system:basic-user	create	authorization.k8s.io	selfsubjectaccessreviews,selfsubjectrulesreviews	-	-
+rule	ClusterRole	-	system:basic-user	create	authentication.k8s.io	selfsubjectreviews	-	-
+role	ClusterRole	-	system:cluster-trust-bundle-discovery
+rule	ClusterRole	-	system:cluster-trust-bundle-discovery	get,list,watch	certificates.k8s.io	clustertrustbundles	-	-
+role	ClusterRole	-	system:discovery
+rule	ClusterRole	-	system:discovery	get	-	-	-	/api,/api/*,/apis,/apis/*,/healthz,/livez,/openapi,/openapi/*,/readyz,/version,/version/
+role	ClusterRole	-	system:public-info-viewer
+rule	ClusterRole	-	system:public-info-viewer	get	-	-	-	/healthz,/livez,/readyz,/version,/version/
+role	ClusterRole	-	system:service-account-issuer-discovery
+rule	ClusterRole	-	system:service-account-issuer-discovery	get	-	-	-	/.well-known/openid-configuration,/.well-known/openid-configuration/,/openid/v1/jwks,/openid/v1/jwks/
+role	Role	idv-m2-a	create-named
+rule	Role	idv-m2-a	create-named	create,get	core	configmaps	only-this	-
+role	Role	idv-m2-a	empty-name
+rule	Role	idv-m2-a	empty-name	get,list	core	secrets	""	-
+rule	Role	idv-m2-a	empty-name	create	core	configmaps	""	-
+role	Role	idv-m2-a	empty-name-of-roles
+rule	Role	idv-m2-a	empty-name-of-roles	escalate,bind	rbac.authorization.k8s.io	roles	""	-
+rule	Role	idv-m2-a	empty-name-of-roles	deletecollection,impersonate-on:user-info:create	core	configmaps	""	-
+role	Role	idv-m2-a	exec-only
+rule	Role	idv-m2-a	exec-only	create	core	pods/exec	-	-
+role	Role	idv-m2-a	idv-same-name
+rule	Role	idv-m2-a	idv-same-name	get	core	services	-	-
+role	Role	idv-m2-a	logs-of-anything
+rule	Role	idv-m2-a	logs-of-anything	get	core	*/log	-	-
+role	Role	idv-m2-a	own-namespace
+rule	Role	idv-m2-a	own-namespace	get	core	namespaces	-	-
+role	Role	idv-m2-a	pod-creator
+rule	Role	idv-m2-a	pod-creator	create	core	pods	-	-
+role	Role	idv-m2-a	reader-pods
+rule	Role	idv-m2-a	reader-pods	get,list	core	pods	-	-
+role	Role	idv-m2-a	secret-one
+rule	Role	idv-m2-a	secret-one	get,list	core	secrets	db-cred	-
+role	Role	idv-m2-a	star-suffix
+rule	Role	idv-m2-a	star-suffix	get	core	pods/*	-	-
+role	Role	idv-m2-a	two-rules
+rule	Role	idv-m2-a	two-rules	get	core	pods	-	-
+rule	Role	idv-m2-a	two-rules	list	apps	deployments	-	-
+role	Role	idv-m2-a	watch-namespaces
+rule	Role	idv-m2-a	watch-namespaces	watch	core	namespaces	-	-
+role	Role	idv-m2-a	wild-configmaps
+rule	Role	idv-m2-a	wild-configmaps	*	core	configmaps	-	-
+role	Role	idv-m2-b	binder
+rule	Role	idv-m2-b	binder	create	rbac.authorization.k8s.io	rolebindings	-	-
+rule	Role	idv-m2-b	binder	bind	rbac.authorization.k8s.io	clusterroles	idv-get-everything	-
+role	Role	idv-m2-b	idv-same-name
+rule	Role	idv-m2-b	idv-same-name	get	core	endpoints	-	-
+binding	ClusterRoleBinding	-	idv-crb-beth	ClusterRole	idv-signers	User	-	beth
+binding	ClusterRoleBinding	-	idv-crb-carol	ClusterRole	idv-deploy-viewer	User	-	carol
+binding	ClusterRoleBinding	-	idv-crb-frank-agg	ClusterRole	idv-agg	User	-	frank
+binding	ClusterRoleBinding	-	idv-crb-ivan-healthz	ClusterRole	idv-healthz	User	-	ivan
+binding	ClusterRoleBinding	-	idv-crb-jack-impersonate	ClusterRole	idv-impersonate-alice	User	-	jack
+binding	ClusterRoleBinding	-	idv-crb-rosa	ClusterRole	idv-exact-url	User	-	rosa
+binding	ClusterRoleBinding	-	idv-crb-sam	ClusterRole	idv-get-everything	User	-	sam
+binding	ClusterRoleBinding	-	idv-crb-yuri	ClusterRole	idv-url-list	User	-	yuri
+binding	ClusterRoleBinding	-	system:basic-user	ClusterRole	system:basic-user	Group	-	system:authenticated
+binding	ClusterRoleBinding	-	system:cluster-trust-bundle-discovery	ClusterRole	system:cluster-trust-bundle-discovery	Group	-	system:serviceaccounts
+binding	ClusterRoleBinding	-	system:discovery	ClusterRole	system:discovery	Group	-	system:authenticated
+binding	ClusterRoleBinding	-	system:public-info-viewer	ClusterRole	system:public-info-viewer	Group	-	system:authenticated
+binding	ClusterRoleBinding	-	system:public-info-viewer	ClusterRole	system:public-info-viewer	Group	-	system:unauthenticated
+binding	ClusterRoleBinding	-	system:service-account-issuer-discovery	ClusterRole	system:service-account-issuer-discovery	Group	-	system:serviceaccounts
+binding	RoleBinding	idv-m2-a	rb-abel	Role	empty-name-of-roles	User	-	abel
+binding	RoleBinding	idv-m2-a	rb-alice-pods	Role	reader-pods	User	-	alice
+binding	RoleBinding	idv-m2-a	rb-bob-secret	Role	secret-one	User	-	bob
+binding	RoleBinding	idv-m2-a	rb-dangling	Role	idv-missing	User	-	lena
+binding	RoleBinding	idv-m2-a	rb-external-group	Role	reader-pods	Group	-	corp:devs
+binding	RoleBinding	idv-m2-a	rb-gina-exec	Role	exec-only	User	-	gina
+binding	RoleBinding	idv-m2-a	rb-hank-create-named	Role	create-named	User	-	hank
+binding	RoleBinding	idv-m2-a	rb-kate-pods	Role	pod-creator	User	-	kate
+binding	RoleBinding	idv-m2-a	rb-nina	Role	logs-of-anything	User	-	nina
+binding	RoleBinding	idv-m2-a	rb-oscar	Role	star-suffix	User	-	oscar
+binding	RoleBinding	idv-m2-a	rb-paula	Role	two-rules	User	-	paula
+binding	RoleBinding	idv-m2-a	rb-quinn-healthz	ClusterRole	idv-healthz	User	-	quinn
+binding	RoleBinding	idv-m2-a	rb-sa-as-user	Role	secret-one	User	-	system:serviceaccount:idv-m2-b:sa-other
+binding	RoleBinding	idv-m2-a	rb-sa-missing	Role	exec-only	ServiceAccount	idv-m2-a	sa-missing
+binding	RoleBinding	idv-m2-a	rb-sa-pods	Role	reader-pods	ServiceAccount	idv-m2-a	sa-app
+binding	RoleBinding	idv-m2-a	rb-sa-pods	Role	reader-pods	Group	-	system:serviceaccounts:idv-m2-b
+binding	RoleBinding	idv-m2-a	rb-team-x	Role	wild-configmaps	Group	-	team-x
+binding	RoleBinding	idv-m2-a	rb-tess	Role	idv-same-name	User	-	tess
+binding	RoleBinding	idv-m2-a	rb-uma	ClusterRole	idv-same-name	User	-	uma
+binding	RoleBinding	idv-m2-a	rb-user-named-as-group	Role	wild-configmaps	User	-	corp:devs
+binding	RoleBinding	idv-m2-a	rb-vera	Role	own-namespace	User	-	vera
+binding	RoleBinding	idv-m2-a	rb-wes	Role	empty-name	User	-	wes
+binding	RoleBinding	idv-m2-a	rb-xena	Role	watch-namespaces	User	-	xena
+binding	RoleBinding	idv-m2-b	rb-authenticated-leases	ClusterRole	idv-leases-reader	Group	-	system:authenticated
+binding	RoleBinding	idv-m2-b	rb-dave-deploy	ClusterRole	idv-deploy-viewer	User	-	dave
+binding	RoleBinding	idv-m2-b	rb-erin-wild	ClusterRole	idv-get-everything	User	-	erin
+binding	RoleBinding	idv-m2-b	rb-mike-binder	Role	binder	User	-	mike

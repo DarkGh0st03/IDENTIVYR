@@ -358,7 +358,7 @@ describe('Hostile and multi-valued data', () => {
     const hostile = '<img src=x onerror="alert(1)">';
     const { harness, http } = await open('/principals');
     const doc = inventory();
-    doc.principals[3].ref.nativeId = hostile;
+    doc.principals[3].ref = { ...doc.principals[3].ref, nativeId: hostile }; // the fixture shares this object with other tests
     http.expectOne(IDENTITY_INVENTORY_URL).flush(doc);
     const el = await settle(harness);
     expect(el.querySelector('img')).toBeNull();

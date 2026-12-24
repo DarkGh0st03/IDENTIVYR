@@ -56,6 +56,14 @@ describe('AuthService', () => {
     expect(location.replace).toHaveBeenCalledWith('/');
   });
 
+  it('asks for a new authentication when an operation needs a recent one, and comes back to the same page', async () => {
+    const { service, manager } = setup('');
+    await service.signInAfresh('/findings/detail?id=x');
+    expect(manager.signinRedirect).toHaveBeenCalledWith({ prompt: 'login', state: { returnPath: '/findings/detail?id=x' } });
+    await service.signInAfresh('https://example.org/');
+    expect(manager.signinRedirect).toHaveBeenLastCalledWith({ prompt: 'login' });
+  });
+
   it('reports a failed callback without signing in', async () => {
     const { service, manager, location } = setup('?error=access_denied&state=s');
     manager.signinRedirectCallback.mockRejectedValue(new Error('denied'));

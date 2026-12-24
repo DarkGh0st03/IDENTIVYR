@@ -4,6 +4,7 @@ import io.identivyr.app.core.projection.JdbcCurrentStateProjection;
 import io.identivyr.identity.IdentityConfiguration;
 import io.identivyr.identity.IdentityCorrelation;
 import io.identivyr.identity.Results.CorrelationResult;
+import io.identivyr.observation.projection.CurrentStateProjection.ProjectionSession;
 import java.util.concurrent.Semaphore;
 import java.util.function.Supplier;
 
@@ -44,7 +45,12 @@ public final class IdentityService {
 
     /** One evaluation at the core's current time, in one read-only snapshot. */
     public CorrelationResult evaluate() {
-        return withCapacity(() -> projection.read(session -> IdentityCorrelation.evaluate(session, configuration)));
+        return withCapacity(() -> projection.read(this::evaluate));
+    }
+
+    /** One evaluation in a session that the caller opened for more than this. The caller holds the capacity. */
+    public CorrelationResult evaluate(ProjectionSession session) {
+        return IdentityCorrelation.evaluate(session, configuration);
     }
 
     /** Runs {@code work} holding one unit of the evaluation capacity, or refuses at once when none is free. */

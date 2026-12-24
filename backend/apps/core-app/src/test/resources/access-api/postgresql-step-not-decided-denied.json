@@ -1,0 +1,156 @@
+{
+  "format" : "access-evaluation/1",
+  "question" : {
+    "format" : "access-question/1",
+    "domain" : "postgresql-privileges",
+    "source" : "database-steps-7-4ppvy",
+    "subject" : {
+      "kind" : "role",
+      "nativeId" : "16395"
+    },
+    "request" : {
+      "privilege" : "SELECT",
+      "type" : "pg.relation",
+      "nativeId" : "schema:app.s/5.17000"
+    },
+    "hypotheses" : { }
+  },
+  "layer" : "L1",
+  "outcome" : "DENIED",
+  "currency" : "UNCERTAIN",
+  "definitive" : false,
+  "conditionalOn" : [ ],
+  "reasons" : [ {
+    "code" : "cross-consistency-scope",
+    "detail" : ""
+  }, {
+    "code" : "identity-switch-available",
+    "detail" : "pg.role/16390"
+  }, {
+    "code" : "indirect-paths-not-modelled",
+    "detail" : ""
+  }, {
+    "code" : "path-not-modelled",
+    "detail" : "createrole"
+  }, {
+    "code" : "path-not-modelled",
+    "detail" : "login-as-another-role"
+  }, {
+    "code" : "path-not-modelled",
+    "detail" : "more-than-one-step"
+  }, {
+    "code" : "path-not-modelled",
+    "detail" : "program-or-file-on-the-server"
+  }, {
+    "code" : "path-not-modelled",
+    "detail" : "security-definer-function"
+  }, {
+    "code" : "path-not-modelled",
+    "detail" : "setting-of-a-role-or-database"
+  }, {
+    "code" : "path-not-modelled",
+    "detail" : "view-of-another-role"
+  }, {
+    "code" : "step-not-decided",
+    "detail" : "set-role/16390/facts-not-readable"
+  } ],
+  "coverage" : [ {
+    "source" : "database-steps-7-4ppvy",
+    "partition" : "cluster",
+    "kind" : "OBJECT",
+    "type" : "pg.database",
+    "latestResult" : "COMPLETE_ELIGIBLE",
+    "freshness" : "FRESH"
+  }, {
+    "source" : "database-steps-7-4ppvy",
+    "partition" : "cluster",
+    "kind" : "OBJECT",
+    "type" : "pg.membership",
+    "latestResult" : "COMPLETE_ELIGIBLE",
+    "freshness" : "FRESH"
+  }, {
+    "source" : "database-steps-7-4ppvy",
+    "partition" : "cluster",
+    "kind" : "OBJECT",
+    "type" : "pg.role",
+    "latestResult" : "COMPLETE_ELIGIBLE",
+    "freshness" : "FRESH"
+  }, {
+    "source" : "database-steps-7-4ppvy",
+    "partition" : "cluster",
+    "kind" : "RELATIONSHIP",
+    "type" : "pg.granted-role",
+    "latestResult" : "COMPLETE_ELIGIBLE",
+    "freshness" : "FRESH"
+  }, {
+    "source" : "database-steps-7-4ppvy",
+    "partition" : "cluster",
+    "kind" : "RELATIONSHIP",
+    "type" : "pg.member",
+    "latestResult" : "COMPLETE_ELIGIBLE",
+    "freshness" : "FRESH"
+  }, {
+    "source" : "database-steps-7-4ppvy",
+    "partition" : "cluster",
+    "kind" : "RELATIONSHIP",
+    "type" : "pg.owned-by",
+    "latestResult" : "COMPLETE_ELIGIBLE",
+    "freshness" : "FRESH"
+  }, {
+    "source" : "database-steps-7-4ppvy",
+    "partition" : "schema:app.s",
+    "kind" : "OBJECT",
+    "type" : "pg.acl-entry",
+    "latestResult" : "COMPLETE_ELIGIBLE",
+    "freshness" : "FRESH"
+  }, {
+    "source" : "database-steps-7-4ppvy",
+    "partition" : "schema:app.s",
+    "kind" : "OBJECT",
+    "type" : "pg.relation",
+    "latestResult" : "COMPLETE_ELIGIBLE",
+    "freshness" : "FRESH"
+  }, {
+    "source" : "database-steps-7-4ppvy",
+    "partition" : "schema:app.s",
+    "kind" : "RELATIONSHIP",
+    "type" : "pg.acl-grantee",
+    "latestResult" : "COMPLETE_ELIGIBLE",
+    "freshness" : "FRESH"
+  }, {
+    "source" : "database-steps-7-4ppvy",
+    "partition" : "schema:app.s",
+    "kind" : "RELATIONSHIP",
+    "type" : "pg.acl-on",
+    "latestResult" : "COMPLETE_ELIGIBLE",
+    "freshness" : "FRESH"
+  }, {
+    "source" : "database-steps-7-4ppvy",
+    "partition" : "schema:app.s",
+    "kind" : "RELATIONSHIP",
+    "type" : "pg.owned-by",
+    "latestResult" : "COMPLETE_ELIGIBLE",
+    "freshness" : "FRESH"
+  } ],
+  "provenance" : {
+    "evaluatedAt" : "2026-12-23T21:50:11.426598360Z",
+    "configurationDigest" : "83d3f5f5607c88b576755a97058170ab",
+    "epochs" : {
+      "database-steps-7-4ppvy" : "228eb6ceda421f5ba1ee2456c0b627b7"
+    },
+    "evaluator" : "postgresql-privileges-potential",
+    "evaluatorVersion" : "1",
+    "domain" : {
+      "access-hooks" : "none",
+      "server" : "PostgreSQL 16 to 19, unmodified"
+    },
+    "assumptions" : { }
+  },
+  "digests" : {
+    "question" : "c0a6dbab0587ffcfe0ed2c7d7fb52e59472c6105d0c585b599a65c5c8c63d84c",
+    "semantic" : "70e45f2891e4771c7bc0f737469081cac80bbc08aefdced4c9fdd755bbcb8642",
+    "content" : "5eae96c8d72811e21f87c90118123fda58dd413966e80db938e9654e54c4522d",
+    "context" : "add247364d84367b9cce6f0a97a6a27ea63786aec6b659604bbe03d908326d42"
+  },
+  "limits" : [ "layer L1 only: one privilege on one object, not whether the role can log in, connect or read any row", "USAGE on the schema and CONNECT on the database are separate questions: a privilege on a table alone does not make it readable", "row security is not evaluated", "views, functions of another role and triggers are not evaluated, nor what a role may do on the machine of the server", "PostgreSQL 16 to 19, unmodified: extensions that change the checks are not known", "system catalogs are not evaluated", "roles are read apart from the objects of a database: no decided answer about a schema, relation or column is contemporary", "another role is looked at in one step only, which gives POTENTIAL: SET ROLE to a role that has the privilege, or the grant to itself of one that it administers; other ways and longer chains are not evaluated, and a DENIED names them", "POTENTIAL says that the permissions allow the step, not that it was made or would succeed; whether the access exists already is in directAccess" ]
+}

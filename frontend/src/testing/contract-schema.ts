@@ -13,6 +13,9 @@
  * epochs, source-reported employment facts) accept any key. Objects are strict: an unexpected field is
  * reported. Rules state structures that depend on a type field (Results.Association in the core).
  */
+import type { AccessCurrency, AccessLayer, AccessOutcome, StepKind } from '../app/access/access.models';
+import type { Change, FindingState, Rule, Severity } from '../app/governance/governance.models';
+import type { Conclusion, ConditionStatus, RemediationState } from '../app/remediation/remediation.models';
 import type {
   Applicability,
   ClassificationBasis,
@@ -29,6 +32,7 @@ export type Schema =
   | { readonly kind: 'string' | 'number' | 'integer' | 'boolean' }
   | { readonly kind: 'enum'; readonly values: readonly string[] }
   | { readonly kind: 'nullable'; readonly of: Schema }
+  | { readonly kind: 'tagged'; readonly tag: string; readonly by: Readonly<Record<string, Schema>> }
   | { readonly kind: 'array'; readonly of: Schema }
   | { readonly kind: 'map'; readonly values: Schema }
   | {
@@ -226,6 +230,283 @@ export const SESSION = obj({
   expiresAt: str,
 });
 
+/* The access API (M2-11): the same constraints as the core's schemas/access-evaluation-1.schema.json. */
+const oneOf = (...list: string[]): Schema => ({ kind: 'enum', values: list });
+const accessCurrency = values<AccessCurrency>()(['CONTEMPORARY', 'UNCERTAIN']);
+const accessLayer = values<AccessLayer>()(['L1', 'L2', 'L3', 'L4']);
+const accessOutcome = values<AccessOutcome>()(['CONFIRMED', 'DENIED', 'POTENTIAL', 'UNKNOWN']);
+const stepKind = values<StepKind>()(['DECLARATION', 'MEMBERSHIP', 'IDENTITY_SWITCH', 'RULE', 'ASSUMPTION']);
+const coded = obj({ code: str, detail: str });
+
+const domainWith = (actions: Schema, subjects: Record<string, Schema> = {}) =>
+  obj({
+    domain: str, evaluator: str, evaluatorVersion: str, layer: accessLayer, questions: arr(str), outcomes: arr(accessOutcome),
+    steps: opt(arr(str)), inverseEvaluator: opt(str), inverseEvaluatorVersion: opt(str), inverseOutcomes: opt(arr(accessOutcome)),
+    subjects: obj({ kinds: arr(str), person: str, ...subjects }), actions,
+    hypotheses: arr(str), assumptions: map(str), unmodelledPaths: arr(str), limits: arr(str), sources: arr(str),
+  });
+export const ACCESS_CAPABILITIES = obj({
+  format: oneOf('access-capabilities/1'), questionFormat: str, evaluationFormat: str, concurrentEvaluations: int,
+  maxQuestionBytes: int, inverseQuestionFormat: opt(str), inverseEvaluationFormat: opt(str), maxInverseCandidates: opt(int), maxInverseWork: opt(int), maxWork: opt(int),
+  domains: arr({
+    kind: 'tagged', tag: 'domain',
+    by: {
+      'kubernetes-rbac': domainWith(obj({ resource: arr(str), url: arr(str), others: str })),
+      'postgresql-privileges': domainWith(
+        obj({ 'pg.role': arr(str), 'pg.database': arr(str), 'pg.schema': arr(str), 'pg.relation': arr(str), 'pg.column': arr(str) }),
+      ),
+      'active-directory-membership': domainWith(obj({ 'ad.group': arr(oneOf('member')) }), { accountTypes: arr(str) }),
+    },
+  }),
+});
+const KUBERNETES_REQUEST = obj({
+  verb: str, apiGroup: nul(str), resource: nul(str), subresource: nul(str), namespace: nul(str), name: nul(str), url: nul(str),
+});
+const KUBERNETES_QUESTION = obj({
+  format: oneOf('access-question/1'), domain: oneOf('kubernetes-rbac'), source: str,
+  subject: obj({ kind: oneOf('user'), name: str }),
+  request: KUBERNETES_REQUEST,
+  hypotheses: obj({ declaredGroups: nul(arr(str)) }),
+});
+const POSTGRESQL_REQUEST = obj({ privilege: str, type: oneOf('pg.role', 'pg.database', 'pg.schema', 'pg.relation', 'pg.column'), nativeId: str });
+const POSTGRESQL_QUESTION = obj({
+  format: oneOf('access-question/1'), domain: oneOf('postgresql-privileges'), source: str,
+  subject: obj({ kind: oneOf('role'), nativeId: str }),
+  request: POSTGRESQL_REQUEST,
+  hypotheses: obj({}),
+});
+const DIRECTORY_REQUEST = obj({ action: oneOf('member'), type: oneOf('ad.group'), nativeId: str });
+const DIRECTORY_QUESTION = obj({
+  format: oneOf('access-question/1'), domain: oneOf('active-directory-membership'), source: str,
+  subject: {
+    kind: 'tagged', tag: 'kind',
+    by: {
+      account: obj({
+        kind: str, nativeId: str, type: oneOf('ad.user', 'ad.computer', 'ad.group', 'ad.foreign-security-principal', 'ad.contact'),
+      }),
+      person: obj({ kind: str, identityId: str }),
+    },
+  },
+  request: DIRECTORY_REQUEST,
+  hypotheses: obj({}),
+});
+/** A question as the console sends it, and as the core gives it back. */
+export const ACCESS_QUESTION: Schema = {
+  kind: 'tagged', tag: 'domain',
+  by: {
+    'kubernetes-rbac': KUBERNETES_QUESTION, 'postgresql-privileges': POSTGRESQL_QUESTION, 'active-directory-membership': DIRECTORY_QUESTION,
+  },
+};
+/** The same request, without a subject and without hypotheses. */
+const inverseOf = (domain: string, request: Schema) =>
+  obj({ format: oneOf('inverse-access-question/1'), domain: oneOf(domain), source: str, request });
+export const INVERSE_QUESTION: Schema = {
+  kind: 'tagged', tag: 'domain',
+  by: {
+    'kubernetes-rbac': inverseOf('kubernetes-rbac', KUBERNETES_REQUEST),
+    'postgresql-privileges': inverseOf('postgresql-privileges', POSTGRESQL_REQUEST),
+    'active-directory-membership': inverseOf('active-directory-membership', DIRECTORY_REQUEST),
+  },
+};
+const inverseLine = (currency: Schema) =>
+  obj({
+    subject: ref, askedAs: nul(ref), notes: arr(coded), currency, definitive: bool, conditionalOn: arr(str), reasons: arr(coded),
+    residualConditions: arr(coded),
+  });
+/** The same constraints as the core's schemas/inverse-access-evaluation-1.schema.json. */
+export const INVERSE_EVALUATION = obj({
+  format: oneOf('inverse-access-evaluation/1'), question: INVERSE_QUESTION, layer: accessLayer,
+  subjectSet: obj({ enumerable: bool, notice: nul(oneOf('subject-set-not-enumerable')), reasons: arr(coded) }),
+  counts: obj({ candidates: int, CONFIRMED: int, POTENTIAL: int, UNKNOWN: int, DENIED: int, NOT_EVALUATED: int }), deniedReasons: map(int),
+  confirmed: arr(inverseLine(accessCurrency)), potential: arr(inverseLine(accessCurrency)), unknown: arr(inverseLine(nul(oneOf()))),
+  notEvaluated: arr(ref),
+  provenance: obj({
+    evaluatedAt: str, configurationDigest: str, epochs: map(str), evaluator: str, evaluatorVersion: str, domain: map(str), assumptions: map(str),
+  }),
+  digests: obj({ question: str }), limits: arr(str),
+}, (e) => {
+  const counts = e['counts'] as Record<string, number>;
+  const set = e['subjectSet'] as { enumerable: boolean; notice: string | null; reasons: unknown[] };
+  const issues: string[] = [];
+  if (counts['CONFIRMED'] + counts['POTENTIAL'] + counts['UNKNOWN'] + counts['DENIED'] + counts['NOT_EVALUATED'] !== counts['candidates']) issues.push('counts disagree');
+  if (set.enumerable !== (set.reasons.length === 0) || set.enumerable !== (set.notice === null)) issues.push('subjectSet disagrees with itself');
+  return issues;
+});
+export const ACCESS_EVALUATION = obj(
+  {
+    format: oneOf('access-evaluation/1'), question: ACCESS_QUESTION, layer: accessLayer,
+    association: opt(
+      obj({
+        identityId: str, account: ref, outcome: oneOf('CONFIRMED'), currency: oneOf('CONTEMPORARY'), basis: arr(str), qualifications: arr(str),
+        contextDigest: str,
+      }),
+    ), outcome: accessOutcome,
+    currency: nul(accessCurrency), definitive: bool, conditionalOn: arr(str), reasons: arr(coded),
+    path: opt(
+      arr(
+        obj({
+          kind: stepKind, name: str, from: ref, to: ref, applicability: nul(accessCurrency), findings: arr(str), run: nul(str),
+          observation: nul(str),
+        }),
+      ),
+    ),
+    coverage: opt(
+      arr(obj({ source: str, partition: str, kind: oneOf('OBJECT', 'RELATIONSHIP'), type: str, latestResult: str, freshness: str })),
+    ),
+    residualConditions: opt(arr(coded)),
+    directAccess: opt(
+      obj({
+        outcome: oneOf('DENIED', 'UNKNOWN'), currency: nul(accessCurrency), definitive: bool, conditionalOn: arr(str), reasons: arr(coded),
+        evaluator: str, evaluatorVersion: str, contentDigest: str,
+      }),
+    ),
+    provenance: obj({
+      evaluatedAt: str, configurationDigest: str, epochs: map(str), evaluator: str, evaluatorVersion: str, domain: map(str),
+      assumptions: map(str),
+    }),
+    digests: obj({ question: str, semantic: str, content: str, context: str }), limits: arr(str),
+  },
+  (e) => {
+    const issues: string[] = [];
+    const person = (e['question'] as { subject: { kind: string } }).subject.kind === 'person';
+    if (person !== 'association' in e) issues.push('association disagrees with the subject');
+    const parts: Record<string, readonly string[]> = {
+      CONFIRMED: ['path'], DENIED: ['coverage'], POTENTIAL: ['path', 'residualConditions', 'directAccess'], UNKNOWN: ['residualConditions'],
+    };
+    for (const part of ['path', 'coverage', 'residualConditions', 'directAccess']) {
+      if (part in e !== parts[String(e['outcome'])].includes(part)) issues.push(`${part} disagrees with ${String(e['outcome'])}`);
+    }
+    if ((e['currency'] === null) !== (e['outcome'] === 'UNKNOWN')) issues.push('currency disagrees with outcome');
+    const decided = e['outcome'] === 'CONFIRMED' || e['outcome'] === 'DENIED';
+    if (e['definitive'] === true && !(decided && e['currency'] === 'CONTEMPORARY')) issues.push('definitive is not possible');
+    return issues;
+  },
+);
+export const ACCESS_REFUSAL = obj({ format: oneOf('access-refusal/1'), code: str, why: str, meaning: str });
+
+/* The governance API (M3-C). Read-only documents of the history of M3-B. */
+const rule = values<Rule>()(['G01', 'G02', 'G03', 'G04', 'G05']);
+const severity = values<Severity>()(['HIGH', 'MEDIUM', 'LOW']);
+const findingState = values<FindingState>()(['OPEN', 'CLOSED']);
+const change = values<Change>()(['OPENED', 'UNCHANGED', 'CHANGED', 'NOT_VERIFIABLE', 'CLOSED_COMPLIANT', 'CLOSED_ABSENT']);
+const moment = { sequence: int, evaluatedAt: str };
+const evaluationFields = {
+  ...moment, controls: int, controlsNotEvaluable: int, controlsDisabled: opt(int), objectsNotEvaluable: int, openFindings: int, sourcesChangedSince: arr(str),
+};
+const reason = obj({ code: str, detail: str });
+const recordedException = { reason: str, approvedBy: str, expiresAt: str };
+const findingFields = {
+  id: str, rule, severity, state: findingState, change, reopened: bool, object: ref, related: nul(ref), kind: str,
+  problem: nul(str), namespace: nul(str), name: nul(str), openedAt: str, lastShownAt: str, changedAt: str,
+  exception: nul(obj({ ...recordedException, expired: bool })),
+};
+/** A change that closes goes with a closed state, and no other does: the page puts the two side by side. */
+const closing = (f: Record<string, unknown>): string[] =>
+  String(f['change']).startsWith('CLOSED_') === (f['state'] === 'CLOSED') ? [] : ['state disagrees with change'];
+export const FINDING_PAGE = obj({ evaluation: nul(obj(evaluationFields)), findings: arr(obj(findingFields, closing)), next: nul(str) });
+
+const proof = {
+  evidence: arr(
+    obj({
+      role: str, object: ref, values: map(str),
+      observed: obj({ partition: str, standing: str, reasons: arr(reason), runId: str, observationId: str, since: str, age: str }),
+    }),
+  ),
+  coverage: arr(obj({ source: str, partition: str, type: str, runId: nul(str), blocking: arr(reason), qualifying: arr(reason) })),
+};
+const roleRef = obj({ kind: str, name: str });
+const detail: Schema = {
+  kind: 'tagged', tag: 'kind',
+  by: {
+    'leaver-account': obj({ kind: str, person: ref }),
+    'no-valid-owner': obj({ kind: str, problem: str, declaredOwner: nul(ref) }),
+    'binding-divergence': obj({
+      kind: str, problem: str,
+      observed: obj({
+        source: str, uid: str, namespace: str, name: str, roleRef, runId: str, observationId: str,
+        subjects: arr(obj({ kind: str, namespace: str, name: str, occurrences: int })),
+      }),
+      approved: nul(obj({ roleRef, subjects: arr(obj({ kind: str, namespace: str, name: str })) })),
+    }),
+    'member-not-admitted': obj({ kind: str, group: ref, outcome: str, answerDigest: str }),
+    'control-not-evaluable': obj({ kind: str, control: str, coverageProblems: arr(reason), objects: map(int) }),
+  },
+};
+export const FINDING_DOCUMENT = obj({
+  evaluation: nul(obj(evaluationFields)),
+  finding: obj(
+    {
+      ...findingFields, condition: str, shown: obj({ ...moment, detail, qualifications: arr(reason), ...proof }),
+      latest: nul(obj({ ...moment, change, reasons: arr(reason), ...proof })),
+    },
+    (f) => {
+      const seen = f['change'] === 'OPENED' || f['change'] === 'UNCHANGED' || f['change'] === 'CHANGED';
+      return [...closing(f), ...((f['latest'] === null) === seen ? [] : ['latest disagrees with change'])];
+    },
+  ),
+  history: arr(obj({ change, severity, exception: nul(obj(recordedException)), evaluations: int, from: obj(moment), to: obj(moment) })),
+  historyComplete: bool,
+});
+export const EVALUATION_DOCUMENT = obj({
+  evaluation: nul(
+    obj({
+      ...evaluationFields, id: str, recordedAt: str, rulesVersion: str, declarations: obj({ id: str, version: int, digest: str }),
+      epochs: map(str), ledgerEventId: str, runsInProgress: arr(obj({ source: str, runId: str, status: str })), changes: map(int),
+    }),
+  ),
+  controls: arr(obj({ rule, source: str, evaluable: bool, enabled: opt(bool), finding: nul(str), outcomes: map(int) })),
+  notEvaluable: arr(obj({ rule, object: ref, related: nul(ref), reasons: arr(reason) })),
+  notEvaluableComplete: bool,
+});
+
+/* The remediation API (M4-C). */
+const remediationState = values<RemediationState>()(['PROPOSED', 'SUBMITTED', 'VERIFYING', 'CLOSED']);
+const conclusion = values<Conclusion>()(['NOT_ACCEPTED', 'NOT_CHANGED', 'VERIFIED', 'NOT_SATISFIED', 'PARTIALLY_VERIFIED', 'UNKNOWN']);
+const conditionStatus = values<ConditionStatus>()(['SATISFIED', 'VIOLATED', 'UNDETERMINED']);
+const remediationSummary = obj(
+  {
+    operation: str, finding: str, condition: str, source: str, namespace: str, binding: str, state: remediationState,
+    conclusion: nul(conclusion), authorityState: nul(str), outcome: nul(str), proposedAt: str, closedAt: nul(str),
+  },
+  (s) => ((s['state'] === 'CLOSED') === (s['conclusion'] !== null) ? [] : ['conclusion disagrees with state']),
+);
+const verification = obj({
+  conditions: obj({ bindingAbsent: conditionStatus, notRecreated: conditionStatus, accessRemoved: conditionStatus }),
+  countsFrom: str, questions: int, gaps: arr(str), observationRun: opt(str), observationStartedAt: opt(str), observationComplete: opt(bool),
+  bindingOfThatName: opt(str), reviewAskedAt: opt(str), reviewFinishedAt: opt(str), allowed: opt(int), denied: opt(int),
+  unanswered: opt(int), stillGivenBy: opt(arr(str)),
+});
+export const REMEDIATION_LIST = obj({ remediations: arr(remediationSummary), authority: str });
+export const REMEDIATION_DETAIL = obj({
+  summary: remediationSummary, document: str, digest: str, impact: str, requester: str, observationRun: str,
+  questions: arr(obj({ apiGroup: str, resource: str, subresource: str, verb: str, name: str, allowed: nul(oneOf('ALLOWED', 'DENIED', 'UNKNOWN')) })),
+  questionGaps: arr(str),
+  events: arr(
+    obj({
+      number: int, state: remediationState, conclusion: nul(conclusion), authorityState: nul(str), attempt: nul(int), outcome: nul(str),
+      reportedAt: nul(str), detail: nul(str), verification: nul(verification), occurredAt: str, ledgerEventId: str,
+    }),
+  ),
+  authority: str,
+});
+
+/* The ledger API (M0.3), as the audit page reads it (UIR-013). */
+export const AUDIT_PAGE = obj({
+  events: arr(
+    obj({
+      sequence: int, eventId: str, recordClass: str, eventType: str, schemaVersion: int, occurredAt: str, actorType: str, actorId: str,
+      correlationId: str, sourceComponent: str, sourceChannel: str, targetType: nul(str), targetId: nul(str), outcome: str, payload: str,
+      relatedEventIds: arr(str), hashVersion: int, prevHash: str, hash: str,
+    }),
+  ),
+  nextAfter: int,
+});
+export const LEDGER_VERIFICATION = obj({
+  status: oneOf('VERIFIED', 'FAILED'), hashVersion: int, verifiedAt: str, eventCount: int, lastSequence: int, lastHash: nul(str), headSequence: int,
+  headHash: str, checkpoint: oneOf('NOT_PROVIDED', 'MATCHED', 'FAILED'), findings: arr(obj({ kind: str, sequence: int, detail: str })),
+  totalFindings: int, limitations: arr(str),
+});
+
 /** Every way `value` departs from `schema`, by JSON path; empty when it conforms. */
 export function violations(value: unknown, schema: Schema, path = '$'): string[] {
   switch (schema.kind) {
@@ -243,6 +524,12 @@ export function violations(value: unknown, schema: Schema, path = '$'): string[]
         : [`${path}: ${describe(value)} is not one of ${schema.values.join('|')}`];
     case 'nullable':
       return value === null ? [] : violations(value, schema.of, path);
+    case 'tagged': {
+      const tag = isRecord(value) ? value[schema.tag] : undefined;
+      return typeof tag === 'string' && Object.hasOwn(schema.by, tag)
+        ? violations(value, schema.by[tag], path)
+        : [`${path}.${schema.tag}: ${describe(tag)} is not one of ${Object.keys(schema.by).join('|')}`];
+    }
     case 'array':
       return Array.isArray(value)
         ? value.flatMap((item, i) => violations(item, schema.of, `${path}[${i}]`))

@@ -93,6 +93,9 @@ class KeycloakAdminAuthenticationIT {
             .withEnv("KC_BOOTSTRAP_ADMIN_USERNAME", BOOTSTRAP_ADMIN)
             .withEnv("KC_BOOTSTRAP_ADMIN_PASSWORD", BOOTSTRAP_PASSWORD)
             .withEnv("IDV_INITIAL_ADMIN_PASSWORD", INITIAL_ADMIN_PASSWORD)
+            // The rest of the realm file, not used by the core (ADR-052).
+            .withEnv("IDV_INITIAL_APPROVER_PASSWORD", KeycloakBrowserLogin.randomToken(24))
+            .withEnv("IDV_APPROVAL_CLIENT_SECRET", KeycloakBrowserLogin.randomToken(24))
             .withCopyFileToContainer(
                     MountableFile.forHostPath(REPOSITORY.resolve("infra/admin-plane/keycloak/import/identivyr-admin-realm.json")),
                     "/opt/keycloak/data/import/identivyr-admin-realm.json")

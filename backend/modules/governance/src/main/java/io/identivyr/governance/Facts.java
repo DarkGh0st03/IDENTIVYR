@@ -1,0 +1,216 @@
+package io.identivyr.governance;
+
+import io.identivyr.access.EntityRef;
+import io.identivyr.access.Reason;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
+import java.util.UUID;
+
+/**
+ * The observed state, already qualified, as the rules need it (ADR-051 §3). The core fills it from <b>one</b>
+ * projection session, objects that are no longer observed included. The rules never repair a fact: a value that
+ * contradicts itself or names an object twice is refused here, because it is a defect of whoever filled it.
+ *
+ * @param epochs the epoch of every source used, from the same session
+ */
+public record Facts(Instant evaluatedAt, String projectionConfigurationDigest, Map<String, String> epochs,
+        List<Person> people, List<Account> accounts, List<NonHuman> nonHumans, List<Binding> bindings,
+        List<Group> groups, List<Coverage> coverage) {
+
+    /** An HR record. {@code employment} is what HR says today, not what a date suggests. */
+    public record Person(EntityRef ref, Employment employment, Observed observed) {
+        public Person {
+            nonNull(ref, employment, observed);
+        }
+    }
+
+    public enum Employment { ACTIVE, LEAVE, TERMINATED, UNRECOGNIZED }
+
+    /** A directory account a person may hold. {@code enabled} is empty if the directory did not say. */
+    public record Account(EntityRef ref, String name, Optional<Boolean> enabled, Association association, Observed observed) {
+        public Account {
+            nonNull(ref, name, enabled, association, observed);
+        }
+    }
+
+    public enum Link {
+        /** Confirmed and contemporary: the only association that may name a person (ADR-043 §6). */
+        DEFINITIVE,
+        /** Candidate, ambiguous, not current, or with an identifier that leads nowhere: who holds it is not settled. */
+        UNSETTLED,
+        /** The directory states no identifier of a person. */
+        NO_IDENTIFIER
+    }
+
+    /** {@code reasons} qualify a definitive association, or say why there is none. An uncertain one carries no person. */
+    public record Association(Link link, Optional<EntityRef> person, Set<Reason> reasons) {
+        public Association {
+            nonNull(link, person);
+            reasons = Collections.unmodifiableSet(new TreeSet<>(reasons));
+            if (person.isPresent() != (link == Link.DEFINITIVE)) {
+                throw new IllegalArgumentException("a definitive association names a person, and no other does");
+            }
+        }
+    }
+
+    /**
+     * An identity that is non-human by its native type, or an account with an indicator of service use. It may
+     * also be listed as an {@link Account}. {@code namespace} is empty outside Kubernetes. Every machine belongs
+     * here, because any of them can be a member of a privileged group; {@code needsOwner} says whether G02 asks who
+     * answers for it (not for an ordinary workstation).
+     */
+    public record NonHuman(EntityRef ref, String namespace, String name, boolean needsOwner, Observed observed) {
+        public NonHuman {
+            nonNull(ref, namespace, name, observed);
+        }
+    }
+
+    /** {@code kind} is Role or ClusterRole; the API group is always the RBAC one (the connector accepts no other). */
+    public record RoleRef(String kind, String name) {
+        public RoleRef {
+            nonNull(kind, name);
+        }
+    }
+
+    /** User, Group or ServiceAccount, as written in the binding. {@code namespace} is empty for the first two. */
+    public record Subject(String kind, String namespace, String name) implements Comparable<Subject> {
+
+        private static final Comparator<Subject> ORDER =
+                Comparator.comparing(Subject::kind).thenComparing(Subject::namespace).thenComparing(Subject::name);
+
+        public Subject {
+            nonNull(kind, namespace, name);
+        }
+
+        @Override
+        public int compareTo(Subject other) {
+            return ORDER.compare(this, other);
+        }
+    }
+
+    /** A subject of a binding: the link and the subject are two observations. */
+    public record SubjectLink(Subject subject, int occurrences, Observed link, Observed object) {
+        public SubjectLink {
+            nonNull(subject, link, object);
+            if (occurrences < 1) {
+                throw new IllegalArgumentException("a subject occurs at least once");
+            }
+        }
+    }
+
+    /**
+     * A RoleBinding. {@code subjectCount} is the number of subjects the binding itself declares, repetitions
+     * included: it shows whether {@code subjects} are all of them.
+     */
+    public record Binding(EntityRef ref, String namespace, String name, RoleRef roleRef, int subjectCount,
+            List<SubjectLink> subjects, Observed observed) {
+        public Binding {
+            nonNull(ref, namespace, name, roleRef, observed);
+            subjects = subjects.stream().sorted(Comparator.comparing(SubjectLink::subject)).toList();
+            unique(subjects, SubjectLink::subject);
+        }
+    }
+
+    public record Group(EntityRef ref, String name, Observed observed) {
+        public Group {
+            nonNull(ref, name, observed);
+        }
+    }
+
+    /**
+     * One coverage entry of a source: what an absence in it, and the completeness of what was read, rest on.
+     *
+     * @param runId the run that last covered it; null if none did
+     * @param blocking why nothing can be concluded from an absence here (ADR-044 §2.1)
+     * @param qualifying why such a conclusion would not be contemporary
+     */
+    public record Coverage(String source, String partition, String type, UUID runId, Set<Reason> blocking,
+            Set<Reason> qualifying) {
+
+        static final Comparator<Coverage> ORDER = Comparator.comparing(Coverage::source)
+                .thenComparing(Coverage::partition).thenComparing(Coverage::type);
+
+        public Coverage {
+            nonNull(source, partition, type);
+            blocking = Collections.unmodifiableSet(new TreeSet<>(blocking));
+            qualifying = Collections.unmodifiableSet(new TreeSet<>(qualifying));
+            if (runId == null && blocking.isEmpty()) {
+                throw new IllegalArgumentException("an entry that no run covered supports nothing");
+            }
+        }
+
+        /** Complete, eligible, fresh, and of the right source: the only state that supports an absence. */
+        boolean clean() {
+            return blocking.isEmpty() && qualifying.isEmpty();
+        }
+    }
+
+    public Facts {
+        nonNull(evaluatedAt, projectionConfigurationDigest);
+        epochs = Collections.unmodifiableMap(new TreeMap<>(epochs));
+        people = sorted(people, Person::ref);
+        accounts = sorted(accounts, Account::ref);
+        nonHumans = sorted(nonHumans, NonHuman::ref);
+        bindings = sorted(bindings, Binding::ref);
+        groups = sorted(groups, Group::ref);
+        Map<EntityRef, Account> byRef = new HashMap<>();
+        accounts.forEach(a -> byRef.put(a.ref(), a));
+        for (NonHuman n : nonHumans) {
+            // One object listed twice was observed once. Only the standing may differ: whether it is non-human can be in doubt.
+            Account a = byRef.get(n.ref());
+            if (a != null && !(a.name().equals(n.name()) && a.observed().observationId().equals(n.observed().observationId())
+                    && a.observed().runId().equals(n.observed().runId()))) {
+                throw new IllegalArgumentException("an account and the non-human identity it is are two observations");
+            }
+        }
+        coverage = coverage.stream().sorted(Coverage.ORDER).toList();
+        unique(coverage, c -> List.of(c.source(), c.partition(), c.type()));
+        Set<String> used = new TreeSet<>();
+        people.forEach(x -> used.add(x.ref().source()));
+        accounts.forEach(x -> used.add(x.ref().source()));
+        nonHumans.forEach(x -> used.add(x.ref().source()));
+        bindings.forEach(x -> used.add(x.ref().source()));
+        groups.forEach(x -> used.add(x.ref().source()));
+        coverage.forEach(x -> used.add(x.source()));
+        if (!epochs.keySet().containsAll(used)) {
+            throw new IllegalArgumentException("a fact comes from a source without an epoch");
+        }
+    }
+
+    static final Comparator<EntityRef> REF = Comparator.comparing(EntityRef::source).thenComparing(EntityRef::type)
+            .thenComparing(EntityRef::nativeId);
+
+    private static <T> List<T> sorted(Collection<T> items, java.util.function.Function<T, EntityRef> ref) {
+        List<T> out = new ArrayList<>(items);
+        out.sort(Comparator.comparing(ref, REF));
+        unique(out, ref);
+        return List.copyOf(out);
+    }
+
+    private static <T> void unique(Collection<T> items, java.util.function.Function<T, ?> key) {
+        Set<Object> seen = new HashSet<>();
+        for (T item : items) {
+            if (!seen.add(key.apply(item))) {
+                throw new IllegalArgumentException("a fact is given twice");
+            }
+        }
+    }
+
+    private static void nonNull(Object... values) {
+        for (Object v : values) {
+            Objects.requireNonNull(v, "a component of a fact is missing");
+        }
+    }
+}

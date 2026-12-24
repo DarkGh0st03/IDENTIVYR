@@ -1,19 +1,24 @@
 # M0 lab: administrative plane, platform database and synthetic data (M0.2, M0.3)
 
-The M0 lab has five parts:
+The lab has seven parts:
 
 - the admin plane: an admin PostgreSQL and an admin Keycloak (M0.2);
 - the platform database `platform-db`, which holds the evidence ledger (M0.3);
+- the approval authority's database `approval-db` (M4-A), apart from the core's: see [the approval authority](#the-approval-authority);
+- the executor's database `executor-db` (M4-B);
 - the synthetic organization dataset (M0.3);
 - the core API, which validates admin access tokens and records audit events;
 - the Angular console, which signs administrators in and shows the read-only identity inventory.
 
-The decisions are recorded in four ADRs:
+The decisions are recorded in seven ADRs:
 
 - ADR-033, amended in M0.3;
 - ADR-034;
 - ADR-035: persistence and the ledger;
-- ADR-036: synthetic data and the lab lifecycle.
+- ADR-036: synthetic data and the lab lifecycle;
+- ADR-052: the approval authority;
+- ADR-053: the Kubernetes executor;
+- ADR-054: the proposal and the verification of a removal.
 
 ## 1. Prerequisites
 
@@ -21,40 +26,44 @@ The decisions are recorded in four ADRs:
 - A Bash shell: Git Bash, WSL or Linux.
 - The M0.1 toolchain: Temurin 25 and Node.js 24 (see [development setup](../development-setup.md)).
 - Python 3.11 or later (standard library only) for the synthetic data generator.
-- About 2.5 GiB of free memory for the three containers (`platform-db` has a 512 MiB limit).
+- `openssl`, for the approval authority's signing key.
+- About 3.5 GiB of free memory for the five containers (each database has a 512 MiB limit, `executor-db` 256 MiB).
 - A container host that is **not in FIPS mode**: the Keycloak image is not assessed for it. `up` checks before it starts anything, and accepts only a kernel that reports `fips_enabled=0`, or one built without FIPS support. For the latter it reads the kernel's own configuration, or the one its package installs in `/boot` on the Docker host. It refuses a FIPS host, and also a host whose state cannot be determined. There is no option to skip the check, and nothing is changed on the host or in the JVM. Always start the lab with `admin-plane.sh`: a direct `docker compose up` skips the check, and the start script alone refuses a reported FIPS mode but not an undetermined state.
-- Free loopback ports: 8180 (Keycloak), 15432 (`platform-db`), 8080 (core), 4200 (console). `smoke` and `discover` run the core on 18080; `discover` also uses 18443 (ingest listener).
+- Free loopback ports: 8180 (Keycloak), 15432 (`platform-db`), 15433 (`approval-db`), 15434 (`executor-db`), 8080 (core), 8083 (approval authority; `smoke` uses it too), 4200 (console). `smoke` and `discover` run the core on 18080; `discover` also uses 18443 (ingest listener).
 
 The Compose project is named `identivyr-admin` by default. It creates only resources with that prefix:
 
-- three containers;
-- the networks `identivyr-admin_admin-db`, `identivyr-admin_admin-edge` and `identivyr-admin_platform-db`;
-- the volumes `identivyr-admin_pg-data` and `identivyr-admin_platform-pg-data`.
+- five containers;
+- the networks `identivyr-admin_admin-db`, `identivyr-admin_admin-edge`, `identivyr-admin_platform-db`, `identivyr-admin_approval-db` and `identivyr-admin_executor-db`;
+- the volumes `identivyr-admin_pg-data`, `identivyr-admin_platform-pg-data`, `identivyr-admin_approval-pg-data` and `identivyr-admin_executor-pg-data`.
 
 The dataset is written to `.lab-data/identivyr-admin/synthetic-org/` (git-ignored). Set `IDV_LAB_PROJECT=identivyr-<name>` to run a separate lab under another project name and dataset directory. Only one lab at a time can publish the fixed ports. No command touches other Compose projects.
 
 ## 2. Operation
 
-Build the jars once (`migrate` and `smoke` use the core jar; `discover` uses both):
+Build the jars once (`migrate`, `verify` and `smoke` use those of the core and of the authority; `discover` uses those of the core and of the read plane):
 
 ```bash
-cd backend && ./mvnw -B -ntp -pl apps/core-app,apps/read-plane-app -am package -DskipTests && cd ..
+cd backend && ./mvnw -B -ntp -pl apps/core-app,apps/read-plane-app,apps/approval-authority-app,apps/executor-app,apps/access-verifier-app -am package -DskipTests && cd ..
 ```
 
 ```bash
 infra/admin-plane/admin-plane.sh bootstrap   # once: generates secrets in infra/admin-plane/.secrets/ (git-ignored)
-infra/admin-plane/admin-plane.sh up          # starts and waits until all three services are healthy
-infra/admin-plane/admin-plane.sh migrate     # applies the platform database migrations (migration role)
+infra/admin-plane/admin-plane.sh up          # starts and waits until all five services are healthy
+infra/admin-plane/admin-plane.sh migrate     # applies the migrations of the core's and the authority's databases (each with its migration role)
 infra/admin-plane/admin-plane.sh seed        # generates and validates the synthetic organization (seed 20261207, small)
 infra/admin-plane/admin-plane.sh verify      # health, exposure, issuer, roles and isolation, schema, dataset, secret hygiene
-infra/admin-plane/admin-plane.sh smoke       # starts the core briefly: readiness with the database, 401 without a token
+infra/admin-plane/admin-plane.sh smoke       # starts the core, then the authority, briefly: readiness, 401 without a token, sign-in at Keycloak
 infra/admin-plane/admin-plane.sh service-pki # M1.1: lab service CA and the core's and read plane's certificates (once)
 infra/admin-plane/admin-plane.sh hr-export   # M1.1: HR source export of the dataset (two read-only CSV files)
 infra/admin-plane/admin-plane.sh discover    # M1.1: core with its mTLS ingest listener, HR discovery twice, checks, stop
 infra/admin-plane/admin-plane.sh kubernetes-discover   # M1.2: on a running Kind lab: fixtures, identity, denials, four runs, comparison
+infra/admin-plane/admin-plane.sh kubernetes-executor   # M4-B: on a prepared Kind lab: the executor's identity, denials and deletions
+infra/admin-plane/admin-plane.sh executor-db # M4-B: migrates the executor's database and checks its isolation (needs the executor jar)
 infra/admin-plane/admin-plane.sh kubernetes-lifecycle  # M1.2: the full lab lifecycle with the Kind cluster, as CI runs it
 infra/admin-plane/admin-plane.sh status
 infra/admin-plane/admin-plane.sh down        # stops; data is kept
+infra/admin-plane/admin-plane.sh renew-keycloak   # deletes the accounts only and imports the realm again; the platform's data are kept
 infra/admin-plane/admin-plane.sh reset       # deletes this lab's data, then up, migrate and seed again
 infra/admin-plane/admin-plane.sh teardown    # stops and deletes this lab's data (secrets are kept)
 infra/admin-plane/admin-plane.sh lifecycle   # the full lab lifecycle with discover, as CI runs it (about 6 minutes once images are pulled)
@@ -62,11 +71,26 @@ infra/admin-plane/admin-plane.sh lifecycle   # the full lab lifecycle with disco
 
 `reset` and `teardown` print their scope first: the project's containers, networks and named volumes, and the dataset directory. They never use `prune` or global filters.
 
+**Upgrading a lab created by M1.5 or later.** Follow [this procedure](../hardening.md#10-upgrade-from-m15), tried from M1.5: the platform's data are kept, and it says how to go back. `reset` is not needed.
+
 **Upgrading a lab created by M0.2.** Its admin PostgreSQL volume still contains the retired `identivyr` database, so `verify` reports it. Run `bootstrap` (it creates the three new secrets and keeps the others), then `reset` once. `reset` deletes the lab's data: the Keycloak realm is re-imported, so the initial administrator's first login and TOTP enrolment must be repeated. `.secrets/identivyr_core_db_password` is no longer used and can be deleted.
 
-- The first `up` pulls the two images (about 1.2 GB on disk as reported by Docker Desktop: Keycloak 750 MB, PostgreSQL 433 MB), and takes about 3.5 minutes on the reference host including the pull. Later starts take about 1–2 minutes, because Keycloak rebuilds its server configuration at each start.
-- Secrets are never printed. The initial administrator is `idv-admin`. Its **temporary** password is the content of `infra/admin-plane/.secrets/initial_admin_password`.
+- The first `up` pulls Keycloak and builds the PostgreSQL image from its pinned base ([built images](../security/container-image-findings.md#8-built-images)), which needs access to the Go module proxy and to the Alpine package mirror. Before the build existed, the two images took about 1.2 GB on disk as reported by Docker Desktop (Keycloak 750 MB, PostgreSQL 433 MB), and the first `up` took about 3.5 minutes on the reference host including the pull. Later starts take about 1–2 minutes, because Keycloak rebuilds its server configuration at each start.
+- Secrets are never printed. The initial administrator is `idv-admin`. Its **temporary** password is the content of `infra/admin-plane/.secrets/initial_admin_password`. The second person, who approves, is `idv-approver`, with `initial_approver_password`.
 - To rotate all secrets, stop the plane, delete `infra/admin-plane/.secrets/`, run `bootstrap`, then `reset`.
+
+### The approval authority
+
+With the lab up and migrated:
+
+```bash
+S=infra/admin-plane/.secrets
+IDENTIVYR_APPROVAL_SECRETS_DIR=$S/approval-runtime \
+IDENTIVYR_APPROVAL_SIGNING_KEY_FILE=$S/approval-signing/approval_signing_key.pem \
+  java -jar backend/apps/approval-authority-app/target/approval-authority-app-*-exec.jar
+```
+
+Open `http://approval.localhost:8083/approval`. The two people are `idv-admin` (requester) and `idv-approver`; each needs a second factor of their own. No component submits operations yet, so the page has none to decide. What the authority guarantees, and what it does not, is in the [architecture overview](../architecture.md#approval-authority).
 
 ### Startup, failure and recovery of the platform database
 
@@ -77,7 +101,7 @@ infra/admin-plane/admin-plane.sh lifecycle   # the full lab lifecycle with disco
   - authorization denials are still returned as 403 (their audit is best-effort).
 - **Recovery.** Start the database again (`admin-plane.sh up`). The core reconnects by itself, with no restart, and readiness returns to 200.
 - **Integrity problem.** Call the verification endpoint (§4). A `FAILED` report lists the first findings. The ledger is never repaired in place: keep the volume for investigation and record the report. To return to a clean lab, run `reset`, which deletes the ledger.
-- **Credentials.** The runtime password is read from `IDENTIVYR_CORE_SECRETS_DIR` (the file `identivyr_app_db_password`). It is never an environment variable or an argument. A wrong or missing password fails startup with an authentication error and no password in the log.
+- **Credentials.** The runtime password is read from `IDENTIVYR_CORE_SECRETS_DIR` (the file `identivyr_app_db_password`), next to the certificate of the database (`database_certificate.pem`). It is never an environment variable or an argument. A wrong or missing password fails startup with an authentication error and no password in the log.
 
 ### Keycloak endpoints
 
@@ -95,11 +119,13 @@ There is no master-realm administrator. Realm changes are made in `infra/admin-p
 | --- | --- | --- |
 | `IDENTIVYR_ADMIN_OIDC_ISSUER_URI` | `http://localhost:8180/realms/identivyr-admin` | Exact expected `iss`. Must use HTTPS unless the host is a loopback name. |
 | `IDENTIVYR_ADMIN_OIDC_JWK_SET_URI` | issuer + `/protocol/openid-connect/certs` | Signing keys. Same transport rule. |
-| `IDENTIVYR_CORE_SECRETS_DIR` | `/run/secrets/identivyr-core` | Directory with the file `identivyr_app_db_password` (Spring config tree). Lab: `infra/admin-plane/.secrets/core-runtime`. |
+| `IDENTIVYR_CORE_SECRETS_DIR` | `/run/secrets/identivyr-core` | Directory with the files `identivyr_app_db_password` (Spring config tree) and `database_certificate.pem`, the only certificate accepted from the database. Lab: `infra/admin-plane/.secrets/core-runtime`. |
 | `IDENTIVYR_PLATFORM_DB_HOST`, `IDENTIVYR_PLATFORM_DB_PORT` | `127.0.0.1`, `15432` | Platform database. User `identivyr_app`, database `identivyr`. |
 | `IDENTIVYR_CORE_PORT` | `8080` | HTTP port of the core |
 
-The `migrate` command (`java -jar core-app-*-exec.jar migrate`) reads `IDENTIVYR_PLATFORM_DB_URL` (optional; default `jdbc:postgresql://127.0.0.1:15432/identivyr`) and `IDENTIVYR_MIGRATION_SECRETS_DIR` (the file `identivyr_migrator_db_password`). `admin-plane.sh migrate` sets both.
+The `migrate` command (`java -jar core-app-*-exec.jar migrate`) reads `IDENTIVYR_PLATFORM_DB_URL` (optional; default `jdbc:postgresql://127.0.0.1:15432/identivyr`) and `IDENTIVYR_MIGRATION_SECRETS_DIR` (the files `identivyr_migrator_db_password` and `database_certificate.pem`). `admin-plane.sh migrate` sets both.
+
+`java -jar core-app-*-exec.jar verify-ledger` checks the whole chain of the core's ledger without starting the core, with the settings of the table. Exit status: 0 verified, 1 not verified, 2 not read.
 
 Audience (`identivyr-core-api`), authorized client (`identivyr-admin-web`), required `acr` (`mfa`), clock skew (30 s) and JWKS timeout (5 s) are fixed in `application.yml`.
 
@@ -262,7 +288,7 @@ On the laboratory dataset the complete listing stays well inside the default bou
 infra/admin-plane/scan-images.sh /path/to/trivy /tmp/image-scan
 ```
 
-The script scans every digest-pinned image in `compose.yaml`, and since M1.2 the lab images pinned in `infra/kubernetes-lab/versions.env` (the Kind node image), and writes a full report per image. For a lab image the gate is report-only (CI warning, by Project Owner decision; see the [Kind node image assessment](../security/kind-node-image.md)) only if `infra/admin-plane/lab-image-gate.json` approves its exact digest; any other lab image or digest is gated like a Compose image. Findings and operational failures are kept apart: Trivy's gate and the reconciliation exit 3 for findings, and any other failure (scanner, report generation, validation, reconciliation) fails the job for every image, report-only or not. Everything below applies unchanged to the Compose images. It fails on CRITICAL or HIGH findings that have a fix, unless an exception in `infra/admin-plane/image-exceptions.json` matches them exactly: the image digest, the vulnerability id, the package URL with its version, and the location. A group that names a platform applies only if the scan report shows that the image was scanned for exactly that platform; a report that does not identify the image or its platform fails the job. Each exception has a classification, a justification, evidence, and an expiry at most 90 days after creation. `image_exceptions.py` validates the file first, generates the Trivy ignore file for each image digest into the report directory, and reconciles the full report. The generated ignore file is not a security decision: Trivy checks neither the digest nor the platform it was generated for, so do not use it outside this script. Run its tests with `TRIVY_BIN=/path/to/trivy python3 -m unittest discover -s infra/admin-plane/tests -v`; without `TRIVY_BIN`, only the unit tests run. CI runs it in the "Container image scan" job, with Trivy 0.76.2 verified by checksum (ADR-033). Locally it needs a Trivy binary.
+The script scans every image in `compose.yaml` (pinned by digest, or built here and listed in `built-images.env`), and since M1.2 the lab images pinned in `infra/kubernetes-lab/versions.env` (the Kind node image), and writes a full report per image. For a lab image the gate is report-only (CI warning, by Project Owner decision; see the [Kind node image assessment](../security/kind-node-image.md)) only if `infra/admin-plane/lab-image-gate.json` approves its exact digest; any other lab image or digest is gated like a Compose image. Findings and operational failures are kept apart: Trivy's gate and the reconciliation exit 3 for findings, and any other failure (scanner, report generation, validation, reconciliation) fails the job for every image, report-only or not. Everything below applies unchanged to the Compose images. It fails on CRITICAL or HIGH findings that have a fix, unless an exception in `infra/admin-plane/image-exceptions.json` matches them exactly: the image digest, the vulnerability id, the package URL with its version, and the location. A group that names a platform applies only if the scan report shows that the image was scanned for exactly that platform; a report that does not identify the image or its platform fails the job. Each exception has a classification, a justification, evidence, and an expiry at most 90 days after creation. `image_exceptions.py` validates the file first, generates the Trivy ignore file for each image digest into the report directory, and reconciles the full report. The generated ignore file is not a security decision: Trivy checks neither the digest nor the platform it was generated for, so do not use it outside this script. Run its tests with `TRIVY_BIN=/path/to/trivy python3 -m unittest discover -s infra/admin-plane/tests -v`; without `TRIVY_BIN`, only the unit tests run. CI runs it in the "Container image scan" job, with Trivy 0.76.2 verified by checksum (ADR-033). Locally it needs a Trivy binary.
 
 When an image digest changes, validation fails until that image's exceptions are removed or reassessed: a new digest inherits nothing. Rescan, assess each remaining finding as in [the image vulnerability assessment](../security/container-image-findings.md), and submit the new exceptions for approval. Reassess also when the network exposure, a trust boundary or the relevant functionality changes. Exceptions are never renewed automatically. A new or reassessed exception is added as `proposed`: it applies only in review mode (`IDV_EXCEPTIONS_MODE=review`, which CI sets for pull requests and feature branches), and validation fails on `main` until the exception is explicitly accepted with its approval recorded.
 
@@ -271,6 +297,6 @@ When an image digest changes, validation fails until that image's exceptions are
 - `./mvnw verify` in `backend/` runs `KeycloakAdminAuthenticationIT` against a real Keycloak. It needs Docker, and **fails rather than skips** when Docker is unavailable.
 - The Keycloak IT uses the image pinned in `compose.yaml` and the same realm file. It runs in a throwaway container with a test-only master administrator, which it uses to create test users with random passwords and TOTP secrets. It also performs the complete first login of the imported initial administrator.
 - `AdminApiKeyAvailabilityIT` simulates Keycloak outages and key rotation. Its 5-minute cache-expiry case is opt-in: `./mvnw -pl apps/core-app verify -Dit.test=AdminApiKeyAvailabilityIT -Didentivyr.slowTests=true`.
-- The core integration tests start a real platform database through Testcontainers (`PlatformTestDatabase`): the image pinned for `platform-db`, the same init script, the same migration code, and random passwords. They also need Docker and fail rather than skip.
+- The core integration tests start a real platform database through Testcontainers (`PlatformTestDatabase`): the image of `platform-db` (built from `infra/postgresql-image` before the first test), the same init script, the same migration code, and random passwords. They also need Docker and fail rather than skip.
 - Generator tests: `python3 -m unittest discover -s tools/synthetic-org/tests -v`.
 - Observation ingestion (M1.1): `ObservationIngestIT` starts the core with its real mTLS listener, client certificates from a throwaway test CA (`TestServicePki`, keytool) and the real platform database. The read plane's tests (`HrCsvConnectorTest`, `CoreDeliveryTest`, `DiscoverCommandTest`) need Python 3 for real HR exports, and fail rather than skip without it.

@@ -1,10 +1,13 @@
-# IDENTIVYR M0 lab: admin plane (admin PostgreSQL, admin Keycloak) and platform database.
+# IDENTIVYR M0 lab: admin plane (admin PostgreSQL, admin Keycloak), platform database and the Approval
+# Authority's database.
 #
 # Decisions: docs/05-architecture-design/adr/ADR-033-admin-plane-infrastructure.md (amended in M0.3)
 #            docs/05-architecture-design/adr/ADR-035-platform-persistence-and-evidence-ledger.md
+#            docs/05-architecture-design/adr/ADR-052-approval-and-execution-authority.md
 # Usage:     infra/admin-plane/admin-plane.sh help
 #
-# - Images are official and pinned by multi-architecture index digest.
+# - Keycloak is the official image, pinned by multi-architecture index digest. PostgreSQL is built from
+#   infra/postgresql-image/Dockerfile: the official image, pinned there, with gosu and packages corrected.
 # - Secrets are files under ./.secrets (git-ignored, created by `admin-plane.sh bootstrap`), mounted
 #   at /run/secrets. No secret is passed as an environment variable in this file, so `docker inspect`
 #   does not reveal any.
@@ -14,6 +17,8 @@
 #   published on the loopback interface only, because the core runs on the host. It accepts TCP logins
 #   only for the identivyr database and only from the migration and runtime roles; the superuser can
 #   log in only through the Unix socket inside the container. It shares no network with Keycloak.
+# - The Approval Authority's database (approval-db) is a third server, with the same rules and other roles:
+#   whoever controls the core's database server reads and changes no decision (ADR-052).
 # - Keycloak publishes its HTTP port on the loopback interface only. Its management port (health) is
 #   not published.
 # - No Keycloak master-realm administrator is created. The admin realm is configuration as code,
@@ -22,7 +27,9 @@ name: identivyr-admin
 
 services:
   postgres:
-    image: postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+    image: identivyr-postgresql:18.7-r1
+    # Built locally (admin-plane.sh), never looked up in a registry.
+    pull_policy: never
     environment:
       POSTGRES_USER: postgres
       POSTGRES_DB: postgres
@@ -56,10 +63,14 @@ services:
       timeout: 3s
       retries: 30
       start_period: 10s
+      # Asked every second while starting; the condition and the limits are unchanged.
+      start_interval: 1s
 
   platform-db:
-    # Same pinned image as the admin PostgreSQL: one image to patch and one set of reviewed findings.
-    image: postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+    # Same image as the admin PostgreSQL: one image to patch and one set of reviewed findings.
+    image: identivyr-postgresql:18.7-r1
+    # Built locally (admin-plane.sh), never looked up in a registry.
+    pull_policy: never
     environment:
       POSTGRES_USER: postgres
       POSTGRES_DB: postgres
@@ -69,12 +80,17 @@ services:
       - platform_db_superuser_password
       - identivyr_migrator_db_password
       - identivyr_app_db_password
+      - source: platform_db_server_key
+        target: database_server_key
+      - source: platform_db_server_certificate
+        target: database_server_certificate
     volumes:
       - platform-pg-data:/var/lib/postgresql
       - ./platform-db/initdb:/docker-entrypoint-initdb.d:ro
     ports:
       # Loopback only. Never publish on 0.0.0.0: the lab database is for processes on this machine.
-      - "127.0.0.1:15432:5432"
+      # The port numbers can be changed so that several labs can run side by side (docs/08-engineering/fast-validation.md).
+      - "127.0.0.1:${IDV_LAB_PLATFORM_DB_PORT:-15432}:5432"
     networks:
       - platform-db
     security_opt:
@@ -94,16 +110,110 @@ services:
       timeout: 3s
       retries: 30
       start_period: 10s
+      # Asked every second while starting; the condition and the limits are unchanged.
+      start_interval: 1s
+
+  approval-db:
+    image: identivyr-postgresql:18.7-r1
+    # Built locally (admin-plane.sh), never looked up in a registry.
+    pull_policy: never
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_DB: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/approval_db_superuser_password
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    secrets:
+      - approval_db_superuser_password
+      - approval_migrator_db_password
+      - approval_app_db_password
+      - source: approval_db_server_key
+        target: database_server_key
+      - source: approval_db_server_certificate
+        target: database_server_certificate
+    volumes:
+      - approval-pg-data:/var/lib/postgresql
+      - ./approval-db/initdb:/docker-entrypoint-initdb.d:ro
+    ports:
+      # Loopback only. Never publish on 0.0.0.0: the database is for the authority on this machine.
+      - "127.0.0.1:${IDV_LAB_APPROVAL_DB_PORT:-15433}:5432"
+    networks:
+      - approval-db
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD", "pg_isready", "--host=127.0.0.1", "--username=postgres", "--dbname=approval"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 10s
+      # Asked every second while starting; the condition and the limits are unchanged.
+      start_interval: 1s
+
+  # The executor's ledger (ADR-053): a server of its own, so that neither the core nor the Approval Authority
+  # shares a superuser, a network or a failure with it.
+  executor-db:
+    image: identivyr-postgresql:18.7-r1
+    # Built locally (admin-plane.sh), never looked up in a registry.
+    pull_policy: never
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_DB: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/executor_db_superuser_password
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    secrets:
+      - executor_db_superuser_password
+      - executor_migrator_db_password
+      - executor_db_password
+      - source: executor_db_server_key
+        target: database_server_key
+      - source: executor_db_server_certificate
+        target: database_server_certificate
+    volumes:
+      - executor-pg-data:/var/lib/postgresql
+      - ./executor-db/initdb:/docker-entrypoint-initdb.d:ro
+    ports:
+      # Loopback only, as platform-db.
+      - "127.0.0.1:${IDV_LAB_EXECUTOR_DB_PORT:-15434}:5432"
+    networks:
+      - executor-db
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD", "pg_isready", "--host=127.0.0.1", "--username=postgres", "--dbname=identivyr_executor"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 10s
+      # Asked every second while starting; the condition and the limits are unchanged.
+      start_interval: 1s
 
   keycloak:
-    image: quay.io/keycloak/keycloak:26.8.4@sha256:787cf57bff6f1b363a17e15bb87e08b9807159c67c22dc643cf794b740157504
+    image: quay.io/keycloak/keycloak:26.8.4@sha256:d6fa62cdbf02f731d58ecc23d26dc90d3696a7bd839d6452189ad19b454bb165
     entrypoint: ["/bin/bash", "/opt/identivyr/start-keycloak.sh"]
     environment:
       KC_DB: postgres
       KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
       KC_DB_USERNAME: keycloak
-      # Fixed issuer: http://localhost:8180/realms/identivyr-admin
-      KC_HOSTNAME: http://localhost:8180
+      # Fixed issuer, unless the lab moves the port: http://localhost:8180/realms/identivyr-admin
+      KC_HOSTNAME: http://localhost:${IDV_LAB_KEYCLOAK_PORT:-8180}
       KC_HOSTNAME_STRICT: "true"
       KC_HTTP_ENABLED: "true"
       KC_HTTP_PORT: "8080"
@@ -114,11 +224,13 @@ services:
     secrets:
       - keycloak_db_password
       - initial_admin_password
+      - initial_approver_password
+      - approval_oidc_client_secret
     volumes:
       - ./keycloak/start-keycloak.sh:/opt/identivyr/start-keycloak.sh:ro
       - ./keycloak/import:/opt/keycloak/data/import:ro
     ports:
-      - "127.0.0.1:8180:8080"
+      - "127.0.0.1:${IDV_LAB_KEYCLOAK_PORT:-8180}:8080"
     networks:
       - admin-db
       - admin-edge
@@ -144,6 +256,8 @@ services:
       timeout: 5s
       retries: 30
       start_period: 30s
+      # Asked every second while starting; the condition and the limits are unchanged.
+      start_interval: 1s
 
 secrets:
   postgres_superuser_password:
@@ -160,6 +274,36 @@ secrets:
     file: ./.secrets/core-migration/identivyr_migrator_db_password
   identivyr_app_db_password:
     file: ./.secrets/core-runtime/identivyr_app_db_password
+  initial_approver_password:
+    file: ./.secrets/initial_approver_password
+  # The Approval Authority: its database, its migration step, its runtime. The core reads none of them.
+  approval_db_superuser_password:
+    file: ./.secrets/approval_db_superuser_password
+  approval_migrator_db_password:
+    file: ./.secrets/approval-migration/approval_migrator_db_password
+  approval_app_db_password:
+    file: ./.secrets/approval-runtime/approval_app_db_password
+  approval_oidc_client_secret:
+    file: ./.secrets/approval-runtime/approval_oidc_client_secret
+  executor_db_superuser_password:
+    file: ./.secrets/executor_db_superuser_password
+  executor_migrator_db_password:
+    file: ./.secrets/executor-migration/executor_migrator_db_password
+  executor_db_password:
+    file: ./.secrets/executor-runtime/executor_db_password
+  # The databases' TLS keys and certificates (SR-014).
+  platform_db_server_key:
+    file: ./.secrets/database-tls/platform.key
+  platform_db_server_certificate:
+    file: ./.secrets/database-tls/platform.pem
+  approval_db_server_key:
+    file: ./.secrets/database-tls/approval.key
+  approval_db_server_certificate:
+    file: ./.secrets/database-tls/approval.pem
+  executor_db_server_key:
+    file: ./.secrets/database-tls/executor.key
+  executor_db_server_certificate:
+    file: ./.secrets/database-tls/executor.pem
 
 networks:
   # No external connectivity and no published ports: database traffic stays between the services.
@@ -170,7 +314,13 @@ networks:
   # Platform database only. Not internal, because Docker publishes ports only from non-internal
   # networks; the database itself never opens outbound connections.
   platform-db: {}
+  # The Approval Authority's database only: no path from the core's network to it.
+  approval-db: {}
+  # Executor database only.
+  executor-db: {}
 
 volumes:
   pg-data: {}
   platform-pg-data: {}
+  approval-pg-data: {}
+  executor-pg-data: {}

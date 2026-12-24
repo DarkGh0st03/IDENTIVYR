@@ -217,9 +217,47 @@ class ActiveDirectoryConnectorTest {
     }
 
     @Test
-    @DisplayName("a member that is not a user, computer or group is rejected, never dropped: the membership type is partial")
-    void unsupportedMember() throws Exception {
+    @DisplayName("a foreign security principal and a contact are members with a type of their own, and no objects of the source")
+    void foreignMembers() throws Exception {
+        String contact = "CN=card," + PEOPLE;
         domain.put(FSP, Map.of("objectClass", List.of("top", "foreignSecurityPrincipal"), "objectGUID", List.of(FakeDirectory.guidBytes(400))));
+        domain.put(contact, Map.of("objectClass", List.of("top", "person", "organizationalPerson", "contact"), "objectGUID", List.of(FakeDirectory.guidBytes(401))));
+        domain.group("CN=grp-external," + GROUPS, 211, 1211, "grp-external", GLOBAL_SECURITY, List.of(FSP, CAROL, contact));
+        Run run = run(connector(Map.of()));
+        assertThat(run.relationships()).filteredOn(r -> r.to().nativeId().value().equals(run.id("grp-external")))
+                .extracting(r -> r.from().type().value() + " " + r.from().nativeId().value()).containsExactlyInAnyOrder(
+                        "ad.user " + run.id("carol.verdi"), "ad.foreign-security-principal " + AdValues.guid(FakeDirectory.guidBytes(400)),
+                        "ad.contact " + AdValues.guid(FakeDirectory.guidBytes(401)));
+        assertThat(run.objects()).extracting(o -> o.object().type().value()).doesNotContain("ad.foreign-security-principal", "ad.contact");
+        assertThat(run.result().coverage()).allSatisfy(c -> assertThat(c.status()).isEqualTo(CoverageStatus.COMPLETE));
+    }
+
+    @Test
+    @DisplayName("a member of another class, one that cannot be read and one beyond the lookups are rejected, each with its own problem")
+    void unsupportedMember() throws Exception {
+        String shadow = "CN=shadow," + PEOPLE;
+        String noClass = "CN=no-class," + PEOPLE;
+        String noGuid = "CN=no-guid," + PEOPLE;
+        domain.put(shadow, Map.of("objectClass", List.of("top", "msDS-ShadowPrincipal"), "objectGUID", List.of(FakeDirectory.guidBytes(402))));
+        domain.put(noClass, Map.of("objectGUID", List.of(FakeDirectory.guidBytes(403))));
+        domain.put(noGuid, Map.of("objectClass", List.of("top", "contact")));
+        for (String[] c : new String[][] {{shadow, "active-directory.unsupported-member"}, {noClass, "active-directory.unreadable.member"},
+                {noGuid, "active-directory.unreadable.member"}, {"CN=gone," + PEOPLE, "active-directory.unreadable.member"}}) {
+            domain.group("CN=grp-external," + GROUPS, 211, 1211, "grp-external", GLOBAL_SECURITY, List.of(c[0], CAROL));
+            Run run = run(connector(Map.of()));
+            assertThat(run.members("grp-external")).as(c[0]).containsExactly("carol.verdi");
+            assertThat(status(run, "ad.member-of")).as(c[0]).isEqualTo(CoverageStatus.PARTIAL);
+            assertThat(run.result().problems()).as(c[0]).anySatisfy(p -> assertThat(p.code()).isEqualTo(c[1]));
+        }
+        Run spent = run(connector(Map.of("max-lookups", "0")));
+        assertThat(spent.result().problems()).filteredOn(p -> p.locator().filter(l -> l.value().endsWith(spent.id("grp-external"))).isPresent())
+                .extracting(p -> p.code()).containsExactly("active-directory.lookup-limit");
+    }
+
+    @Test
+    @DisplayName("a rejected member is counted, and the others are recorded")
+    void rejectedMemberIsCounted() throws Exception {
+        domain.put(FSP, Map.of("objectClass", List.of("top", "msDS-ShadowPrincipal"), "objectGUID", List.of(FakeDirectory.guidBytes(400))));
         domain.group("CN=grp-external," + GROUPS, 211, 1211, "grp-external", GLOBAL_SECURITY, List.of(FSP, CAROL));
         Run run = run(connector(Map.of()));
         assertThat(run.members("grp-external")).containsExactly("carol.verdi");
@@ -229,6 +267,199 @@ class ActiveDirectoryConnectorTest {
                     assertThat(c.rejected()).isEqualTo(1);
                 });
         assertThat(run.result().problems()).anySatisfy(p -> assertThat(p.code()).isEqualTo("active-directory.unsupported-member"));
+    }
+
+    @Test
+    @DisplayName("two accounts whose names differ by one space are two accounts: only the member is a member")
+    void namesThatDifferByASpace() throws Exception {
+        String spaced = "CN=Rossi\\, Mario," + PEOPLE;
+        String plain = "CN=Rossi\\,Mario," + PEOPLE;
+        domain.user(spaced, 501, 1501, "rossi.spaced", 0x200, Map.of());
+        domain.user(plain, 502, 1502, "rossi.plain", 0x200, Map.of());
+        domain.group("CN=grp-spaced," + GROUPS, 511, 1511, "grp-spaced", GLOBAL_SECURITY, List.of(spaced));
+        domain.group("CN=grp-plain," + GROUPS, 512, 1512, "grp-plain", GLOBAL_SECURITY, List.of(plain));
+        Run run = run(connector(Map.of()));
+        assertThat(run.members("grp-spaced")).containsExactly("rossi.spaced");
+        assertThat(run.members("grp-plain")).containsExactly("rossi.plain");
+        assertThat(run.result().coverage()).allSatisfy(c -> assertThat(c.status()).isEqualTo(CoverageStatus.COMPLETE));
+        // The names alone are enough: the directory need not be asked.
+        assertThat(run(connector(Map.of("max-lookups", "0"))).members("grp-spaced")).containsExactly("rossi.spaced");
+    }
+
+    @Test
+    @DisplayName("names that case folding cannot tell apart are two names")
+    void namesThatFoldTogether() throws Exception {
+        String kelvin = "CN=\u212Aarl," + PEOPLE;
+        String latin = "CN=karl," + PEOPLE;
+        domain.user(kelvin, 501, 1501, "karl.kelvin", 0x200, Map.of());
+        domain.user(latin, 502, 1502, "karl.latin", 0x200, Map.of());
+        domain.group("CN=grp-kelvin," + GROUPS, 511, 1511, "grp-kelvin", GLOBAL_SECURITY, List.of(kelvin));
+        domain.group("CN=grp-latin," + GROUPS, 512, 1512, "grp-latin", GLOBAL_SECURITY, List.of(latin));
+        Run run = run(connector(Map.of()));
+        assertThat(run.members("grp-kelvin")).containsExactly("karl.kelvin");
+        assertThat(run.members("grp-latin")).containsExactly("karl.latin");
+        // The names alone are enough: the directory need not be asked.
+        run = run(connector(Map.of("max-lookups", "0")));
+        assertThat(run.members("grp-kelvin")).containsExactly("karl.kelvin");
+        assertThat(run.members("grp-latin")).containsExactly("karl.latin");
+        assertThat(status(run, "ad.member-of")).isEqualTo(CoverageStatus.COMPLETE);
+    }
+
+    @Test
+    @DisplayName("a contact whose name folds onto that of a user is not that user: the contact is the member, not the account")
+    void contactThatFoldsOntoAUser() throws Exception {
+        String contact = "CN=\u212Aarl," + PEOPLE;
+        domain.put(contact, Map.of("objectClass", List.of("top", "contact"), "objectGUID", List.of(FakeDirectory.guidBytes(501))));
+        domain.user("CN=karl," + PEOPLE, 502, 1502, "karl.latin", 0x200, Map.of());
+        domain.group("CN=grp-contact," + GROUPS, 511, 1511, "grp-contact", GLOBAL_SECURITY, List.of(contact));
+        Run run = run(connector(Map.of()));
+        assertThat(run.members("grp-contact")).as("no observed object").containsExactly("?" + AdValues.guid(FakeDirectory.guidBytes(501)));
+        assertThat(status(run, "ad.member-of")).isEqualTo(CoverageStatus.COMPLETE);
+        // A value written in another case names the account all the same: that is for the directory to say.
+        domain.group("CN=grp-upper," + GROUPS, 512, 1512, "grp-upper", GLOBAL_SECURITY, List.of("CN=KARL," + PEOPLE));
+        assertThat(run(connector(Map.of())).members("grp-upper")).containsExactly("karl.latin");
+    }
+
+    // --- Denied reads: the directory answers them as absences ------------------------------------
+
+    static CoverageStatus status(Run run, String type) {
+        return run.result().coverage().stream().filter(c -> c.type().value().equals(type)).findFirst().orElseThrow().status();
+    }
+
+    /** Asserts which types lost completeness, all the others keeping it, and the problem that says why. */
+    static void assertPartial(Run run, String code, long occurrences, String... types) {
+        assertThat(run.result().coverage()).allSatisfy(c -> assertThat(c.status()).as(c.type().value())
+                .isEqualTo(List.of(types).contains(c.type().value()) ? CoverageStatus.PARTIAL : CoverageStatus.COMPLETE));
+        assertThat(run.result().problems()).anySatisfy(p -> {
+            assertThat(p.code()).isEqualTo("active-directory.unreadable." + code);
+            assertThat(p.errorClass()).isEqualTo(ErrorClass.AUTHORIZATION);
+            assertThat(p.occurrences()).isEqualTo(occurrences);
+        });
+    }
+
+    static final String[] ALL_TYPES = {"ad.user", "ad.computer", "ad.group", "ad.organizational-unit", "ad.member-of", "ad.primary-group"};
+
+    @Test
+    @DisplayName("a group whose members may not be read is not an empty group: the membership type is partial and the group is named")
+    void unreadableMembers() throws Exception {
+        domain.deny(TELLERS, "member");
+        Run run = run(connector(Map.of()));
+        assertThat(run.members("grp-tellers")).isEmpty();
+        assertThat(run.members("grp-branch-staff")).hasSize(3);
+        assertPartial(run, "members", 1, "ad.member-of");
+        assertThat(run.result().problems()).singleElement().satisfies(p -> assertThat(p.locator().orElseThrow().value())
+                .isEqualTo("ldap:objectGUID=" + run.id("grp-tellers")));
+    }
+
+    @Test
+    @DisplayName("an empty group whose members may not be read is just as unknown: the directory answers both alike")
+    void unreadableEmptyGroup() throws Exception {
+        domain.deny(ORPHAN, "member");
+        assertPartial(run(connector(Map.of())), "members", 1, "ad.member-of");
+    }
+
+    @Test
+    @DisplayName("without a descriptor, a token or a schema nothing absent is proven; a returned list needs no proof")
+    void noProof() throws Exception {
+        domain.entries.get(FakeDirectory.norm(ORPHAN)).remove("ntsecuritydescriptor");
+        Run run = run(connector(Map.of()));
+        assertPartial(run, "members", 1, "ad.member-of", "ad.group");
+        assertThat(run.members("grp-tellers")).hasSize(2);
+
+        domain();
+        domain.entries.get(FakeDirectory.norm(TELLERS)).remove("ntsecuritydescriptor");
+        run = run(connector(Map.of()));
+        assertPartial(run, "admin-count", 1, "ad.group");
+        assertThat(run.members("grp-tellers")).hasSize(2);
+
+        domain();
+        domain.token = List.of();
+        assertThat(status(run(connector(Map.of())), "ad.member-of")).isEqualTo(CoverageStatus.PARTIAL);
+
+        domain();
+        domain.schemaFailure = FakeDirectory.failure(ErrorClass.AUTHORIZATION, "active-directory.permission-denied");
+        assertThat(status(run(connector(Map.of())), "ad.member-of")).isEqualTo(CoverageStatus.PARTIAL);
+
+        domain();
+        domain.schemaFailure = FakeDirectory.failure(ErrorClass.UNAVAILABLE, "active-directory.unavailable");
+        assertThatThrownBy(() -> run(connector(Map.of()))).isInstanceOfSatisfying(ConnectorException.class,
+                e -> assertThat(e.errorClass()).isEqualTo(ErrorClass.UNAVAILABLE));
+    }
+
+    @Test
+    @DisplayName("an account whose primary group may not be read makes the accounts and the primary groups partial")
+    void unreadablePrimaryGroup() throws Exception {
+        domain.deny(ALICE, "primaryGroupID");
+        Run run = run(connector(Map.of()));
+        assertPartial(run, "primary-group", 1, "ad.user", "ad.primary-group");
+        assertThat(run.byName("alice.rossi").facts().values()).doesNotContainKey("primary_group_id");
+    }
+
+    @Test
+    @DisplayName("facts every object has, or proven readable, decide completeness: a missing one is reported, never invented")
+    void unreadableAttributes() throws Exception {
+        for (var c : Map.of("userAccountControl", "user-account-control", "sAMAccountName", "sam-account-name",
+                "employeeID", "employee-id", "employeeNumber", "employee-number", "userPrincipalName", "user-principal-name",
+                "adminCount", "admin-count", "objectSid", "object-sid").entrySet()) {
+            domain();
+            domain.deny(BOB, c.getKey());
+            domain.deny(CAROL, c.getKey());
+            assertPartial(run(connector(Map.of())), c.getValue(), 2, "ad.user");
+        }
+        domain();
+        domain.deny(BOB, "userAccountControl");
+        assertThat(run(connector(Map.of())).byName("bob.bianchi").facts().values()).doesNotContainKeys("account_disabled", "user_account_control");
+        domain();
+        domain.deny(TELLERS, "groupType");
+        assertPartial(run(connector(Map.of())), "group-type", 1, "ad.group");
+        domain();
+        domain.deny(WS, "dNSHostName");
+        assertPartial(run(connector(Map.of())), "dns-host-name", 1, "ad.computer");
+    }
+
+    @Test
+    @DisplayName("a service principal name that may not be read is unknown, not false")
+    void unreadableServicePrincipalName() throws Exception {
+        domain.deny(READER, "servicePrincipalName");
+        Run run = run(connector(Map.of()));
+        assertPartial(run, "service-principal-name", 1, "ad.user");
+        assertThat(run.byName("svc-idv-read").facts().values()).doesNotContainKey("has_service_principal_name");
+        assertThat(run.byName("alice.rossi").facts().values()).containsEntry("has_service_principal_name", "false");
+    }
+
+    @Test
+    @DisplayName("an object of which nothing may be read could be anything: every type of the subtree is partial")
+    void unreadableObject() throws Exception {
+        domain.denyAll(CAROL);
+        domain.group(BRANCH, 201, 1201, "grp-branch-staff", UNIVERSAL_DISTRIBUTION, List.of(TELLERS, WS));
+        Run run = run(connector(Map.of()));
+        assertPartial(run, "object", 1, ALL_TYPES);
+        assertThat(run.objects()).noneSatisfy(o -> assertThat(o.object().nativeId().value()).isEqualTo(AdValues.guid(FakeDirectory.guidBytes(103))));
+    }
+
+    @Test
+    @DisplayName("a container whose children may not be listed may hold anything: every type of the subtree is partial")
+    void unlistableContainer() throws Exception {
+        domain.denyList("OU=Computers," + ROOT);
+        domain.group(BRANCH, 201, 1201, "grp-branch-staff", UNIVERSAL_DISTRIBUTION, List.of(TELLERS, CAROL));
+        assertPartial(run(connector(Map.of())), "children", 1, ALL_TYPES);
+
+        domain();
+        String container = "CN=Shared," + ROOT;
+        domain.put(container, Map.of("objectClass", List.of("top", "container"), "objectGUID", List.of(FakeDirectory.guidBytes(6))));
+        assertThat(run(connector(Map.of())).result().coverage()).allSatisfy(c -> assertThat(c.status()).isEqualTo(CoverageStatus.COMPLETE));
+        domain.denyList(container);
+        assertPartial(run(connector(Map.of())), "children", 1, ALL_TYPES);
+    }
+
+    @Test
+    @DisplayName("a member range that stops being returned is a broken read, not the end of the list")
+    void vanishingRange() throws Exception {
+        domain.group(BRANCH, 201, 1201, "grp-branch-staff", UNIVERSAL_DISTRIBUTION, List.of(TELLERS, CAROL, WS));
+        domain.withheldFromReads = "member";
+        Run run = run(connector(Map.of("member-range", "2")));
+        assertThat(status(run, "ad.member-of")).isEqualTo(CoverageStatus.PARTIAL);
+        assertThat(run.result().problems()).anySatisfy(p -> assertThat(p.code()).isEqualTo("active-directory.invalid-range"));
     }
 
     @Test

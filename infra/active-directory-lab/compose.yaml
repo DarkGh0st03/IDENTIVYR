@@ -26,6 +26,8 @@ services:
       timeout: 10s
       retries: 60
       start_period: 30s
+      # Asked every second while starting; the condition and the limits are unchanged.
+      start_interval: 1s
 networks:
   target:
     name: ${IDV_AD_NETWORK}

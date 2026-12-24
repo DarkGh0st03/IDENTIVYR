@@ -3,15 +3,28 @@ package io.identivyr.app.readplane;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.PrintStream;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * The read plane's {@code discover} command (M1.1): configuration and secret files, exit status per
@@ -66,13 +79,33 @@ class DiscoverCommandTest {
         try (FakeCore core = FakeCore.start(PKI.core, PKI.truststore()).respondAlways(503)) {
             Result result = discover(config(hr, core), secrets());
             assertThat(result.status).isEqualTo(5);
-            assertThat(result.err).contains("delivery failed: delivery.core-unavailable", "nothing is published at the core");
+            assertThat(result.err).contains("delivery failed: delivery.core-unavailable", "the core confirmed no publication");
         }
         try (FakeCore impostor = FakeCore.start(PKI.impostor, PKI.truststore())) {
             Result result = discover(config(hr, impostor), secrets());
             assertThat(result.status).isEqualTo(5);
             assertThat(result.err).contains("delivery.tls-handshake-failed");
             assertThat(impostor.received()).isEmpty();
+        }
+    }
+
+    @Test
+    @DisplayName("ADR-047: a run the core received and has not decided yet is neither published nor failed: exit 7")
+    void receivedAndNotDecided() throws Exception {
+        Path hr = HrExports.export(work, 5);
+        try (FakeCore core = FakeCore.start(PKI.core, PKI.truststore()).respondToCompletion(202, 200)) {
+            Result result = discover(config(hr, core), secrets());
+            assertThat(result.status).as(result.err).isZero(); // published at the second request
+        }
+        try (FakeCore core = FakeCore.start(PKI.core, PKI.truststore()).respondToCompletion(202, 202, 202, 202, 202, 202)) {
+            Result result = discover(with(config(hr, core), "delivery.completion-timeout", "PT2S"), secrets());
+            assertThat(result.status).isEqualTo(7);
+            assertThat(result.err).contains("delivery.completion-pending", "has not published it yet");
+            assertThat(result.out).doesNotContain("COMPLETE", "coverage");
+            assertNoSecrets(result);
+        }
+        try (FakeCore core = FakeCore.start(PKI.core, PKI.truststore())) {
+            assertThat(discover(with(config(hr, core), "delivery.completion-timeout", "PT2H"), secrets()).status).isEqualTo(2);
         }
     }
 
@@ -97,7 +130,160 @@ class DiscoverCommandTest {
         }
     }
 
+    @ParameterizedTest(name = "{0}: {1} instead of {2}")
+    @CsvSource({"kubernetes, cluster-udi, cluster-uid", "postgresql, system-identifer, system-identifier",
+            "active-directory, domain_sid, domain-sid", "kubernetes, domain-sid, cluster-uid", "kubernetes, Cluster-Uid, cluster-uid"})
+    @DisplayName("A misspelt check of the source's identity is refused: exit 2, and neither the source nor the core is contacted")
+    void misspeltSourceIdentity(String type, String wrong, String right) throws Exception {
+        try (FakeCore core = FakeCore.start(PKI.core, PKI.truststore()); FakeSource source = new FakeSource()) {
+            Map<String, String> config = documented(type, core, source.port());
+            String expected = config.remove("connector.setting." + right);
+            Result result = discover(with(config, "connector.setting." + wrong, expected), secrets());
+
+            assertThat(result.status).as(result.out + result.err).isEqualTo(2);
+            assertThat(result.err).contains("unknown configuration property connector.setting." + wrong + " ", type, right)
+                    .doesNotContain(expected);
+            assertThat(result.out).isEmpty();
+            assertThat(source.connections()).isZero();
+            assertThat(core.received()).isEmpty();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"connector.cluster-uid", "connector.settings.cluster-uid", "connector.setting", "Connector.setting.cluster-uid",
+            "cluster-uid", "delivery.timout", "discovery.time-out", "core.identiy"})
+    @DisplayName("A name outside connector.setting. that nothing reads is refused too, by name and without its value")
+    void unknownProperty(String name) throws Exception {
+        try (FakeCore core = FakeCore.start(PKI.core, PKI.truststore()); FakeSource source = new FakeSource()) {
+            Result result = discover(with(documented("kubernetes", core, source.port()), name, "the-value"), secrets());
+
+            assertThat(result.status).as(result.out + result.err).isEqualTo(2);
+            assertThat(result.err).contains("unknown configuration property " + name + " ").doesNotContain("the-value");
+            assertThat(source.connections()).isZero();
+            assertThat(core.received()).isEmpty();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"hr-csv", "kubernetes", "postgresql", "active-directory"})
+    @DisplayName("Every documented name together is accepted, and the source is asked")
+    void documentedNamesAreAccepted(String type) throws Exception {
+        try (FakeCore core = FakeCore.start(PKI.core, PKI.truststore()); FakeSource source = new FakeSource()) {
+            Map<String, String> config = documented(type, core, source.port());
+            assertThat(settings(config)).as("the names of the guide").isEqualTo(guide().get(type));
+
+            Result result = discover(config, secrets());
+
+            // The stand-in source answers nothing useful: the discovery starts and fails, unless it is the HR export.
+            assertThat(result.status).as(result.out + result.err).isEqualTo(type.equals("hr-csv") ? 0 : 4);
+            assertThat(result.out).startsWith("discover: instance-1 (" + type + " ");
+            assertThat(source.connections() > 0).isEqualTo(!type.equals("hr-csv"));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"hr-csv", "kubernetes", "postgresql", "active-directory"})
+    @DisplayName("Every accepted setting is also read: a value that cannot be right is refused")
+    void acceptedSettingsAreRead(String type) throws Exception {
+        try (FakeCore core = FakeCore.start(PKI.core, PKI.truststore()); FakeSource source = new FakeSource()) {
+            Map<String, String> config = documented(type, core, source.port());
+            for (String setting : guide().get(type)) {
+                Result result = discover(with(config, "connector.setting." + setting, "not a value!"), secrets());
+
+                assertThat(result.status).as(setting).isEqualTo(2);
+                assertThat(result.err).as(setting).contains("setting.").doesNotContain("unknown");
+            }
+            assertThat(source.connections()).isZero();
+        }
+    }
+
     // --- Helpers ----------------------------------------------------------------------------------
+
+    /** A source that accepts connections, counts them and closes them. */
+    private static final class FakeSource implements AutoCloseable {
+
+        private final ServerSocket socket = new ServerSocket(0, 50, InetAddress.getLoopbackAddress());
+        private final AtomicInteger connections = new AtomicInteger();
+
+        FakeSource() throws IOException {
+            Thread.ofVirtual().start(() -> {
+                while (!socket.isClosed()) {
+                    try (Socket ignored = socket.accept()) {
+                        connections.incrementAndGet();
+                    } catch (IOException e) {
+                        // closed, by the test or by the client
+                    }
+                }
+            });
+        }
+
+        int port() {
+            return socket.getLocalPort();
+        }
+
+        int connections() {
+            return connections.get();
+        }
+
+        @Override
+        public void close() throws IOException {
+            socket.close();
+        }
+    }
+
+    /** A right configuration of the connector type with every property of the guide. */
+    private Map<String, String> documented(String type, FakeCore core, int port) throws Exception {
+        Map<String, String> c = config(type.equals("hr-csv") ? HrExports.export(work, 5) : work, core);
+        c.put("connector.instance", "instance-1");
+        c.put("connector.type", type);
+        c.put("delivery.completion-timeout", "PT10M");
+        c.put("discovery.timeout", "PT1M");
+        Path ca = PKI.pki.caCertificate().toAbsolutePath();
+        Map<String, String> settings = switch (type) {
+            case "hr-csv" -> Map.of("directory", c.get("connector.setting.directory"));
+            case "kubernetes" -> Map.of("api-server", "https://localhost:" + port, "ca-file", ca.toString(), "namespaces", "a,b",
+                    "cluster-uid", "0b9f7a3e-expected", "page-size", "50", "max-items", "1000", "request-timeout", "PT5S");
+            case "postgresql" -> Map.of("host", "localhost", "port", Integer.toString(port), "user", "idv_discovery", "ca-file", ca.toString(),
+                    "databases", "app", "schemas", "app.public", "system-identifier", "7300000000000000001", "max-objects", "1000",
+                    "connect-timeout", "PT5S", "statement-timeout", "PT5S");
+            case "active-directory" -> Map.ofEntries(Map.entry("host", "localhost"), Map.entry("port", Integer.toString(port)),
+                    Map.entry("user", "idv-discovery@lab.test"), Map.entry("ca-file", ca.toString()), Map.entry("base-dns", "dc=lab,dc=test"),
+                    Map.entry("domain-sid", "S-1-5-21-1111-2222-3333"), Map.entry("max-objects", "1000"), Map.entry("page-size", "100"),
+                    Map.entry("member-range", "100"), Map.entry("max-lookups", "10"), Map.entry("connect-timeout", "PT5S"),
+                    Map.entry("timeout", "PT5S"));
+            default -> throw new IllegalArgumentException(type);
+        };
+        c.remove("connector.setting.directory");
+        settings.forEach((name, value) -> c.put("connector.setting." + name, value));
+        return c;
+    }
+
+    private static Set<String> settings(Map<String, String> config) {
+        return config.keySet().stream().filter(k -> k.startsWith("connector.setting."))
+                .map(k -> k.substring("connector.setting.".length())).collect(Collectors.toCollection(TreeSet::new));
+    }
+
+    /** The settings of each connector type, as the table of docs/configuration.md names them. */
+    private static Map<String, Set<String>> guide() throws IOException {
+        Map<String, Set<String>> types = new LinkedHashMap<>();
+        boolean table = false;
+        for (String line : Files.readAllLines(HrExports.REPOSITORY.resolve("docs/configuration.md"))) {
+            if (line.startsWith("| Type | Settings, with the prefix `connector.setting.`")) {
+                table = true;
+            } else if (!line.startsWith("|")) {
+                table = false;
+            } else if (table && line.startsWith("| `")) {
+                String[] cells = line.split("\\|");
+                Set<String> names = new TreeSet<>();
+                Matcher m = Pattern.compile("`([a-z-]+)`").matcher(cells[2]);
+                while (m.find()) {
+                    names.add(m.group(1));
+                }
+                types.put(cells[1].strip().replace("`", ""), names);
+            }
+        }
+        return types;
+    }
 
     private record Result(int status, String out, String err) {
     }
@@ -127,6 +313,8 @@ class DiscoverCommandTest {
         Path dir = Files.createDirectories(work.resolve("secrets"));
         Files.writeString(dir.resolve("service_keystore_password"), PKI.readPlane.passwordText() + "\n");
         Files.writeString(dir.resolve("service_truststore_password"), PKI.truststore().passwordText() + "\n");
+        Files.writeString(dir.resolve("kubernetes_token"), "token-of-the-test\n");
+        Files.writeString(dir.resolve("active_directory_password"), "password-of-the-test\n");
         return dir;
     }
 

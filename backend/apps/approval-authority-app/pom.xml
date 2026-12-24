@@ -13,7 +13,7 @@
 
   <artifactId>approval-authority-app</artifactId>
   <name>IDENTIVYR :: approval-authority-app</name>
-  <description>Isolated Approval Authority (future grant issuance).</description>
+  <description>Isolated Approval Authority: approval pages, decisions and short execution grants (ADR-052).</description>
 
   <dependencies>
     <dependency>
@@ -32,6 +32,29 @@
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-actuator</artifactId>
     </dependency>
+    <!-- Sign-in of people on the authority's own pages, as a confidential client (ADR-052). It accepts no bearer token. -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-security-oauth2-client</artifactId>
+    </dependency>
+    <!-- The authority's own database (ADR-052), separate from the platform database. -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-jdbc</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-flyway</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.flywaydb</groupId>
+      <artifactId>flyway-database-postgresql</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.postgresql</groupId>
+      <artifactId>postgresql</artifactId>
+      <scope>runtime</scope>
+    </dependency>
     <dependency>
       <groupId>io.identivyr</groupId>
       <artifactId>test-support</artifactId>
@@ -40,6 +63,11 @@
     <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-test</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.testcontainers</groupId>
+      <artifactId>testcontainers</artifactId>
       <scope>test</scope>
     </dependency>
   </dependencies>
@@ -75,6 +103,33 @@
                     <include>io.identivyr:security-baseline</include>
                     <include>io.identivyr:test-support</include>
                   </includes>
+                </bannedDependencies>
+              </rules>
+            </configuration>
+          </execution>
+          <execution>
+            <!-- The authority keeps decisions and attempts in its own database (ADR-052, amendment of ADR-035). -->
+            <id>enforce-no-persistence</id>
+            <configuration>
+              <skip>true</skip>
+            </configuration>
+          </execution>
+          <execution>
+            <!--
+              Only the client side of OAuth 2.0 (ADR-052, amendment of ADR-034): the authority signs people in, and must
+              not be able to accept an access token, so the resource server stays banned.
+            -->
+            <id>enforce-no-token-authentication</id>
+            <configuration>
+              <rules>
+                <bannedDependencies>
+                  <excludes combine.self="override">
+                    <exclude>org.springframework.security:spring-security-oauth2-resource-server</exclude>
+                    <exclude>org.springframework.security:spring-security-oauth2-authorization-server</exclude>
+                    <exclude>org.springframework.boot:*resource-server*</exclude>
+                    <exclude>org.springframework.boot:*authorization-server*</exclude>
+                  </excludes>
+                  <message>The Approval Authority signs people in but accepts no access token: only the OAuth 2.0 client is allowed (ADR-034, ADR-052).</message>
                 </bannedDependencies>
               </rules>
             </configuration>

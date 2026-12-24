@@ -1,0 +1,19 @@
+# What the gate counts deletions from: the cluster's own record, written by the API server, not by our components.
+apiVersion: audit.k8s.io/v1
+kind: Policy
+omitStages: [RequestReceived]
+rules:
+  # User, verb, object, preconditions (request body), UID (response body) and answer of every change to RBAC.
+  - level: RequestResponse
+    verbs: [create, update, patch, delete, deletecollection]
+    resources:
+      - group: rbac.authorization.k8s.io
+  # The questions of the access verifier, with their answers.
+  - level: RequestResponse
+    resources:
+      - group: authorization.k8s.io
+        resources: [subjectaccessreviews]
+  # Everything else the lab's own component identities ask. Never bodies: they could hold secrets.
+  - level: Metadata
+    userGroups: ["system:serviceaccounts:identivyr-gate-system"]
+  - level: None

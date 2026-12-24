@@ -1,0 +1,147 @@
+{
+  "evaluation-running" : {
+    "status" : 429,
+    "Retry-After" : "5",
+    "body" : {
+      "format" : "access-refusal/1",
+      "code" : "evaluation-running",
+      "why" : "the identities are being evaluated: ask again",
+      "meaning" : "no answer about access: this is neither DENIED nor UNKNOWN"
+    }
+  },
+  "invalid-question" : {
+    "status" : 422,
+    "body" : {
+      "format" : "access-refusal/1",
+      "code" : "invalid-question",
+      "why" : "a request has no wildcard, no control character and no text above 1024 characters",
+      "meaning" : "no answer about access: this is neither DENIED nor UNKNOWN"
+    }
+  },
+  "not-json" : {
+    "status" : 400,
+    "body" : {
+      "format" : "access-refusal/1",
+      "code" : "not-json",
+      "why" : "the body is one JSON object, without repeated fields",
+      "meaning" : "no answer about access: this is neither DENIED nor UNKNOWN"
+    }
+  },
+  "not-json-media-type" : {
+    "status" : 415,
+    "body" : {
+      "format" : "access-refusal/1",
+      "code" : "not-json-media-type",
+      "why" : "a question is sent as application/json",
+      "meaning" : "no answer about access: this is neither DENIED nor UNKNOWN"
+    }
+  },
+  "person-not-associated" : {
+    "status" : 422,
+    "body" : {
+      "format" : "access-refusal/1",
+      "code" : "person-not-associated",
+      "why" : "more than one account of the source may belong to the person: ask about each account",
+      "meaning" : "no answer about access: this is neither DENIED nor UNKNOWN"
+    }
+  },
+  "person-not-supported" : {
+    "status" : 422,
+    "body" : {
+      "format" : "access-refusal/1",
+      "code" : "person-not-supported",
+      "why" : "nothing observed links a person to a Kubernetes user name: ask about the user name",
+      "meaning" : "no answer about access: this is neither DENIED nor UNKNOWN"
+    }
+  },
+  "question-in-url" : {
+    "status" : 422,
+    "body" : {
+      "format" : "access-refusal/1",
+      "code" : "question-in-url",
+      "why" : "a question is in the body: the URL has no parameters",
+      "meaning" : "no answer about access: this is neither DENIED nor UNKNOWN"
+    }
+  },
+  "question-too-large" : {
+    "status" : 413,
+    "body" : {
+      "format" : "access-refusal/1",
+      "code" : "question-too-large",
+      "why" : "a question has at most 65536 bytes",
+      "meaning" : "no answer about access: this is neither DENIED nor UNKNOWN"
+    }
+  },
+  "source-not-configured" : {
+    "status" : 422,
+    "body" : {
+      "format" : "access-refusal/1",
+      "code" : "source-not-configured",
+      "why" : "the source is no longer configured: its data support no answer",
+      "meaning" : "no answer about access: this is neither DENIED nor UNKNOWN"
+    }
+  },
+  "source-not-loadable" : {
+    "status" : 503,
+    "body" : {
+      "format" : "access-refusal/1",
+      "code" : "source-not-loadable",
+      "why" : "the source could not be read: nothing is concluded",
+      "meaning" : "no answer about access: this is neither DENIED nor UNKNOWN"
+    }
+  },
+  "source-of-another-domain" : {
+    "status" : 422,
+    "body" : {
+      "format" : "access-refusal/1",
+      "code" : "source-of-another-domain",
+      "why" : "the source is read by a connector of another kind",
+      "meaning" : "no answer about access: this is neither DENIED nor UNKNOWN"
+    }
+  },
+  "too-many-items" : {
+    "status" : 422,
+    "body" : {
+      "format" : "access-refusal/1",
+      "code" : "too-many-items",
+      "why" : "the source exceeds a bound of one evaluation",
+      "meaning" : "no answer about access: this is neither DENIED nor UNKNOWN"
+    }
+  },
+  "unknown-domain" : {
+    "status" : 422,
+    "body" : {
+      "format" : "access-refusal/1",
+      "code" : "unknown-domain",
+      "why" : "a question names a domain of the capabilities",
+      "meaning" : "no answer about access: this is neither DENIED nor UNKNOWN"
+    }
+  },
+  "unknown-field" : {
+    "status" : 422,
+    "body" : {
+      "format" : "access-refusal/1",
+      "code" : "unknown-field",
+      "why" : "a question has only the fields domain, format, hypotheses, request, source, subject",
+      "meaning" : "no answer about access: this is neither DENIED nor UNKNOWN"
+    }
+  },
+  "unknown-format" : {
+    "status" : 422,
+    "body" : {
+      "format" : "access-refusal/1",
+      "code" : "unknown-format",
+      "why" : "the format of this question is access-question/1",
+      "meaning" : "no answer about access: this is neither DENIED nor UNKNOWN"
+    }
+  },
+  "unknown-source" : {
+    "status" : 422,
+    "body" : {
+      "format" : "access-refusal/1",
+      "code" : "unknown-source",
+      "why" : "no source with this key is configured or was read",
+      "meaning" : "no answer about access: this is neither DENIED nor UNKNOWN"
+    }
+  }
+}

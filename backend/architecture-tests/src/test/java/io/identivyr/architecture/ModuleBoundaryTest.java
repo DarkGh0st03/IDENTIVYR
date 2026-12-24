@@ -75,9 +75,26 @@ class ModuleBoundaryTest {
     }
 
     @Test
+    void evaluatorsKnowNoRemediation() {
+        assertThat(production.stream().map(c -> c.getPackageName())).contains("io.identivyr.app.core.projection", "io.identivyr.app.core.identity",
+                "io.identivyr.app.core.access", "io.identivyr.app.core.governance");
+        BoundaryRules.evaluatorsKnowNoRemediation().check(production);
+    }
+
+    @Test
     void readPlaneJdbcIsConfinedToThePostgresqlConnector() {
         BoundaryRules.readPlaneJdbcConfinedToPostgresqlConnector().check(production);
         BoundaryRules.readPlaneHasNoDataSource().check(production);
+    }
+
+    @Test
+    void executorJdbcIsConfinedToItsLedger() {
+        BoundaryRules.executorJdbcConfinedToItsLedger().check(production);
+    }
+
+    @Test
+    void platformDatabasesAreReachedThroughTheChannel() {
+        BoundaryRules.platformDatabasesAreReachedThroughTheChannel().check(production);
     }
 
     @Test

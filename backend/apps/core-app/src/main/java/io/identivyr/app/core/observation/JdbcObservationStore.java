@@ -26,12 +26,15 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Savepoint;
 import java.sql.Statement;
+import java.sql.Types;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -54,7 +57,7 @@ import tools.jackson.databind.json.JsonMapper;
  *
  * <p>Every operation is one transaction. Run operations lock the run's row ({@code FOR UPDATE}), so
  * concurrent deliveries of the same run are serialized; starting a run takes a per-source advisory
- * lock, so at most one run per source system is open (also enforced by a unique index). A failure at
+ * lock, so at most one run per source system is in progress (also enforced by a unique index). A failure at
  * any point rolls the whole operation back: a batch is stored completely or not at all, and a run is
  * published completely or not at all.
  *
@@ -62,14 +65,22 @@ import tools.jackson.databind.json.JsonMapper;
  * the stored run ({@link ConnectorAuthorization}), and only then looks for a duplicate: a repeated
  * delivery never bypasses current authorization.
  *
- * <p>Run lifecycle (V6, ADR-040 §7, ADR-041): {@code OPEN} becomes {@code PUBLISHED} or {@code FAILED}
- * when a completion is accepted, {@code REJECTED} when an otherwise valid completion reports a source
- * identity the core does not accept, and {@code ABANDONED} when it is stale ({@code STALE}, at the next
- * start) or an administrator abandons it ({@code EXPLICIT}, recorded in the evidence ledger in the same
- * transaction). A closed run never changes. Refusals for any other reason (authorization, structure,
- * delivery) change nothing.
+ * <p>Run lifecycle (V6, V8, ADR-040 §7, ADR-041, ADR-047): {@code OPEN} becomes {@code COMPLETING} when a
+ * completion with something to publish is received, {@code FAILED} when the completion says the discovery
+ * failed, {@code REJECTED} when an otherwise valid completion reports a source identity the core does not
+ * accept, and {@code ABANDONED} when it is stale ({@code STALE}, at the next start) or an administrator
+ * abandons it ({@code EXPLICIT}, recorded in the evidence ledger in the same transaction).
+ * {@code COMPLETING} becomes {@code PUBLISHED} by {@link #publish}, or {@code REJECTED}; it never reopens
+ * and is never abandoned. A closed run never changes. Refusals for any other reason (authorization,
+ * structure, delivery) change nothing.
  *
- * <p>Queries are keyed by run and bounded by the run's size limits; there are no unbounded scans.
+ * <p>A publication holds the lock of its run for as long as it takes. So whoever only needs the state of a
+ * run that is no longer {@code OPEN} reads it without a lock: that state is final, or it is {@code COMPLETING}
+ * and the answer is "not yet" (ADR-047 §4).
+ *
+ * <p>Queries are keyed by run and bounded by the run's size limits; there are no unbounded scans. The
+ * statements of a publication write at most {@link #PUBLICATION_SLICE} rows each, in one transaction (R-1).
+ * What a statement reads is not bounded by it: it still grows with the run or with the source.
  */
 public final class JdbcObservationStore {
 
@@ -77,25 +88,60 @@ public final class JdbcObservationStore {
     public enum Stored { CREATED, DUPLICATE }
 
     /**
-     * What a completion did. A repeated completion changes nothing, so it has no publication. A
-     * {@code REJECTED} run carries the refusal code its completion is answered with ({@code 403}), after
-     * the transaction that recorded it has committed.
+     * The state of a run after its completion was delivered, for the first time or again ({@code duplicate}).
+     * {@code COMPLETING} means received and stored, and says nothing about a publication. A {@code REJECTED}
+     * run carries the refusal code its completion is answered with, after the transaction that recorded it
+     * has committed.
      */
-    public record Closed(String status, boolean duplicate, Optional<Publication> publication, Optional<String> rejection) {
+    public record Completed(String status, boolean duplicate, Optional<String> rejection) {
 
-        Closed(String status, boolean duplicate, Optional<Publication> publication) {
-            this(status, duplicate, publication, Optional.empty());
+        /** Received, and not decided yet. */
+        public boolean pending() {
+            return status.equals("COMPLETING");
         }
     }
 
-    /** Why a run was closed {@code REJECTED} (V6). Each maps to the refusal code its completion receives. */
+    /**
+     * One attempt to publish a run, recorded before it is made. {@code number} is also the fencing token: a
+     * later attempt makes this one unable to change the run.
+     */
+    public record Attempt(RunId run, String source, int number, Instant receivedAt) {
+    }
+
+    /** What an attempt did to the run. */
+    public sealed interface Attempted {
+
+        /** The run is published, by this attempt. */
+        record Published(Publication publication, String outcome, int entries, int problems) implements Attempted {
+        }
+
+        /** The run is closed {@code REJECTED} and nothing is published. */
+        record Rejected(RejectionReason reason) implements Attempted {
+        }
+
+        /** The run was closed, or another attempt was begun, before this one had the lock. Nothing was done. */
+        record Superseded() implements Attempted {
+        }
+    }
+
+    /** Authorizes a publication for the peer that delivered the run, and returns the identity the policy pins. */
+    @FunctionalInterface
+    public interface PublicationAuthorizer {
+        Optional<String> authorize(String peer, ConnectorAuthorization.RunFacts run, RunCompletion completion);
+    }
+
+    /** Why a run was closed {@code REJECTED} (V6, V8). Each maps to the refusal code its completion receives. */
     public enum RejectionReason {
         /** The reported identity is not the one the policy pins. */
         SOURCE_IDENTITY_MISMATCH,
         /** The reported identity is not the one the source system is bound to by its published runs. */
         SOURCE_IDENTITY_CHANGED,
         /** No identity was reported where one is required (typically a run that failed before identifying its target). */
-        SOURCE_IDENTITY_ABSENT
+        SOURCE_IDENTITY_ABSENT,
+        /** The connector was no longer authorized when the received run was to be published (V8). */
+        AUTHORIZATION_REVOKED,
+        /** Every publication attempt failed on the side of the core (V8). Not a failed discovery. */
+        PUBLICATION_FAILED
     }
 
     /**
@@ -140,7 +186,8 @@ public final class JdbcObservationStore {
     }
 
     /**
-     * An administrative abandonment the store refuses: {@code 404 unknown-run}, {@code 409 run-closed}, or
+     * An administrative abandonment the store refuses: {@code 404 unknown-run}, {@code 409 run-closed},
+     * {@code 409 run-completing} (its completion was received, and is published or rejected by the core), or
      * {@code 503 authorization-decision-expired} (the decision it relied on ended before it could commit).
      */
     public static final class AbandonmentRefused extends RuntimeException {
@@ -192,10 +239,29 @@ public final class JdbcObservationStore {
     private static final Logger LOG = LoggerFactory.getLogger(JdbcObservationStore.class);
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
+    /**
+     * How many observations one publication statement writes at most (R-1). A publication is split into
+     * statements over whole delivered batches ({@link ObservationBatch#MAX_ITEMS} observations at most), all
+     * in the completion's single transaction, so that the rows one statement writes
+     * do not grow with the run. It does not bound the rows a statement has to search, so it is no guarantee
+     * against the runtime role's {@code statement_timeout} at any size. A bound of the implementation, not a policy.
+     */
+    static final int PUBLICATION_SLICE = ObservationBatch.MAX_ITEMS;
+
     private final DataSource dataSource;
+    private final int publicationSlice;
 
     public JdbcObservationStore(DataSource dataSource) {
+        this(dataSource, PUBLICATION_SLICE);
+    }
+
+    /** With another slice size, for tests and measurements; {@code Integer.MAX_VALUE} publishes in one slice. */
+    public JdbcObservationStore(DataSource dataSource, int publicationSlice) {
+        if (publicationSlice < 1) {
+            throw new IllegalArgumentException("a publication slice holds at least one observation");
+        }
         this.dataSource = dataSource;
+        this.publicationSlice = publicationSlice;
     }
 
     // --- Start ----------------------------------------------------------------------------------
@@ -249,6 +315,17 @@ public final class JdbcObservationStore {
                     }
                 }
             }
+            // After the look at an open run, which waits for a receipt in progress. Without a lock: a run being
+            // published holds its own for as long as the publication takes.
+            try (PreparedStatement completing = c.prepareStatement(
+                    "SELECT 1 FROM observation_run WHERE source_system = ? AND status = 'COMPLETING'")) {
+                completing.setString(1, start.source().value());
+                try (ResultSet row = completing.executeQuery()) {
+                    if (row.next()) {
+                        throw IngestRejection.conflict("run-in-progress");
+                    }
+                }
+            }
             String boundary = CanonicalJson.write(ObservationWireFormat.encode(start.boundary()));
             try (PreparedStatement insert = c.prepareStatement("INSERT INTO observation_run (run_id, source_system, "
                     + "connector_instance, connector_type, connector_version, delivered_by, mode, from_cursor, scope, "
@@ -280,7 +357,7 @@ public final class JdbcObservationStore {
 
     public Stored batch(ObservationBatch batch, String peer, byte[] digest, Instant now, Authorizer authorizer) {
         return inTransaction(c -> {
-            OpenRun run = lockRun(c, batch.run(), peer);
+            OpenRun run = current(c, batch.run(), peer);
             authorizer.check(run.facts());
             try (PreparedStatement existing = c.prepareStatement(
                     "SELECT digest FROM observation_batch WHERE run_id = ? AND sequence = ?")) {
@@ -387,38 +464,38 @@ public final class JdbcObservationStore {
     // --- Completion and publication -------------------------------------------------------------
 
     /**
-     * Completes a run, in this order, all in one transaction:
+     * Receives a completion, in this order, all in one short transaction (ADR-047):
      *
      * <ol>
-     *   <li>the run is locked and must have been opened by this peer ({@code 404 unknown-run} otherwise);
+     *   <li>the run must have been opened by this peer ({@code 404 unknown-run} otherwise);
      *   <li>the completion is re-authorized against the stored run and the current policy, except for
      *       its source identity ({@code 403}; nothing changes);
-     *   <li>a closed run is answered from its record: the same completion gets the same answer (a
-     *       {@code REJECTED} run: the same {@code 403}, from its recorded {@link RejectionBasis}, whatever
-     *       the policy now pins), any other gets {@code 409 run-closed};
+     *   <li>a run that is not open is answered from its record, without waiting for a publication: the same
+     *       completion gets the state of the run (a {@code REJECTED} run: the refusal recorded with it,
+     *       whatever the policy now pins), any other gets {@code 409 run-closed}, or
+     *       {@code 409 completion-conflict} while the received one is not decided;
      *   <li>coverage must equal the run's boundary and every announced batch must have arrived
      *       ({@code 422}/{@code 409}; nothing changes);
-     *   <li>only then is the reported source identity compared with the policy pin and with the source's
-     *       binding. A mismatch closes the run {@code REJECTED}, with the claim and the expectation as
-     *       evidence and nothing published, and the transaction commits; the caller then answers
-     *       {@code 403} with {@link Closed#rejection()}.
+     *   <li>the reported source identity is compared with the policy pin and with the source's binding. A
+     *       mismatch closes the run {@code REJECTED}, with the claim and the expectation as evidence;
+     *   <li>a run whose discovery failed has nothing to publish and is closed {@code FAILED};
+     *   <li>any other is stored as received, {@code COMPLETING}. <b>Nothing is published here.</b>
      * </ol>
+     *
+     * {@code document} is the completion in canonical JSON, and {@code digest} its SHA-256.
      */
-    public Closed complete(RunCompletion completion, String peer, byte[] digest, Instant now,
+    public Completed complete(RunCompletion completion, String peer, byte[] digest, String document, Instant now,
             CompletionAuthorizer authorizer) {
         return inTransaction(c -> {
-            OpenRun run = lockRun(c, completion.run(), peer);
+            OpenRun run = current(c, completion.run(), peer);
             Optional<String> pinned = authorizer.authorize(run.facts());
             if (!run.status.equals("OPEN")) {
-                if (run.completionDigest != null && Arrays.equals(run.completionDigest, digest)) {
-                    if (run.status.equals("REJECTED")) {
-                        // From the record only: the policy may have changed since (R01 of the M1.4a review).
-                        return new Closed(run.status, true, Optional.empty(),
-                                Optional.of(RejectionBasis.valueOf(run.rejectionBasis).code()));
-                    }
-                    return new Closed(run.status, true, Optional.empty());
+                if (run.completionDigest == null || !Arrays.equals(run.completionDigest, digest)) {
+                    throw IngestRejection.conflict(run.status.equals("COMPLETING") ? "completion-conflict" : "run-closed");
                 }
-                throw IngestRejection.conflict("run-closed");
+                // From the record only: the policy may have changed since (R01 of the M1.4a review).
+                return new Completed(run.status, true, run.status.equals("REJECTED") ? Optional.of(refusalCode(run))
+                        : Optional.empty());
             }
             Set<CoverageBoundary.Entry> reported = new HashSet<>();
             completion.coverage().forEach(cov -> reported.add(cov.entry()));
@@ -430,32 +507,282 @@ public final class JdbcObservationStore {
             if (rejection.isPresent()) {
                 return reject(c, completion, digest, now, rejection.get());
             }
-            insertCoverage(c, completion);
-            insertProblems(c, completion);
-            boolean publish = completion.outcome() != RunOutcome.FAILED;
-            Publication publication = publish ? publish(c, completion, run, now) : Publication.none(Eligibility.INCOMPLETE_RUN);
-            try (PreparedStatement close = c.prepareStatement("UPDATE observation_run SET status = ?, outcome = ?, "
-                    + "consistency = ?, batch_count = ?, object_count = ?, relationship_count = ?, next_cursor = ?, "
-                    + "source_version = ?, finished_at = ?, closed_at = ?, completion_digest = ?, last_activity_at = ?, "
-                    + "source_identity = ? WHERE run_id = ?")) {
-                close.setString(1, publish ? "PUBLISHED" : "FAILED");
-                close.setString(2, completion.outcome().name());
-                close.setString(3, completion.consistency().name());
-                close.setInt(4, completion.batchCount());
-                close.setLong(5, completion.objectCount());
-                close.setLong(6, completion.relationshipCount());
-                close.setString(7, completion.nextCursor().map(Cursor::value).orElse(null));
-                close.setString(8, completion.sourceVersion().orElse(null));
-                close.setObject(9, utc(completion.finishedAt()));
-                close.setObject(10, utc(now));
-                close.setBytes(11, digest);
-                close.setObject(12, utc(now));
-                close.setString(13, completion.sourceIdentity().orElse(null));
-                close.setObject(14, completion.run().value());
-                close.executeUpdate();
+            boolean failed = completion.outcome() == RunOutcome.FAILED;
+            if (failed) {
+                insertCoverage(c, completion);
+                insertProblems(c, completion);
             }
-            return new Closed(publish ? "PUBLISHED" : "FAILED", false, Optional.of(publication));
+            try (PreparedStatement receive = c.prepareStatement("UPDATE observation_run SET status = ?, outcome = ?, "
+                    + "consistency = ?, batch_count = ?, object_count = ?, relationship_count = ?, finished_at = ?, "
+                    + "completion_digest = ?, last_activity_at = ?, closed_at = ?, source_version = ?, source_identity = ?, "
+                    + "completion_document = ?, completion_received_at = ?, publication_attempts = ?, publication_due_at = ? "
+                    + "WHERE run_id = ?")) {
+                receive.setString(1, failed ? "FAILED" : "COMPLETING");
+                receive.setString(2, completion.outcome().name());
+                receive.setString(3, completion.consistency().name());
+                receive.setInt(4, completion.batchCount());
+                receive.setLong(5, completion.objectCount());
+                receive.setLong(6, completion.relationshipCount());
+                receive.setObject(7, utc(completion.finishedAt()));
+                receive.setBytes(8, digest);
+                receive.setObject(9, utc(now));
+                receive.setObject(10, failed ? utc(now) : null, Types.TIMESTAMP_WITH_TIMEZONE);
+                receive.setString(11, failed ? completion.sourceVersion().orElse(null) : null);
+                receive.setString(12, failed ? completion.sourceIdentity().orElse(null) : null);
+                receive.setString(13, failed ? null : document);
+                receive.setObject(14, failed ? null : utc(now), Types.TIMESTAMP_WITH_TIMEZONE);
+                receive.setObject(15, failed ? null : 0, Types.INTEGER);
+                receive.setObject(16, failed ? null : utc(now), Types.TIMESTAMP_WITH_TIMEZONE);
+                receive.setObject(17, completion.run().value());
+                receive.executeUpdate();
+            }
+            return new Completed(failed ? "FAILED" : "COMPLETING", false, Optional.empty());
         });
+    }
+
+    /** The refusal a {@code REJECTED} run was closed with, as its completion is answered. */
+    private static String refusalCode(OpenRun run) {
+        return run.rejectionBasis != null ? RejectionBasis.valueOf(run.rejectionBasis).code()
+                : RejectionReason.valueOf(run.closeReason) == RejectionReason.PUBLICATION_FAILED ? "publication-failed"
+                : "authorization-revoked";
+    }
+
+    /**
+     * How long a publication waits for one answer of the database, instead of the 30 s of the connection's URL.
+     * The COMMIT runs the deferred checks of the whole run and no limit of the server ends it: a connection
+     * dropped by this side would make a failure of a publication that then succeeds.
+     */
+    private static final Duration PUBLICATION_ANSWER = Duration.ofMinutes(5);
+
+    // --- Publication of received runs (V8, ADR-047) ---------------------------------------------------
+
+    /**
+     * Records the next attempt on a received run that is due, and returns it. The record is committed before
+     * the attempt is made, so an attempt whose process dies has been used. No other attempt begins before
+     * {@code pause} times the attempt's number has passed; a run whose publication is running is locked and
+     * passed over even after that. Runs are taken by due time, so a run that fails goes behind the others.
+     */
+    public Optional<Attempt> beginAttempt(Instant now, Duration pause, int maxAttempts) {
+        return inTransaction(c -> {
+            try (PreparedStatement begin = c.prepareStatement("UPDATE observation_run SET "
+                    + "publication_attempts = publication_attempts + 1, last_activity_at = greatest(last_activity_at, ?), "
+                    + "publication_due_at = ? + (publication_attempts + 1) * make_interval(secs => ?) "
+                    + "WHERE run_id = (SELECT run_id FROM observation_run WHERE status = 'COMPLETING' "
+                    + "AND publication_due_at <= ? AND publication_attempts < ? "
+                    + "ORDER BY publication_due_at, run_id LIMIT 1 FOR UPDATE SKIP LOCKED) "
+                    + "RETURNING run_id, source_system, publication_attempts, completion_received_at")) {
+                begin.setObject(1, utc(now));
+                begin.setObject(2, utc(now));
+                begin.setDouble(3, pause.toMillis() / 1000.0);
+                begin.setObject(4, utc(now));
+                begin.setInt(5, maxAttempts);
+                try (ResultSet row = begin.executeQuery()) {
+                    return row.next() ? Optional.of(new Attempt(new RunId(row.getObject(1, UUID.class)), row.getString(2),
+                            row.getInt(3), row.getObject(4, OffsetDateTime.class).toInstant())) : Optional.empty();
+                }
+            }
+        });
+    }
+
+    /**
+     * After an attempt that failed: its pause counts from now, not from its beginning, which for a long
+     * publication would leave no pause at all. Changes nothing if a later attempt was begun, if the run is
+     * decided, or if its row is still locked by what is left of the attempt; the time that
+     * {@link #beginAttempt} recorded stays then, as after a crash.
+     */
+    public void postpone(Attempt attempt, Instant now, Duration pause) {
+        Instant due = now.plus(pause.multipliedBy(attempt.number()));
+        inTransaction(c -> {
+            try (PreparedStatement postpone = c.prepareStatement("UPDATE observation_run SET publication_due_at = ? "
+                    + "WHERE run_id = (SELECT run_id FROM observation_run WHERE run_id = ? AND status = 'COMPLETING' "
+                    + "AND publication_attempts = ? AND publication_due_at < ? FOR UPDATE SKIP LOCKED)")) {
+                postpone.setObject(1, utc(due));
+                postpone.setObject(2, attempt.run().value());
+                postpone.setInt(3, attempt.number());
+                postpone.setObject(4, utc(due));
+                return postpone.executeUpdate();
+            }
+        });
+    }
+
+    /** How many runs are being received ({@code OPEN}) and how many wait for their publication ({@code COMPLETING}). */
+    public Map<String, Long> notConcluded() {
+        return inTransaction(c -> {
+            Map<String, Long> runs = new HashMap<>();
+            try (PreparedStatement select = c.prepareStatement(
+                    "SELECT status, count(*) FROM observation_run WHERE status IN ('OPEN', 'COMPLETING') GROUP BY status");
+                    ResultSet row = select.executeQuery()) {
+                while (row.next()) {
+                    runs.put(row.getString(1), row.getLong(2));
+                }
+            }
+            return runs;
+        });
+    }
+
+    /**
+     * Closes one received run whose attempts are used up and whose last pause has passed:
+     * {@code REJECTED}, {@code PUBLICATION_FAILED}. A last attempt that is still running holds the lock, and
+     * the run is passed over.
+     */
+    public Optional<RunId> rejectExhausted(Instant now, int maxAttempts) {
+        return inTransaction(c -> {
+            RunId run;
+            String document;
+            try (PreparedStatement select = c.prepareStatement("SELECT run_id, completion_document FROM observation_run "
+                    + "WHERE status = 'COMPLETING' AND publication_due_at <= ? AND publication_attempts >= ? "
+                    + "ORDER BY publication_due_at, run_id LIMIT 1 FOR UPDATE SKIP LOCKED")) {
+                select.setObject(1, utc(now));
+                select.setInt(2, maxAttempts);
+                try (ResultSet row = select.executeQuery()) {
+                    if (!row.next()) {
+                        return Optional.empty();
+                    }
+                    run = new RunId(row.getObject(1, UUID.class));
+                    document = row.getString(2);
+                }
+            }
+            // What the connector reported is kept, as for every rejection, unless it is itself what cannot be stored.
+            Savepoint before = c.setSavepoint();
+            try {
+                insertProblems(c, ObservationWireFormat.decodeCompletion(json(document)));
+            } catch (SQLException | RuntimeException e) {
+                c.rollback(before);
+                LOG.warn("The problems reported by observation run {} could not be kept", run);
+            }
+            rejectReceived(c, run, now, new Rejection(RejectionReason.PUBLICATION_FAILED, null, null), null);
+            return Optional.of(run);
+        });
+    }
+
+    /**
+     * Makes one recorded attempt. Under the run's lock it checks that the run is still {@code COMPLETING} and
+     * that no later attempt was begun (an obsolete worker changes nothing), authorizes the publication against
+     * the policy of this process, compares the source identity again, publishes, authorizes <b>again as the
+     * last step before the run is closed</b>, and commits everything at once.
+     *
+     * <p>That second check is where a publication and a revocation are ordered: a revocation this process
+     * knows before it prevents the publication, one that comes after it finds the run published. The commit
+     * that follows is not interrupted by a revocation.
+     *
+     * <p>Any exception leaves the run as the attempt found it.
+     */
+    public Attempted publish(Attempt attempt, Clock clock, PublicationAuthorizer authorizer) {
+        try {
+            return inTransaction(c -> {
+                c.setNetworkTimeout(Runnable::run, (int) PUBLICATION_ANSWER.toMillis()); // the pool sets it back
+                return publishReceived(c, attempt, clock, authorizer);
+            });
+        } catch (Revoked revoked) {
+            // Everything that was written is rolled back; the run is closed by itself, if it is still this attempt's.
+            return inTransaction(c -> {
+                Optional<Received> run = received(c, attempt);
+                if (run.isEmpty()) {
+                    return new Attempted.Superseded();
+                }
+                insertProblems(c, run.get().completion());
+                rejectReceived(c, attempt.run(), clock.instant(),
+                        new Rejection(RejectionReason.AUTHORIZATION_REVOKED, null, null), null);
+                LOG.warn("Observation run {} is no longer authorized ({})", attempt.run(), revoked.getMessage());
+                return new Attempted.Rejected(RejectionReason.AUTHORIZATION_REVOKED);
+            });
+        }
+    }
+
+    /** The connector is not authorized any more. */
+    private static final class Revoked extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+
+        Revoked(String code) {
+            super(code, null, false, false);
+        }
+    }
+
+    private record Received(OpenRun run, RunCompletion completion) {
+    }
+
+    private Attempted publishReceived(Connection c, Attempt attempt, Clock clock, PublicationAuthorizer authorizer)
+            throws SQLException {
+        Optional<Received> received = received(c, attempt);
+        if (received.isEmpty()) {
+            return new Attempted.Superseded();
+        }
+        OpenRun run = received.get().run();
+        RunCompletion completion = received.get().completion();
+        Optional<String> pinned = authorized(authorizer, run, completion);
+        Optional<Rejection> rejection = identityRejection(c, run, completion, pinned);
+        if (rejection.isPresent()) {
+            insertProblems(c, completion);
+            rejectReceived(c, attempt.run(), clock.instant(), rejection.get(), completion.sourceIdentity().orElse(null));
+            return new Attempted.Rejected(rejection.get().reason());
+        }
+        insertCoverage(c, completion);
+        insertProblems(c, completion);
+        Publication publication = publish(c, completion, run, clock.instant(), publicationSlice);
+        if (!authorized(authorizer, run, completion).equals(pinned)) {
+            throw new Revoked("pinned-identity-changed");
+        }
+        Instant closedAt = clock.instant();
+        try (PreparedStatement close = c.prepareStatement("UPDATE observation_run SET status = 'PUBLISHED', next_cursor = ?, "
+                + "source_version = ?, source_identity = ?, closed_at = ?, last_activity_at = greatest(last_activity_at, ?), "
+                + "completion_document = NULL, publication_due_at = NULL WHERE run_id = ?")) {
+            close.setString(1, completion.nextCursor().map(Cursor::value).orElse(null));
+            close.setString(2, completion.sourceVersion().orElse(null));
+            close.setString(3, completion.sourceIdentity().orElse(null));
+            close.setObject(4, utc(closedAt));
+            close.setObject(5, utc(closedAt));
+            close.setObject(6, attempt.run().value());
+            close.executeUpdate();
+        }
+        return new Attempted.Published(publication, completion.outcome().name(), completion.coverage().size(),
+                completion.problems().size());
+    }
+
+    private static Optional<String> authorized(PublicationAuthorizer authorizer, OpenRun run, RunCompletion completion) {
+        try {
+            return authorizer.authorize(run.peer, run.facts(), completion);
+        } catch (IngestRejection refused) {
+            throw new Revoked(refused.code());
+        }
+    }
+
+    /** Locks the run and returns it with its stored completion, unless this attempt is no longer the current one. */
+    private static Optional<Received> received(Connection c, Attempt attempt) throws SQLException {
+        String document;
+        String peer;
+        try (PreparedStatement select = c.prepareStatement("SELECT completion_document, delivered_by FROM observation_run "
+                + "WHERE run_id = ? AND status = 'COMPLETING' AND publication_attempts = ? FOR UPDATE")) {
+            select.setObject(1, attempt.run().value());
+            select.setInt(2, attempt.number());
+            try (ResultSet row = select.executeQuery()) {
+                if (!row.next()) {
+                    return Optional.empty();
+                }
+                document = row.getString(1);
+                peer = row.getString(2);
+            }
+        }
+        OpenRun run = readRun(c, attempt.run(), peer, false);
+        if (!Arrays.equals(Digests.sha256(document), run.completionDigest)) {
+            throw new IllegalStateException("a stored completion does not match its digest");
+        }
+        return Optional.of(new Received(run, ObservationWireFormat.decodeCompletion(json(document))));
+    }
+
+    /** Closes a received run {@code REJECTED}. What it reported was stored at the receipt and is not written again. */
+    private static void rejectReceived(Connection c, RunId run, Instant now, Rejection rejection, String claimed)
+            throws SQLException {
+        try (PreparedStatement close = c.prepareStatement("UPDATE observation_run SET status = 'REJECTED', close_reason = ?, "
+                + "rejection_basis = ?, expected_source_identity = ?, claimed_source_identity = ?, closed_at = ?, "
+                + "completion_document = NULL, publication_due_at = NULL WHERE run_id = ?")) {
+            close.setString(1, rejection.reason().name());
+            close.setString(2, rejection.basis() == null ? null : rejection.basis().name());
+            close.setString(3, rejection.expected());
+            close.setString(4, claimed);
+            close.setObject(5, utc(now));
+            close.setObject(6, run.value());
+            close.executeUpdate();
+        }
     }
 
     /** A source-identity refusal: the reason and the basis recorded, and the identity expected. */
@@ -487,7 +814,7 @@ public final class JdbcObservationStore {
      * problems. No coverage, observation, relationship or version is written, and the run's
      * {@code source_identity} stays empty, so it can never bind the source.
      */
-    private static Closed reject(Connection c, RunCompletion completion, byte[] digest, Instant now, Rejection rejection)
+    private static Completed reject(Connection c, RunCompletion completion, byte[] digest, Instant now, Rejection rejection)
             throws SQLException {
         insertProblems(c, completion);
         try (PreparedStatement close = c.prepareStatement("UPDATE observation_run SET status = 'REJECTED', outcome = ?, "
@@ -512,7 +839,7 @@ public final class JdbcObservationStore {
         }
         LOG.warn("Observation run {} rejected ({}): the source identity it reports is not accepted; nothing published",
                 completion.run(), rejection.reason());
-        return new Closed("REJECTED", false, Optional.empty(), Optional.of(rejection.basis().code()));
+        return new Completed("REJECTED", false, Optional.of(rejection.basis().code()));
     }
 
     // --- Administrative abandonment -------------------------------------------------------------
@@ -530,7 +857,7 @@ public final class JdbcObservationStore {
      * transaction rolls back: a delayed operation fails rather than completing on an outdated decision.
      * The commit itself, once requested, is not bounded here.
      *
-     * @throws AbandonmentRefused {@code 404 unknown-run}, {@code 409 run-closed} or {@code 503
+     * @throws AbandonmentRefused {@code 404 unknown-run}, {@code 409 run-closed}, {@code 409 run-completing} or {@code 503
      *     authorization-decision-expired}; nothing changes
      */
     public AbandonedRun abandon(RunId run, String actor, Instant now, Instant deadline, Clock clock,
@@ -604,6 +931,16 @@ public final class JdbcObservationStore {
     private static AbandonedRun abandonWithin(Connection c, RunId run, String actor, Instant now, Instant deadline,
             Clock clock, AbandonmentRecorder recorder, DecisionBound[] bound) throws SQLException {
         bound[0] = boundBy(c, deadline, clock);
+        // Without a lock, which a publication may hold for long: a received completion is not abandoned.
+        try (PreparedStatement look = c.prepareStatement(
+                "SELECT 1 FROM observation_run WHERE run_id = ? AND status = 'COMPLETING'")) {
+            look.setObject(1, run.value());
+            try (ResultSet row = look.executeQuery()) {
+                if (row.next()) {
+                    throw new AbandonmentRefused(409, "run-completing", Optional.of("COMPLETING"));
+                }
+            }
+        }
         AbandonedRun open;
         String status;
         try (PreparedStatement select = c.prepareStatement("SELECT status, source_system, connector_instance, "
@@ -620,7 +957,7 @@ public final class JdbcObservationStore {
             }
         }
         if (!status.equals("OPEN")) {
-            throw new AbandonmentRefused(409, "run-closed", Optional.of(status));
+            throw new AbandonmentRefused(409, status.equals("COMPLETING") ? "run-completing" : "run-closed", Optional.of(status));
         }
         UUID event = recorder.record(c, open, now);
         try (PreparedStatement close = c.prepareStatement("UPDATE observation_run SET status = 'ABANDONED', "
@@ -746,6 +1083,57 @@ public final class JdbcObservationStore {
         }
     }
 
+    /** Consecutive delivered batches ({@code first} to {@code last}, inclusive) one publication statement reads. */
+    record Slice(int first, int last) {
+    }
+
+    /**
+     * Splits batches 0, 1, 2... into consecutive slices of at most {@code max} observations of one kind.
+     * {@code counts} holds how many of them each batch has. A batch is never divided, so a single batch
+     * larger than {@code max} is a slice of its own; batches without any are not read at all.
+     */
+    static List<Slice> slices(int[] counts, int max) {
+        List<Slice> slices = new ArrayList<>();
+        int first = -1;
+        int last = -1;
+        long held = 0;
+        for (int sequence = 0; sequence < counts.length; sequence++) {
+            if (counts[sequence] == 0) {
+                continue;
+            }
+            if (first >= 0 && held + counts[sequence] > max) {
+                slices.add(new Slice(first, last));
+                first = -1;
+                held = 0;
+            }
+            if (first < 0) {
+                first = sequence;
+            }
+            last = sequence;
+            held += counts[sequence];
+        }
+        if (first >= 0) {
+            slices.add(new Slice(first, last));
+        }
+        return slices;
+    }
+
+    /** How many objects ({@code [0]}) and relationships ({@code [1]}) each delivered batch of the run has. */
+    private static int[][] batchCounts(Connection c, UUID run, int batches) throws SQLException {
+        int[][] counts = new int[2][batches];
+        try (PreparedStatement select = c.prepareStatement(
+                "SELECT sequence, object_count, relationship_count FROM observation_batch WHERE run_id = ?")) {
+            select.setObject(1, run);
+            try (ResultSet row = select.executeQuery()) {
+                while (row.next()) {
+                    counts[0][row.getInt(1)] = row.getInt(2);
+                    counts[1][row.getInt(1)] = row.getInt(3);
+                }
+            }
+        }
+        return counts;
+    }
+
     /**
      * Publishes a run's observations as current knowledge, in the same transaction that closes the
      * run: upsert the objects and relationships it observed (with the partition they were observed
@@ -756,62 +1144,81 @@ public final class JdbcObservationStore {
      * observed by a run of the same connector instance and connector type, an equal coverage boundary
      * (equal digest) and the same source identity are marked. Nothing is deleted, and a negative
      * observation is never proof of deletion.
+     *
+     * <p>The statements that write items handle at most {@code slice} of them (R-1). The
+     * result is that of one statement: a run observes an object or relationship once (unique per run), so no
+     * two slices touch the same row, and absence is assessed only after every slice. There is no
+     * intermediate commit: a failure in any slice rolls the whole completion back, and nothing is visible
+     * before the commit. What was written is counted against what the run announced: a delivered batch that no
+     * slice covered would otherwise be lost without a sign.
      */
-    private static Publication publish(Connection c, RunCompletion completion, OpenRun run, Instant now) throws SQLException {
+    private static Publication publish(Connection c, RunCompletion completion, OpenRun run, Instant now, int slice)
+            throws SQLException {
         UUID runId = completion.run().value();
-        long newObjects;
+        int[][] counts = batchCounts(c, runId, completion.batchCount());
+        long newObjects = 0;
+        long publishedObjects = 0;
+        long versions = 0;
         try (PreparedStatement objects = c.prepareStatement("WITH upserted AS ("
                 + " INSERT INTO source_object AS so (source_system, object_type, native_id, first_run_id, first_observed_at,"
                 + "   last_run_id, last_observed_at, presence, presence_run_id, current_version, partition)"
                 + " SELECT o.source_system, o.object_type, o.native_id, o.run_id, o.observed_at, o.run_id, o.observed_at,"
-                + "   'OBSERVED', o.run_id, 0, o.partition FROM object_observation o WHERE o.run_id = ?"
+                + "   'OBSERVED', o.run_id, 0, o.partition FROM object_observation o"
+                + "   WHERE o.run_id = ? AND o.sequence BETWEEN ? AND ?"
                 + " ON CONFLICT (source_system, object_type, native_id) DO UPDATE SET last_run_id = EXCLUDED.last_run_id,"
                 + "   last_observed_at = EXCLUDED.last_observed_at, presence = 'OBSERVED', presence_run_id = EXCLUDED.presence_run_id,"
                 + "   partition = EXCLUDED.partition"
                 + " RETURNING (xmax = 0) AS inserted)"
-                + " SELECT count(*) FILTER (WHERE inserted) FROM upserted")) {
-            objects.setObject(1, runId);
-            newObjects = single(objects);
-        }
-        long versions;
-        try (PreparedStatement insertVersions = c.prepareStatement("INSERT INTO source_object_version (object_id, version, "
+                + " SELECT count(*) FILTER (WHERE inserted), count(*) FROM upserted");
+                PreparedStatement insertVersions = c.prepareStatement("INSERT INTO source_object_version (object_id, version, "
                 + "facts, facts_digest, run_id, observation_id, observed_at, recorded_at)"
                 + " SELECT so.object_id, so.current_version + 1, o.facts, o.facts_digest, o.run_id, o.observation_id,"
                 + "   o.observed_at, ? FROM object_observation o"
                 + " JOIN source_object so ON so.source_system = o.source_system AND so.object_type = o.object_type"
                 + "   AND so.native_id = o.native_id"
                 + " LEFT JOIN source_object_version v ON v.object_id = so.object_id AND v.version = so.current_version"
-                + " WHERE o.run_id = ? AND (v.object_id IS NULL OR v.facts_digest <> o.facts_digest)")) {
-            insertVersions.setObject(1, utc(now));
-            insertVersions.setObject(2, runId);
-            versions = insertVersions.executeUpdate();
+                + " WHERE o.run_id = ? AND o.sequence BETWEEN ? AND ?"
+                + "   AND (v.object_id IS NULL OR v.facts_digest <> o.facts_digest)");
+                PreparedStatement advance = c.prepareStatement("UPDATE source_object so SET current_version = v.version"
+                + " FROM object_observation o, source_object_version v"
+                + " WHERE o.run_id = ? AND o.sequence BETWEEN ? AND ?"
+                + "   AND so.source_system = o.source_system AND so.object_type = o.object_type AND so.native_id = o.native_id"
+                + "   AND v.object_id = so.object_id AND v.run_id = o.run_id AND v.version = so.current_version + 1")) {
+            for (Slice part : slices(counts[0], slice)) {
+                bind(objects, 1, runId, part);
+                long[] written = pair(objects);
+                newObjects += written[0];
+                publishedObjects += written[1];
+                insertVersions.setObject(1, utc(now));
+                bind(insertVersions, 2, runId, part);
+                versions += insertVersions.executeUpdate();
+                bind(advance, 1, runId, part);
+                advance.executeUpdate();
+            }
         }
-        try (PreparedStatement advance = c.prepareStatement("UPDATE source_object so SET current_version = v.version"
-                + " FROM source_object_version v WHERE v.object_id = so.object_id AND v.run_id = ?"
-                + " AND v.version = so.current_version + 1")) {
-            advance.setObject(1, runId);
-            advance.executeUpdate();
-        }
-        long observedObjects;
-        try (PreparedStatement count = c.prepareStatement("SELECT count(*) FROM object_observation WHERE run_id = ?")) {
-            count.setObject(1, runId);
-            observedObjects = single(count);
-        }
-        long newRelationships;
+        long newRelationships = 0;
+        long publishedRelationships = 0;
         try (PreparedStatement relationships = c.prepareStatement("WITH upserted AS ("
                 + " INSERT INTO source_relationship AS sr (source_system, relationship_type, from_type, from_native_id, to_type,"
                 + "   to_native_id, first_run_id, first_observed_at, last_run_id, last_observed_at, presence, presence_run_id,"
                 + "   partition)"
                 + " SELECT r.source_system, r.relationship_type, r.from_type, r.from_native_id, r.to_type, r.to_native_id,"
                 + "   r.run_id, r.observed_at, r.run_id, r.observed_at, 'OBSERVED', r.run_id, r.partition"
-                + "   FROM relationship_observation r WHERE r.run_id = ?"
+                + "   FROM relationship_observation r WHERE r.run_id = ? AND r.sequence BETWEEN ? AND ?"
                 + " ON CONFLICT (source_system, relationship_type, from_type, from_native_id, to_type, to_native_id)"
                 + " DO UPDATE SET last_run_id = EXCLUDED.last_run_id, last_observed_at = EXCLUDED.last_observed_at,"
                 + "   presence = 'OBSERVED', presence_run_id = EXCLUDED.presence_run_id, partition = EXCLUDED.partition"
                 + " RETURNING (xmax = 0) AS inserted)"
-                + " SELECT count(*) FILTER (WHERE inserted) FROM upserted")) {
-            relationships.setObject(1, runId);
-            newRelationships = single(relationships);
+                + " SELECT count(*) FILTER (WHERE inserted), count(*) FROM upserted")) {
+            for (Slice part : slices(counts[1], slice)) {
+                bind(relationships, 1, runId, part);
+                long[] written = pair(relationships);
+                newRelationships += written[0];
+                publishedRelationships += written[1];
+            }
+        }
+        if (publishedObjects != completion.objectCount() || publishedRelationships != completion.relationshipCount()) {
+            throw new IllegalStateException("a publication did not cover every delivered observation");
         }
         long objectsNotObserved = 0;
         long relationshipsNotObserved = 0;
@@ -821,38 +1228,66 @@ public final class JdbcObservationStore {
                 continue; // not looked at completely, or not consistently: nothing may be concluded
             }
             eligibleEntries++;
-            String table = coverage.type() instanceof ObjectType ? "source_object" : "source_relationship";
-            String typeColumn = coverage.type() instanceof ObjectType ? "object_type" : "relationship_type";
-            // Equivalent run: the run that last observed it is of the same instance and connector type,
-            // has an equal boundary (equal digest; NULL before V3, equal to nothing) and reported the same
-            // source identity. And it was observed in this entry's partition (NULL before V3).
-            try (PreparedStatement absent = c.prepareStatement("UPDATE " + table + " t"
-                    + " SET presence = 'NOT_OBSERVED_IN_COMPLETE_RUN', presence_run_id = cur.run_id"
-                    + " FROM observation_run cur, observation_run seen"
-                    + " WHERE cur.run_id = ? AND seen.run_id = t.last_run_id"
-                    + " AND t.source_system = ? AND t." + typeColumn + " = ? AND t.partition = ?"
-                    + " AND t.last_run_id <> cur.run_id AND t.presence = 'OBSERVED'"
-                    + " AND seen.source_system = cur.source_system AND seen.connector_instance = cur.connector_instance"
-                    + " AND seen.connector_type = cur.connector_type"
-                    + " AND cur.boundary_digest IS NOT NULL AND seen.boundary_digest = cur.boundary_digest"
-                    + " AND seen.source_identity IS NOT DISTINCT FROM ?")) {
-                absent.setObject(1, runId);
-                absent.setString(2, run.source);
-                absent.setString(3, coverage.type().value());
-                absent.setString(4, coverage.partition().value());
-                absent.setString(5, completion.sourceIdentity().orElse(null));
-                long n = absent.executeUpdate();
-                if (coverage.type() instanceof ObjectType) {
-                    objectsNotObserved += n;
-                } else {
-                    relationshipsNotObserved += n;
-                }
+            long n = markAbsent(c, completion, run, coverage, slice);
+            if (coverage.type() instanceof ObjectType) {
+                objectsNotObserved += n;
+            } else {
+                relationshipsNotObserved += n;
             }
         }
         Eligibility summary = NegativeObservationPolicy.summarize(run.mode, completion.outcome(), completion.coverage());
         long changed = versions - newObjects;
-        return new Publication(newObjects, changed, observedObjects - versions, newRelationships, objectsNotObserved,
+        return new Publication(newObjects, changed, completion.objectCount() - versions, newRelationships, objectsNotObserved,
                 relationshipsNotObserved, summary, eligibleEntries);
+    }
+
+    private static void bind(PreparedStatement statement, int from, UUID run, Slice part) throws SQLException {
+        statement.setObject(from, run);
+        statement.setInt(from + 1, part.first());
+        statement.setInt(from + 2, part.last());
+    }
+
+    /**
+     * Marks what an eligible coverage entry did not observe, at most {@code slice} rows for each statement.
+     * The limit is on the rows marked, not on the work: each statement searches the entry's items again, and the
+     * last one searches them all.
+     * A marked row is no longer {@code OBSERVED}, so each statement takes other rows, and one that marks fewer
+     * than {@code slice} was the last.
+     */
+    private static long markAbsent(Connection c, RunCompletion completion, OpenRun run, Coverage coverage, int slice)
+            throws SQLException {
+        boolean object = coverage.type() instanceof ObjectType;
+        String table = object ? "source_object" : "source_relationship";
+        String id = object ? "object_id" : "relationship_id";
+        String typeColumn = object ? "object_type" : "relationship_type";
+        // Equivalent run: the run that last observed it is of the same instance and connector type,
+        // has an equal boundary (equal digest; NULL before V3, equal to nothing) and reported the same
+        // source identity. And it was observed in this entry's partition (NULL before V3).
+        try (PreparedStatement absent = c.prepareStatement("UPDATE " + table
+                + " SET presence = 'NOT_OBSERVED_IN_COMPLETE_RUN', presence_run_id = ?"
+                + " WHERE " + id + " IN (SELECT t." + id + " FROM " + table + " t, observation_run cur, observation_run seen"
+                + " WHERE cur.run_id = ? AND seen.run_id = t.last_run_id"
+                + " AND t.source_system = ? AND t." + typeColumn + " = ? AND t.partition = ?"
+                + " AND t.last_run_id <> cur.run_id AND t.presence = 'OBSERVED'"
+                + " AND seen.source_system = cur.source_system AND seen.connector_instance = cur.connector_instance"
+                + " AND seen.connector_type = cur.connector_type"
+                + " AND cur.boundary_digest IS NOT NULL AND seen.boundary_digest = cur.boundary_digest"
+                + " AND seen.source_identity IS NOT DISTINCT FROM ? LIMIT ?)")) {
+            absent.setObject(1, completion.run().value());
+            absent.setObject(2, completion.run().value());
+            absent.setString(3, run.source);
+            absent.setString(4, coverage.type().value());
+            absent.setString(5, coverage.partition().value());
+            absent.setString(6, completion.sourceIdentity().orElse(null));
+            absent.setInt(7, slice);
+            long marked = 0;
+            long n;
+            do {
+                n = absent.executeUpdate();
+                marked += n;
+            } while (n == slice);
+            return marked;
+        }
     }
 
     // --- Shared ---------------------------------------------------------------------------------
@@ -896,7 +1331,7 @@ public final class JdbcObservationStore {
     }
 
     private record OpenRun(String status, String source, String peer, DiscoveryMode mode, byte[] completionDigest,
-            String rejectionBasis, ConnectorAuthorization.RunFacts facts) {
+            String rejectionBasis, String closeReason, ConnectorAuthorization.RunFacts facts) {
 
         /** The run's boundary; a run is re-authorized (and refused without one) before this is used. */
         CoverageBoundary boundary() {
@@ -905,13 +1340,22 @@ public final class JdbcObservationStore {
     }
 
     /**
-     * Locks the run's row. A run delivered by another peer is reported as unknown, like a run that does
-     * not exist, so that one read plane cannot probe another's runs.
+     * The run as a delivery finds it: locked if it is {@code OPEN}, otherwise without waiting for a publication
+     * that holds the lock. A run never returns to {@code OPEN}, so what is read then stays true for the answer.
      */
-    private static OpenRun lockRun(Connection c, RunId run, String peer) throws SQLException {
+    private static OpenRun current(Connection c, RunId run, String peer) throws SQLException {
+        OpenRun seen = readRun(c, run, peer, false);
+        return seen.status.equals("OPEN") ? readRun(c, run, peer, true) : seen;
+    }
+
+    /**
+     * Reads the run's row, and locks it if asked to. A run delivered by another peer is reported as unknown,
+     * like a run that does not exist, so that one read plane cannot probe another's runs.
+     */
+    private static OpenRun readRun(Connection c, RunId run, String peer, boolean lock) throws SQLException {
         try (PreparedStatement select = c.prepareStatement("SELECT status, source_system, delivered_by, mode, "
-                + "completion_digest, connector_instance, connector_type, boundary::text, capabilities::text, rejection_basis "
-                + "FROM observation_run WHERE run_id = ? FOR UPDATE")) {
+                + "completion_digest, connector_instance, connector_type, boundary::text, capabilities::text, rejection_basis, "
+                + "close_reason FROM observation_run WHERE run_id = ?" + (lock ? " FOR UPDATE" : ""))) {
             select.setObject(1, run.value());
             try (ResultSet row = select.executeQuery()) {
                 if (!row.next() || !peer.equals(row.getString(3))) {
@@ -927,7 +1371,7 @@ public final class JdbcObservationStore {
                         new SourceSystemKey(row.getString(2)), new ConnectorInstanceId(row.getString(6)), row.getString(7),
                         mode, boundary, Set.copyOf(capabilities));
                 return new OpenRun(row.getString(1), row.getString(2), row.getString(3), mode, row.getBytes(5),
-                        row.getString(10), facts);
+                        row.getString(10), row.getString(11), facts);
             }
         }
     }
@@ -955,6 +1399,13 @@ public final class JdbcObservationStore {
         try (ResultSet row = statement.executeQuery()) {
             row.next();
             return row.getLong(1);
+        }
+    }
+
+    private static long[] pair(PreparedStatement statement) throws SQLException {
+        try (ResultSet row = statement.executeQuery()) {
+            row.next();
+            return new long[] {row.getLong(1), row.getLong(2)};
         }
     }
 

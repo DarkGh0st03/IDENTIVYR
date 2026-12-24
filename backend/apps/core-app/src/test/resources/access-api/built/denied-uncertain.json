@@ -1,0 +1,61 @@
+{
+  "format" : "access-evaluation/1",
+  "question" : {
+    "format" : "access-question/1",
+    "domain" : "kubernetes-rbac",
+    "source" : "k8s-a",
+    "subject" : {
+      "kind" : "user",
+      "name" : "alice"
+    },
+    "request" : {
+      "verb" : "get",
+      "apiGroup" : "",
+      "resource" : "pods",
+      "subresource" : null,
+      "namespace" : "a",
+      "name" : null,
+      "url" : null
+    },
+    "hypotheses" : {
+      "declaredGroups" : null
+    }
+  },
+  "layer" : "L1",
+  "outcome" : "DENIED",
+  "currency" : "UNCERTAIN",
+  "definitive" : false,
+  "conditionalOn" : [ ],
+  "reasons" : [ {
+    "code" : "coverage-not-fresh",
+    "detail" : "k8s-a/cluster/k8s.cluster-role"
+  } ],
+  "coverage" : [ {
+    "source" : "k8s-a",
+    "partition" : "cluster",
+    "kind" : "OBJECT",
+    "type" : "k8s.cluster-role",
+    "latestResult" : "COMPLETE_ELIGIBLE",
+    "freshness" : "STALE"
+  } ],
+  "provenance" : {
+    "evaluatedAt" : "2026-12-23T10:00:00Z",
+    "configurationDigest" : "cfg",
+    "epochs" : {
+      "k8s-a" : "e1"
+    },
+    "evaluator" : "kubernetes-rbac",
+    "evaluatorVersion" : "1",
+    "domain" : {
+      "authorizers" : "Node,RBAC"
+    },
+    "assumptions" : { }
+  },
+  "digests" : {
+    "question" : "241e63cc00af6f5bb0a8015b6fb9a0f093684b6969a0de7552e80313ed6d38af",
+    "semantic" : "e4347c5d533345f58c9564a7bfdf823f715f568d8bec4a44f90511a58d3f149c",
+    "content" : "a6421f1674abd2ff7803930506d194f3dcdcb2e3b37f905fc80115d2c6085fc4",
+    "context" : "2530b66ada36dc25f231643c3cb1016a77edf00d57a9ce939896ff429a966cbb"
+  },
+  "limits" : [ "layer L1 only: what the RBAC objects grant, not whether the subject can log in or reach the API server", "clusters whose authorizers are Node,RBAC: webhooks, ABAC and other authorizers are not evaluated", "admission control and object validation are not evaluated: a granted request can still be refused", "whether a resource that is not part of Kubernetes itself is namespaced is not known: an answer that depends on it says so", "a ServiceAccount is assumed to authenticate with its own tokens: a client certificate with its name can carry other groups", "the groups of a user are not observed; a declared group is a hypothesis of the query and not a fact", "roles, bindings, rules and subjects are read in separate lists: no decided answer is contemporary", "another identity is looked for in one step only, which gives POTENTIAL: running a pod as a ServiceAccount that has the access, or impersonating it; other ways and longer chains are not evaluated, and a DENIED names them", "POTENTIAL says that the permissions allow the step, not that it was made or would succeed; whether the access exists already is in directAccess" ]
+}

@@ -121,7 +121,7 @@
                   <includes combine.self="override">
                     <include>org.postgresql:postgresql</include>
                   </includes>
-                  <message>Only the PostgreSQL JDBC driver is allowed in the read plane, for target discovery; pools, Spring JDBC and Flyway are allowed in the core runtime only (ADR-035, ADR-040).</message>
+                  <message>Only the PostgreSQL JDBC driver is allowed in the read plane, for target discovery; pools, Spring JDBC and Flyway are not (ADR-035, ADR-040).</message>
                 </bannedDependencies>
               </rules>
             </configuration>

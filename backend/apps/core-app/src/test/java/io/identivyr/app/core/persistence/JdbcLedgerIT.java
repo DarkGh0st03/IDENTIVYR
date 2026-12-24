@@ -200,6 +200,22 @@ class JdbcLedgerIT {
     }
 
     @Test
+    @DisplayName("The verify-ledger command: 0 verified, 1 changed, 2 not read")
+    void theCommand() {
+        append(3);
+        assertThat(command(DB.jdbcUrl())).isZero();
+        DB.superuser("SET session_replication_role = replica; UPDATE identivyr.ledger_event SET payload = '{\"n\":999}' WHERE sequence = 2");
+        assertThat(command(DB.jdbcUrl())).isOne();
+        assertThat(command("jdbc:postgresql://127.0.0.1:1/none")).isEqualTo(2);
+    }
+
+    private static int command(String url) {
+        return LedgerVerification.run(new String[] {"--spring.datasource.url=" + url, "--spring.datasource.username=identivyr_app",
+                "--spring.datasource.password=" + DB.appPassword(),
+                "--spring.datasource.hikari.data-source-properties.sslrootcert=" + PlatformTestDatabase.CERTIFICATE.file()});
+    }
+
+    @Test
     @DisplayName("Detected: actor rewritten by the superuser (hash mismatch)")
     void modifiedActorIsDetected() {
         append(3);

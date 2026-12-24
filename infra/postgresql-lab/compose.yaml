@@ -4,7 +4,7 @@
 # Usage:     infra/postgresql-lab/postgresql-lab.sh (bootstrap, fixtures, identity, denials, ..., teardown)
 #
 # - A separate cluster with synthetic data only: not the platform database, not the admin plane's
-#   (Keycloak) database. Same pinned image as both (one image to scan and patch).
+#   (Keycloak) database. Same image as both (one image to scan and patch).
 # - No published port. The target is reachable only on this lab's own Docker network, under the name
 #   idv-pg-target (the name its server certificate carries); the read plane runs on that network.
 # - TLS 1.3 only, with a certificate from a lab CA for this target only (not the service CA).
@@ -17,7 +17,9 @@
 
 services:
   target:
-    image: postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+    image: identivyr-postgresql:18.7-r1
+    # Built locally (postgresql-lab.sh), never looked up in a registry.
+    pull_policy: never
     environment:
       POSTGRES_USER: postgres
       POSTGRES_DB: postgres
@@ -31,7 +33,7 @@ services:
         exec docker-entrypoint.sh postgres
         -c ssl=on -c ssl_min_protocol_version=TLSv1.3
         -c ssl_cert_file=/etc/idv/server.pem -c ssl_key_file=/var/lib/postgresql/server.key
-        -c ssl_ca_file=/etc/idv/ca.pem -c hba_file=/etc/idv/pg_hba.conf
+        -c ssl_ca_file=/etc/idv/ca.pem -c ssl_crl_file=/etc/idv/client.crl -c hba_file=/etc/idv/pg_hba.conf
         -c password_encryption=scram-sha-256 -c log_connections=on -c log_disconnections=on
         -c max_connections=40
     volumes:

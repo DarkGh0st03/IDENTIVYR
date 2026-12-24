@@ -1,10 +1,14 @@
 package io.identivyr.app.core.security;
 
+import io.identivyr.app.core.api.AccessController;
 import io.identivyr.app.core.api.AdminSessionController;
 import io.identivyr.app.core.api.LedgerController;
 import io.identivyr.app.core.api.ObservationRunAdministrationController;
+import io.identivyr.app.core.api.ObservedChangesController;
+import io.identivyr.app.core.api.GovernanceController;
 import io.identivyr.app.core.api.IdentityController;
 import io.identivyr.app.core.api.ProjectionController;
+import io.identivyr.app.core.api.RemediationController;
 import io.identivyr.app.core.audit.AdminAuditRecorder;
 import io.identivyr.app.core.audit.CorrelationIdFilter;
 import java.time.Clock;
@@ -35,8 +39,8 @@ import org.springframework.web.client.RestTemplate;
  * each endpoint names the role it requires, and any other request is denied.
  *
  * <ul>
- *   <li>The one administrative mutation, abandoning an open observation run (M1.4a), also needs a
- *       recent step-up ({@link StepUpAuthorizationManager}); without it the answer is {@code 401
+ *   <li>The administrative mutations, abandoning an open observation run (M1.4a) and proposing a
+ *       remediation (M4-C), also need a recent step-up ({@link StepUpAuthorizationManager}); without it the answer is {@code 401
  *       insufficient_user_authentication} (RFC 9470).
  *   <li>Bearer tokens are read from the {@code Authorization} header only (never from the query
  *       string or form body).
@@ -89,9 +93,24 @@ public class AdminApiSecurityConfiguration {
                         .requestMatchers(HttpMethod.GET, IdentityController.SUMMARY_PATH, IdentityController.INVENTORY_PATH,
                                 IdentityController.PRINCIPAL_PATH, IdentityController.IDENTITY_PATH)
                                 .hasRole(AdminAuthoritiesConverter.PLATFORM_ADMIN)
-                        // M1.4a, ADR-041: the only administrative mutation; role and a recent step-up.
+                        // The governance findings (M3-C): read-only, no step-up needed.
+                        .requestMatchers(HttpMethod.GET, GovernanceController.FINDINGS_PATH, GovernanceController.FINDING_MATCHER,
+                                GovernanceController.LATEST_EVALUATION_PATH, GovernanceController.EVALUATIONS_PATH,
+                                GovernanceController.EVALUATION_MATCHER, ObservedChangesController.PATH)
+                                .hasRole(AdminAuthoritiesConverter.PLATFORM_ADMIN)
+                        // The access evaluators (M2-11): read-only. The question is a POST to stay out of the URL; no step-up.
+                        .requestMatchers(HttpMethod.GET, AccessController.CAPABILITIES_PATH)
+                                .hasRole(AdminAuthoritiesConverter.PLATFORM_ADMIN)
+                        .requestMatchers(HttpMethod.POST, AccessController.EVALUATIONS_PATH,
+                                AccessController.INVERSE_EVALUATIONS_PATH)
+                                .hasRole(AdminAuthoritiesConverter.PLATFORM_ADMIN)
+                        // M1.4a, ADR-041: role and a recent step-up.
                         .requestMatchers(HttpMethod.POST, ObservationRunAdministrationController.ABANDONMENT_MATCHER)
                                 .access(recentStepUp)
+                        // M4-C, ADR-054: proposing a remediation is a mutation; reading them is not. Nothing here approves one.
+                        .requestMatchers(HttpMethod.POST, RemediationController.PATH).access(recentStepUp)
+                        .requestMatchers(HttpMethod.GET, RemediationController.PATH, RemediationController.ONE_MATCHER)
+                                .hasRole(AdminAuthoritiesConverter.PLATFORM_ADMIN)
                         .anyRequest().denyAll())
                 .oauth2ResourceServer(resourceServer -> resourceServer
                         .jwt(jwt -> jwt

@@ -4,7 +4,6 @@ package io.identivyr.access;
  * Module anchor for the access module.
  *
  * <p>Gives the module a compiled type so that build tooling and architecture tests can identify it.
- * It carries no behaviour.
  */
 public final class AccessModule {
 

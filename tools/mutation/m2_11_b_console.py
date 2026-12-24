@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+"""Deliberate faults in the potential access of the access page (M2-11-b), run by the runner of that page.
+
+    tools/mutation/m2_11_b_console.py [TEXT ...]    only the faults whose name contains one of the texts
+"""
+import sys
+
+import m2_12_access_console as runner
+
+API, TEXT, ANSWER, WHO, PAGE = "access-api.ts", "access-text.ts", "access-answer.ts", "inverse-answer.ts", "access.page.ts"
+runner.FAULTS = [
+    ("may have it already, unsaid in the title", TEXT, "direct.outcome === 'UNKNOWN' ? MAY_EXIST : ", ""),
+    ("denied read as may have it", TEXT, "direct.outcome === 'UNKNOWN' ? MAY_EXIST", "true ? MAY_EXIST"),
+    ("title silent about the direct access", TEXT, "if (direct !== undefined) {", "if (direct !== undefined && answer.conditionalOn.length > 99) {"),
+    ("hypothesis of the direct denial unsaid in the title", TEXT, "supposed ? NO_DIRECT_SUPPOSED : ", ""),
+    ("hypothesis of the whole answer said twice", TEXT, " && answer.conditionalOn.length === 0;", ";"),
+    ("value of the direct hypothesis hidden", ANSWER, "a.provenance.assumptions[key] ?? 'value not reported') }}</bdi></li>\n                  }", "'') }}</bdi></li>\n                  }"),
+    ("limit of the work as a wrong question", API, "'work-limit', ", ""),
+    ("missing direct access read as none", TEXT, "const NOT_CONFIRMED = 'not a confirmed access'", "const NOT_CONFIRMED = 'not an access now'"),
+    ("potential with the symbol of a confirmed", TEXT, "tone: 'potential',\n    symbol: '…?'", "tone: 'confirmed',\n    symbol: '✓?'"),
+    ("step said to have been seen", TEXT, "Nobody saw it take the step, and the core does not say that the step would succeed.", ""),
+    ("reservations of the step unsaid", TEXT, " The evidence of the step has reservations too: the reasons below say which.", ""),
+    ("undecided step of an unknown beside the verdict", TEXT, "answer.outcome === 'DENIED' && answer.reasons.some((r) => r.code === 'step-not-decided')", "answer.reasons.some((r) => r.code === 'step-not-decided')"),
+    ("undecided step in any denial", TEXT, "answer.reasons.some((r) => r.code === 'step-not-decided')", "answer.reasons.length > 0"),
+    ("undecided step not announced", PAGE, "leavesStepOpen(answer) ? '", "false ? '"),
+    ("inherited name as a step", TEXT, "Object.hasOwn(STEP_TEXT, name) ? STEP_TEXT[name] : null", "STEP_TEXT[name] ?? null"),
+    ("inherited name as a path", TEXT, "Object.hasOwn(PATH_TEXT, detail) ? PATH_TEXT[detail] : null", "PATH_TEXT[detail] ?? null"),
+    ("unknown step explained", TEXT, "step === null || why === null ? null", "why === null ? null"),
+    ("unknown reason explained", TEXT, "step === null || why === null ? null", "step === null ? null"),
+    ("detail of any code explained", TEXT, "if (code === 'path-not-modelled') {", "if (code !== 'step-not-decided') {"),
+    ("meaning of a detail hidden", ANSWER, "@if (detail(g.code, d); as m) {", "@if (null; as m) {"),
+    ("direct access hidden", ANSWER, "@if (a.directAccess; as direct) {\n          <div", "@if (a.limits.length > 99 ? a.directAccess : undefined; as direct) {\n          <div"),
+    ("direct unknown shown as a denial", ANSWER, "@if (direct.outcome === 'UNKNOWN') {", "@if (false) {"),
+    ("direct denial shown as unknown", ANSWER, "@if (direct.outcome === 'UNKNOWN') {", "@if (direct.reasons.length >= 0) {"),
+    ("uncertain direct denial shown as sure", ANSWER, "direct.currency === 'CONTEMPORARY' ? 'Denied.'", "true ? 'Denied.'"),
+    ("direct denial as a proof", ANSWER, "This does not say that\n                the subject cannot get the access.", ""),
+    ("reasons of the direct access hidden", ANSWER, '[items]="direct.reasons"', '[items]="[]"'),
+    ("hypothesis of the direct access hidden", ANSWER, "@if (direct.conditionalOn.length > 0) {", "@if (direct.conditionalOn.length > 99) {"),
+    ("missing direct access unsaid", ANSWER, "<p class=\"notice\" data-testid=\"missing-direct\">", "<p class=\"notice\">"),
+    ("direct access beside other outcomes", ANSWER, "@if (a.outcome === 'POTENTIAL') {\n        <h4>The access", "@if (true) {\n        <h4>The access"),
+    ("digest of the direct access hidden", ANSWER, "{{ show(direct.contentDigest) }}", ""),
+    ("step not marked", ANSWER, "@if (a.outcome === 'POTENTIAL' && s.kind === 'IDENTITY_SWITCH') {", "@if (false) {"),
+    ("step marked in a confirmed access", ANSWER, "@if (a.outcome === 'POTENTIAL' && s.kind === 'IDENTITY_SWITCH') {", "@if (s.kind === 'IDENTITY_SWITCH') {"),
+    ("every entry marked as the step", ANSWER, "@if (a.outcome === 'POTENTIAL' && s.kind === 'IDENTITY_SWITCH') {", "@if (a.outcome === 'POTENTIAL') {"),
+    ("missing step unsaid", ANSWER, "&& a.path?.length && !oneStep()", "&& false"),
+    ("two steps unsaid", ANSWER, "'IDENTITY_SWITCH').length === 1)", "'IDENTITY_SWITCH').length !== 0)"),
+    ("open conditions hidden", ANSWER, '[items]="a.residualConditions!"', '[items]="[]"'),
+    ("undecided step not beside the denial", ANSWER, "@if (stepOpen()) {", "@if (false) {"),
+    ("direct access with a denial accepted", API, "(outcome === 'POTENTIAL' && isObject(direct)", "(isObject(direct)"),
+    ("other direct outcome accepted", API, ": direct['outcome'] === 'UNKNOWN' && ", ": "),
+    ("direct denial without a currency accepted", API, "(direct['currency'] === 'UNCERTAIN' && direct['definitive'] === false", "(direct['definitive'] === false"),
+    ("uncertain and definitive accepted", API, "(direct['currency'] === 'UNCERTAIN' && direct['definitive'] === false && ", "(direct['currency'] === 'UNCERTAIN' && "),
+    ("uncertain without a reason accepted", API, "direct['definitive'] === false && (direct['reasons'] as unknown[]).length > 0)\n", "direct['definitive'] === false)\n"),
+    ("definitive not told accepted", API, " && typeof direct['definitive'] === 'boolean')", ")"),
+    ("unknown with a currency accepted", API, " && direct['currency'] === null", ""),
+    ("unknown and definitive accepted", API, "direct['currency'] === null && direct['definitive'] === false", "direct['currency'] === null"),
+    ("unknown without a reason accepted", API, "        (direct['reasons'] as unknown[]).length > 0 && ", "        "),
+    ("unknown under a hypothesis accepted", API, " && (direct['conditionalOn'] as unknown[]).length === 0", ""),
+    ("malformed reasons accepted", API, " && isListOf(direct['reasons'], isCoded)", " && Array.isArray(direct['reasons'])"),
+    ("malformed hypothesis accepted", API, "isListOf(direct['conditionalOn'], isText)", "Array.isArray(direct['conditionalOn'])"),
+    ("direct access without its evaluator accepted", API, "['evaluator', 'evaluatorVersion', 'contentDigest']", "['evaluatorVersion', 'contentDigest']"),
+    ("direct access without its version accepted", API, "['evaluator', 'evaluatorVersion', 'contentDigest']", "['evaluator', 'contentDigest']"),
+    ("direct access without its digest accepted", API, "['evaluator', 'evaluatorVersion', 'contentDigest']", "['evaluator', 'evaluatorVersion']"),
+    ("bound on accounts as a wrong question", API, "'kubernetes-max-accounts', ", ""),
+    ("bound on roles as a wrong question", API, "'postgresql-max-roles', ", ""),
+    ("list silent about steps", WHO, "@if (steps().length > 0) {", "@if (false) {"),
+    ("list sends to a core without steps", WHO, "@if (steps().length > 0) {", "@if (true) {"),
+    ("sure symbol on a contemporary potential", TEXT, "symbol: '…',", "symbol: '✓',"),
+    ("definitive potential accepted", TEXT, "verdict === 'CONFIRMED/CONTEMPORARY' || verdict === 'DENIED/CONTEMPORARY'", "verdict.endsWith('/CONTEMPORARY')"),
+    ("version of the step as that of the direct access", ANSWER, "{{ show(direct.evaluatorVersion) }}", "{{ show(a.provenance.evaluatorVersion) }}"),
+    ("potential without a path unsaid", ANSWER, "@if (a.outcome === 'CONFIRMED' || a.outcome === 'POTENTIAL' || a.path)", "@if (a.outcome === 'CONFIRMED' || a.path)"),
+    ("null direct access accepted", API, "direct === undefined ||", "direct === undefined || direct === null ||"),
+    ("step without findings accepted", API, " && isListOf(value['findings'], isText);", ";"),
+    ("indirect ways pointed at and not listed", ANSWER, "...(directAccess?.reasons ?? [])", ""),
+    ("indirect ways of the answer itself not listed", ANSWER, "[...reasons, ...", "[..."),
+    ("list of indirect ways called a denial", ANSWER, "a.outcome === 'DENIED' ? 'The denial'", "a.outcome !== 'UNKNOWN' ? 'The denial'"),
+]
+
+if __name__ == "__main__":
+    sys.exit(runner.main(sys.argv[1:]))

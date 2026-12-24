@@ -42,6 +42,7 @@ import io.identivyr.app.core.persistence.PlatformTestDatabase;
 class AdminApiTokenValidationIT {
 
     private static final String SESSION = "/api/v1/admin/session";
+    private static final String VERIFICATION = "/api/v1/admin/ledger/verification";
     private static final String CHALLENGE = "Bearer realm=\"identivyr-admin-api\"";
     private static final String INVALID_TOKEN = CHALLENGE + ", error=\"invalid_token\"";
     private static final String INSUFFICIENT_SCOPE = CHALLENGE + ", error=\"insufficient_scope\"";
@@ -186,6 +187,7 @@ class AdminApiTokenValidationIT {
     @DisplayName("SR-004: valid token without the platform-admin client role is forbidden (403)")
     void insufficientPrivilegesAreForbidden(String description, String token) throws Exception {
         assertRejected(get(SESSION, bearer(token)), 403, INSUFFICIENT_SCOPE);
+        assertRejected(get(VERIFICATION, bearer(token)), 403, INSUFFICIENT_SCOPE);
     }
 
     @ParameterizedTest

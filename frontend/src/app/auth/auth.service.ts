@@ -87,6 +87,13 @@ export class AuthService {
     await this.manager.signinRedirect(path ? { state: { returnPath: path } } : undefined);
   }
 
+  /** Signs in anew although a session exists, for an operation that needs a recent sign-in (RFC 9470). */
+  async signInAfresh(returnPath?: string): Promise<void> {
+    this.failure.set(null);
+    const path = safeReturnPath(returnPath);
+    await this.manager.signinRedirect({ prompt: 'login', ...(path ? { state: { returnPath: path } } : {}) });
+  }
+
   async signOut(): Promise<void> {
     const user = this.current();
     this.current.set(null);

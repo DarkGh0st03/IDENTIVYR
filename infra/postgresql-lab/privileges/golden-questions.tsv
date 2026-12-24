@@ -1,0 +1,57 @@
+P01	acl	u_direct	table	s.plain	SELECT	true	a direct grant
+P02	acl	u_none	table	s.plain	SELECT	false	no grant
+P03	acl	u_direct	table	s.plain	INSERT	false	another privilege of the same table
+P04	acl	u_direct	table	s.dflt	SELECT	false	another table
+P05	public	u_none	table	s.pub	SELECT	true	PUBLIC
+P06	membership	u_inh	table	s.plain	SELECT	true	one inherited membership
+P07	membership	u_chain	table	s.plain	SELECT	true	two inherited memberships
+P08	inheritance	u_set	table	s.plain	SELECT	false	a membership with INHERIT FALSE gives nothing by itself
+P09	inheritance	u_attr	table	s.plain	SELECT	false	NOINHERIT when the membership was granted
+P10	inheritance	u_attr2	table	s.plain	SELECT	true	INHERIT TRUE of the grant wins over the attribute of the role
+P11	inheritance	u_admin	table	s.plain	SELECT	false	ADMIN OPTION is not the privilege
+P12	inheritance	u_break	table	s.plain	SELECT	false	the second step does not inherit
+P13	inheritance	u_two	table	s.plain	SELECT	true	two grants of one membership: one that inherits is enough
+P14	set-role	u_set	role	g_read	SET	true	may switch
+P15	set-role	u_admin	role	g_read	SET	false	may not switch, but may grant it to itself
+P16	set-role	u_admin	role	g_read	MEMBER	true	a member all the same
+P17	set-role	u_break	role	g_read	SET	true	SET works through both steps
+P18	ownership	u_member_owner	table	s.dflt	SELECT	true	NULL ACL: the owner has everything, and its members
+P19	ownership	u_owner	table	s.mine	SELECT	false	an owner that revoked its own privilege
+P20	ownership	u_owner	table	s.empty	INSERT	false	an empty ACL is not a NULL one
+P21	ownership	g_owner	table	s.dflt	MAINTAIN	true	the default of the owner includes MAINTAIN
+P22	ownership	g_owner	table	s.plain	DELETE	true	an explicit ACL still contains the owner's entry
+P23	database-owner	u_dbo	table	s.dbowned	SELECT	true	pg_database_owner: the owner is a member, and u_dbo inherits from it
+P24	database-owner	g_dbo	table	s.dbowned	SELECT	true	pg_database_owner: the owner itself
+P25	database-owner	u_dbo_set	table	s.dbowned	SELECT	false	not through a membership that does not inherit
+P26	database-owner	g_owner	table	s.dbowned	SELECT	false	the owner of another database
+P27	database-owner	u_dbo	schema	public	CREATE	true	the schema public belongs to pg_database_owner
+P28	database-owner	u_none	schema	public	CREATE	false	since PostgreSQL 15 not for PUBLIC
+P29	superuser	u_super	table	s.dflt	DELETE	true	a superuser
+P30	superuser	u_in_super	table	s.dflt	SELECT	false	the SUPERUSER attribute is not inherited
+P31	predefined	u_readall	table	s.dflt	SELECT	true	pg_read_all_data
+P32	predefined	u_readall	schema	h	USAGE	true	pg_read_all_data includes USAGE
+P33	predefined	u_readall	table	s.dflt	INSERT	false	but does not write
+P34	predefined	u_writeall	table	s.dflt	UPDATE	true	pg_write_all_data
+P35	predefined	u_writeall	table	s.dflt	SELECT	false	but does not read
+P36	predefined	u_writeall	table	s.dflt	TRUNCATE	false	and does not truncate
+P37	predefined	u_maint	table	s.dflt	MAINTAIN	true	pg_maintain
+P38	columns	u_col	column	s.cols.a	SELECT	true	a column grant
+P39	columns	u_col	table	s.cols	SELECT	false	a column grant is not a table grant
+P40	columns	u_none	column	s.cols.a	SELECT	false	another column
+P41	columns	u_none	column	s.cols.b	SELECT	true	a column granted to PUBLIC
+P42	columns	u_direct	column	s.plain.a	SELECT	true	a table grant covers the columns
+P43	schema	u_none	table	h.t	SELECT	true	V2 answers for the table alone, without its schema
+P44	schema	u_none	schema	h	USAGE	false	NULL or explicit, a schema gives nothing to PUBLIC by default
+P45	database	u_none	database	golden	CONNECT	true	NULL ACL of a database: CONNECT for PUBLIC
+P46	database	u_none	database	golden	CREATE	false	but not CREATE
+P47	database	u_none	database	closed	CONNECT	false	revoked from PUBLIC
+P48	database	u_inh	database	closed	CONNECT	true	granted to a role that is inherited
+P49	database	u_owner	database	own_revoked	CONNECT	false	an owner without CONNECT
+P50	defaults	u_none	table	s.later	SELECT	true	default privileges were applied when the table was created
+P51	defaults	u_none	table	s.mine	SELECT	false	not to a table that another role created
+P52	partition	u_direct	table	s.part	SELECT	false	the grant on a partitioned table is not one on its partitions
+P53	privilege	u_direct	table	s.ddl	TRIGGER	true	a privilege other than reading and writing
+P54	privilege	u_inh	table	s.ddl	MAINTAIN	true	MAINTAIN as an explicit grant
+P55	sequence	u_direct	sequence	s.q	USAGE	true	a sequence
+P56	sequence	u_direct	sequence	s.q	UPDATE	false	USAGE of a sequence is not UPDATE
+P57	createrole	u_createrole	table	s.plain	SELECT	false	CREATEROLE alone gives nothing on data

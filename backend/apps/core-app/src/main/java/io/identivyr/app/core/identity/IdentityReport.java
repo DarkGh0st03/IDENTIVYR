@@ -2,6 +2,7 @@ package io.identivyr.app.core.identity;
 
 import io.identivyr.app.core.observation.ConnectorAuthorization;
 import io.identivyr.app.core.observation.ObservationIngestProperties;
+import io.identivyr.app.core.persistence.CommandDataSource;
 import io.identivyr.app.core.projection.JdbcCurrentStateProjection;
 import io.identivyr.app.core.projection.ProjectionProperties;
 import io.identivyr.identity.EvaluationRefusedException;
@@ -14,13 +15,13 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.util.Map;
+import javax.sql.DataSource;
 import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.core.env.Environment;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import tools.jackson.databind.SerializationFeature;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -43,8 +44,7 @@ public final class IdentityReport {
         @Bean
         JdbcCurrentStateProjection reportProjection(Environment env, ObservationIngestProperties ingest,
                 ProjectionProperties properties) {
-            DriverManagerDataSource dataSource = new DriverManagerDataSource(env.getRequiredProperty("spring.datasource.url"),
-                    env.getRequiredProperty("spring.datasource.username"), env.getProperty("spring.datasource.password", ""));
+            DataSource dataSource = CommandDataSource.of(env);
             return new JdbcCurrentStateProjection(dataSource, new ConnectorAuthorization(ingest), properties,
                     ingest.abandonOpenRunsAfter(), Clock.systemUTC());
         }

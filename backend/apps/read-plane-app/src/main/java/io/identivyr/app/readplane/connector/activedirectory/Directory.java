@@ -2,6 +2,7 @@ package io.identivyr.app.readplane.connector.activedirectory;
 
 import io.identivyr.observation.ErrorClass;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -46,6 +47,13 @@ public interface Directory extends AutoCloseable {
             return v.isEmpty() || !(v.get(0) instanceof String s) ? Optional.empty() : Optional.of(s);
         }
 
+        /** The same entry without one attribute. */
+        public Entry without(String name) {
+            Map<String, List<Object>> rest = new HashMap<>(attributes);
+            rest.remove(name.toLowerCase(Locale.ROOT));
+            return new Entry(dn, rest);
+        }
+
         public Optional<byte[]> binary(String name) {
             List<Object> v = values(name);
             return v.isEmpty() || !(v.get(0) instanceof byte[] b) ? Optional.empty() : Optional.of(b);
@@ -55,7 +63,11 @@ public interface Directory extends AutoCloseable {
     /** One base-scope read; empty if the entry does not exist. */
     Optional<Entry> read(String dn, Collection<String> attributes) throws DirectoryException;
 
-    /** A paged subtree search below {@code base}; every entry is handed to {@code each}. A referral fails it. */
+    /**
+     * A paged subtree search below {@code base}; every entry is handed to {@code each}. A referral
+     * fails it. If {@code nTSecurityDescriptor} is asked for, only its owner and discretionary list are: the
+     * audit list needs a privilege, and asking for it would hide the whole descriptor.
+     */
     void search(String base, String filter, Collection<String> attributes, int pageSize, EntryHandler each)
             throws DirectoryException;
 

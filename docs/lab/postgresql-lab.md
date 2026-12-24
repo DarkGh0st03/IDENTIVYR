@@ -5,14 +5,15 @@ The target of PostgreSQL discovery is a dedicated, disposable PostgreSQL cluster
 ## What it is, and what it never touches
 
 - **Scope.** One cluster, one network, no published port: the Compose project `<IDV_LAB_PROJECT>-pg`, which contains the container `postgres` (alias `idv-pg-target`), its volume and its network. A second alias, `idv-pg-wrongname`, is not in the certificate; the wrong-name test uses it.
-- **Image.** The admin plane's `postgres:18.7-alpine`, at the same digest (reused by decision; see the [image assessment](../security/container-image-findings.md)).
+- **Image.** The same as the admin plane's: `identivyr-postgresql:18.7-r1`, built from the official PostgreSQL image ([built images](../security/container-image-findings.md#8-built-images)).
 - **TLS.** `ssl=on`, `ssl_min_protocol_version=TLSv1.3`, and the lab CA's server certificate for `idv-pg-target`. `pg_hba.conf` accepts exactly one network login: `hostssl` for `idv_discovery` with a client certificate (`cert`). No password login over the network exists.
 - **Files.** Only `infra/postgresql-lab/.secrets` (lab CA, server key, probe certificate), `.lab-data/<project>/postgresql` (fixtures, evaluation manifest, connector settings) and the read plane's credential directory `read-plane-postgresql`.
 
 ## Commands
 
 ```
-infra/postgresql-lab/postgresql-lab.sh bootstrap | fixtures | identity | credential | denials
+infra/postgresql-lab/postgresql-lab.sh bootstrap | fixtures | identity | credential | rotate | denials
+                                       accepts DIR
                                        recreate-table | recreate-database | access DB on|off
                                        facts | status | teardown
 infra/admin-plane/admin-plane.sh postgresql-discover     # the scenario below, on a running lab
@@ -29,6 +30,8 @@ infra/admin-plane/admin-plane.sh postgresql-lifecycle    # admin plane + target 
   - `CONNECT` on the covered databases (`finance`, `analytics`) only; `PUBLIC`'s CONNECT is revoked on the fixture databases, and `pg_hba.conf` admits the identity to the covered ones only.
 
   It logs in only with its client certificate. The read plane receives the certificate, the key and the lab CA, and stages the key in a private tmpfs with mode 0600 (pgjdbc refuses a readable key).
+
+**Rotation.** `rotate` gives the read plane a new certificate, puts the serials of all the others in the target's revocation list (`ssl_crl_file`) and restarts the target, because a connection opened before keeps the old list. `accepts DIR` says what the target answers to a copy of a credential (`client.pem`, `client.key`): `accepted` or `revoked`. A target started before `rotate` existed needs `bootstrap` first. Order, interruptions and limits: [Credentials of the connectors](../hardening.md#credentials-of-the-connectors).
 
 ### Target-side denial checks (`denials`)
 
@@ -80,13 +83,13 @@ Every statement runs from a probe container on the lab network, with the discove
 
 1. **Setup.** Fixtures, identity, credential and denials run first. The core starts with a policy for `finance-db-1` that grants `cluster`, `database:finance`, `database:analytics` and the four covered schemas, POINT_IN_TIME, pinned to `<system identifier>:<oid>.<oid>`.
 2. **Run 1.** COMPLETE, 54 coverage entries, all POINT_IN_TIME. The comparison with the manifest is equal.
-3. **Run 2.** Unchanged: no new version (768), and every object is observed again.
+3. **Run 2.** Unchanged: no new version (768), and every object is observed again. Then `rotate`, with a session and five connections already open that must not read anything afterwards (`rotation_sessions.py`, on Linux), and one more run: the same facts with the new certificate, and `denials` again.
 4. **Run 3, recreated table.** A table of `payments` is dropped and recreated: it is a new object with a new OID. The old OID and each of its links are `NOT_OBSERVED_IN_COMPLETE_RUN`.
 5. **Run 4, partial.** CONNECT on `analytics` is revoked: its 17 entries FAILED, the run is PARTIAL, and nothing is concluded absent.
 6. **Run 5, narrower.** Without `schema:finance.ledger`, the run is published as another boundary, and nothing is concluded.
 7. **Refused partition.** `schema:finance.restricted` is refused by the core before anything is read or stored.
 8. **Recreated database.** `analytics` is dropped and recreated (new OID).
-   - The old pin refuses the run at completion (`source-identity-mismatch`). That run **stays OPEN**, unpublished, until abandoned, and the scenario asserts this (a recorded residual).
+   - The old pin refuses the run at completion (`source-identity-mismatch`). That run is closed `REJECTED`, unpublished, with the reported and the expected identity as evidence, and does not block the source. The scenario asserts this.
    - The re-pinned policy is refused at run start by the source binding (`source-identity-changed`).
 
    Each cause is checked in that step's own log lines (not `run-in-progress`). The inventory stays bound to the original identity.

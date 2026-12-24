@@ -15,7 +15,7 @@ Include the affected file or component, the commit, the steps to reproduce and t
 - **No secrets in the repository.** Lab secrets are generated locally into git-ignored `.secrets/` directories and passed to containers as files. Any credential-looking value in tests is a fabricated, truncated test value.
 - **Secret scanning:** Gitleaks runs over the full history in CI with the default rules and no suppressions; GitHub secret scanning and push protection are enabled.
 - **Dependency scanning:** OSV-Scanner over the backend SBOM and the npm lockfile; any known vulnerability fails CI.
-- **Container image scanning:** Trivy with a failing gate. The only exceptions are temporary, bound to exact image digests, package versions and locations, documented in [docs/security/](docs/security/) and expiring on 2027-01-06; they are never renewed automatically.
+- **Container image scanning:** Trivy with a failing gate. No exception is in force. An exception can only be temporary, bound to an exact image digest, package version and location, and documented in [docs/security/](docs/security/). The gate of the disposable Kind node image is report-only.
 - **CI hardening:** read-only workflow token, actions pinned by commit SHA, third-party binaries verified by SHA-256, no repository secrets, standard GitHub-hosted runners. Workflows from first-time and external contributors need maintainer approval before they run.
 
 ## Scope

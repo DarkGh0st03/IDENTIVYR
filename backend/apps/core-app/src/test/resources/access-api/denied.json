@@ -1,0 +1,185 @@
+{
+  "format" : "access-evaluation/1",
+  "question" : {
+    "format" : "access-question/1",
+    "domain" : "kubernetes-rbac",
+    "source" : "cluster-1-92vbw",
+    "subject" : {
+      "kind" : "user",
+      "name" : "system:serviceaccount:a:builder"
+    },
+    "request" : {
+      "verb" : "get",
+      "apiGroup" : "",
+      "resource" : "secrets",
+      "subresource" : null,
+      "namespace" : "a",
+      "name" : null,
+      "url" : null
+    },
+    "hypotheses" : {
+      "declaredGroups" : null
+    }
+  },
+  "layer" : "L1",
+  "outcome" : "DENIED",
+  "currency" : "UNCERTAIN",
+  "definitive" : false,
+  "conditionalOn" : [ ],
+  "reasons" : [ {
+    "code" : "cross-consistency-scope",
+    "detail" : ""
+  }, {
+    "code" : "path-not-modelled",
+    "detail" : "account-or-namespace-not-observed"
+  }, {
+    "code" : "path-not-modelled",
+    "detail" : "bind"
+  }, {
+    "code" : "path-not-modelled",
+    "detail" : "change-of-a-workload"
+  }, {
+    "code" : "path-not-modelled",
+    "detail" : "client-certificate-for-another-identity"
+  }, {
+    "code" : "path-not-modelled",
+    "detail" : "constrained-impersonation"
+  }, {
+    "code" : "path-not-modelled",
+    "detail" : "creation-of-a-workload"
+  }, {
+    "code" : "path-not-modelled",
+    "detail" : "ephemeral-container-in-a-running-pod"
+  }, {
+    "code" : "path-not-modelled",
+    "detail" : "escalate"
+  }, {
+    "code" : "path-not-modelled",
+    "detail" : "exec-in-a-running-pod"
+  }, {
+    "code" : "path-not-modelled",
+    "detail" : "impersonation-of-a-user-or-group"
+  }, {
+    "code" : "path-not-modelled",
+    "detail" : "more-than-one-step"
+  }, {
+    "code" : "path-not-modelled",
+    "detail" : "node-proxy"
+  }, {
+    "code" : "path-not-modelled",
+    "detail" : "token-already-issued"
+  }, {
+    "code" : "path-not-modelled",
+    "detail" : "token-in-a-secret"
+  }, {
+    "code" : "path-not-modelled",
+    "detail" : "token-request"
+  } ],
+  "coverage" : [ {
+    "source" : "cluster-1-92vbw",
+    "partition" : "cluster",
+    "kind" : "OBJECT",
+    "type" : "k8s.binding-subject",
+    "latestResult" : "COMPLETE_ELIGIBLE",
+    "freshness" : "FRESH"
+  }, {
+    "source" : "cluster-1-92vbw",
+    "partition" : "cluster",
+    "kind" : "OBJECT",
+    "type" : "k8s.cluster-role",
+    "latestResult" : "COMPLETE_ELIGIBLE",
+    "freshness" : "FRESH"
+  }, {
+    "source" : "cluster-1-92vbw",
+    "partition" : "cluster",
+    "kind" : "OBJECT",
+    "type" : "k8s.cluster-role-binding",
+    "latestResult" : "COMPLETE_ELIGIBLE",
+    "freshness" : "FRESH"
+  }, {
+    "source" : "cluster-1-92vbw",
+    "partition" : "cluster",
+    "kind" : "OBJECT",
+    "type" : "k8s.policy-rule",
+    "latestResult" : "COMPLETE_ELIGIBLE",
+    "freshness" : "FRESH"
+  }, {
+    "source" : "cluster-1-92vbw",
+    "partition" : "cluster",
+    "kind" : "RELATIONSHIP",
+    "type" : "k8s.has-rule",
+    "latestResult" : "COMPLETE_ELIGIBLE",
+    "freshness" : "FRESH"
+  }, {
+    "source" : "cluster-1-92vbw",
+    "partition" : "cluster",
+    "kind" : "RELATIONSHIP",
+    "type" : "k8s.has-subject",
+    "latestResult" : "COMPLETE_ELIGIBLE",
+    "freshness" : "FRESH"
+  }, {
+    "source" : "cluster-1-92vbw",
+    "partition" : "namespace:a",
+    "kind" : "OBJECT",
+    "type" : "k8s.binding-subject",
+    "latestResult" : "COMPLETE_ELIGIBLE",
+    "freshness" : "FRESH"
+  }, {
+    "source" : "cluster-1-92vbw",
+    "partition" : "namespace:a",
+    "kind" : "OBJECT",
+    "type" : "k8s.policy-rule",
+    "latestResult" : "COMPLETE_ELIGIBLE",
+    "freshness" : "FRESH"
+  }, {
+    "source" : "cluster-1-92vbw",
+    "partition" : "namespace:a",
+    "kind" : "OBJECT",
+    "type" : "k8s.role",
+    "latestResult" : "COMPLETE_ELIGIBLE",
+    "freshness" : "FRESH"
+  }, {
+    "source" : "cluster-1-92vbw",
+    "partition" : "namespace:a",
+    "kind" : "OBJECT",
+    "type" : "k8s.role-binding",
+    "latestResult" : "COMPLETE_ELIGIBLE",
+    "freshness" : "FRESH"
+  }, {
+    "source" : "cluster-1-92vbw",
+    "partition" : "namespace:a",
+    "kind" : "RELATIONSHIP",
+    "type" : "k8s.has-rule",
+    "latestResult" : "COMPLETE_ELIGIBLE",
+    "freshness" : "FRESH"
+  }, {
+    "source" : "cluster-1-92vbw",
+    "partition" : "namespace:a",
+    "kind" : "RELATIONSHIP",
+    "type" : "k8s.has-subject",
+    "latestResult" : "COMPLETE_ELIGIBLE",
+    "freshness" : "FRESH"
+  } ],
+  "provenance" : {
+    "evaluatedAt" : "2026-12-23T21:50:11.244058939Z",
+    "configurationDigest" : "83d3f5f5607c88b576755a97058170ab",
+    "epochs" : {
+      "cluster-1-92vbw" : "889b794095e7255630a77f00b42b9745"
+    },
+    "evaluator" : "kubernetes-rbac-potential",
+    "evaluatorVersion" : "1",
+    "domain" : {
+      "authorizers" : "Node,RBAC",
+      "rbac-api" : "rbac.authorization.k8s.io/v1",
+      "service-accounts" : "authenticated-by-their-own-tokens"
+    },
+    "assumptions" : { }
+  },
+  "digests" : {
+    "question" : "c70ec40ac6e725e2ef32db36b99a957cae3cb1a4f5c47a4ddb701ed01717c758",
+    "semantic" : "d82fb26d9a57ec19c459f17f56279826ba1cdd663d6ae3baea1b71d04b24e1bb",
+    "content" : "f7e32684c70e904564abf30ff1a78d9780590714b34e4c5b647ec643b4ded156",
+    "context" : "1158128f55593a096e31ea671a1737f77e5f76da7ce894ad9067b674b96cf108"
+  },
+  "limits" : [ "layer L1 only: what the RBAC objects grant, not whether the subject can log in or reach the API server", "clusters whose authorizers are Node,RBAC: webhooks, ABAC and other authorizers are not evaluated", "admission control and object validation are not evaluated: a granted request can still be refused", "whether a resource that is not part of Kubernetes itself is namespaced is not known: an answer that depends on it says so", "a ServiceAccount is assumed to authenticate with its own tokens: a client certificate with its name can carry other groups", "the groups of a user are not observed; a declared group is a hypothesis of the query and not a fact", "roles, bindings, rules and subjects are read in separate lists: no decided answer is contemporary", "another identity is looked for in one step only, which gives POTENTIAL: running a pod as a ServiceAccount that has the access, or impersonating it; other ways and longer chains are not evaluated, and a DENIED names them", "POTENTIAL says that the permissions allow the step, not that it was made or would succeed; whether the access exists already is in directAccess" ]
+}
