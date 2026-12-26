@@ -143,7 +143,7 @@ class ValidateTest(unittest.TestCase):
         self.assertIn('mode="${IDV_EXCEPTIONS_MODE:-accepted-only}"', script)
 
     def test_lab_images_are_pinned_scanned_and_only_they_are_report_only(self):
-        # M1.2, Project Owner decision 2026-12-08, bound to the assessed digest by the review (R04): the
+        # M1.2, Project Owner decision, now of 2026-12-25, bound to the assessed digest by the review (R04): the
         # Kind node image is scanned with full reports; its gate is report-only only for the digest
         # approved in lab-image-gate.json; the Compose images keep the failing gate.
         lab = ie.lab_images()
@@ -153,10 +153,10 @@ class ValidateTest(unittest.TestCase):
             self.assertRegex(image, r"^\S+@sha256:[0-9a-f]{64}$")
             self.assertNotIn(image, compose)
         gate = ie.load_exceptions(ie.DEFAULT_LAB_GATE)
-        self.assertEqual([], ie.validate_lab_gate(gate, compose, lab, dt.date(2026, 12, 8)))
+        self.assertEqual([], ie.validate_lab_gate(gate, compose, lab, dt.date(2026, 12, 25)))
         self.assertEqual(["kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5"],
                          [entry["image"] for entry in gate["images"]])
-        self.assertEqual("2027-01-06", gate["images"][0]["review_by"])
+        self.assertEqual("2027-03-25", gate["images"][0]["review_by"])
         script = (ie.HERE / "scan-images.sh").read_text(encoding="utf-8")
         self.assertIn('for image in "${images[@]}" "${lab_images[@]}"; do', script)
         self.assertIn("its gate cannot be report-only", script)

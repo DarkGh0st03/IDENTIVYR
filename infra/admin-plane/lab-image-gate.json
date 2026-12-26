@@ -10,10 +10,10 @@
       "image": "kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5",
       "gate": "report-only",
       "approved_by": "Project Owner",
-      "approved_on": "2026-12-08",
-      "decision": "M1.2: keep the Kind node image of the disposable synthetic lab in the scanned inventory with full reports; its gate is report-only (245 fixable CRITICAL/HIGH findings at assessment). No exception is created; residual risk of the lab, reassessed at every kind release.",
+      "approved_on": "2026-12-25",
+      "decision": "Report-only gate for the Kind node image of the disposable synthetic lab clusters, this digest only, after a new assessment (314 fixable CRITICAL/HIGH findings on 2026-12-24; kind v0.33.0 is still the latest stable release). No exception is created. Residual risk of the lab. Ends at the next stable kind release, or at once if the lab holds real data, hosts applications or is exposed beyond loopback.",
       "record": "docs/security/kind-node-image.md",
-      "review_by": "2027-01-06"
+      "review_by": "2027-03-25"
     }
   ]
 }

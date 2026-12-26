@@ -65,10 +65,15 @@ class LabGateTest(unittest.TestCase):
     def test_the_repository_gate_approves_exactly_the_assessed_kind_digest(self):
         gate = ie.load_exceptions(ie.DEFAULT_LAB_GATE)
         labs = ie.lab_images()
-        self.assertEqual([], ie.validate_lab_gate(gate, ie.compose_images(ie.HERE / "compose.yaml"), labs, TODAY))
+        compose = ie.compose_images(ie.HERE / "compose.yaml")
+        # From the day of the approval to the day before the review date, and not one day more.
+        for today in (dt.date(2026, 12, 25), dt.date(2027, 3, 24)):
+            self.assertEqual([], ie.validate_lab_gate(gate, compose, labs, today))
+        self.assertTrue(any("reassessment was due on 2027-03-25" in e
+                            for e in ie.validate_lab_gate(gate, compose, labs, dt.date(2027, 3, 25))))
         approved = ie.lab_gate(gate, labs[0])
         self.assertIsNotNone(approved)
-        self.assertEqual(("Project Owner", "2026-12-08", "2027-01-06"),
+        self.assertEqual(("Project Owner", "2026-12-25", "2027-03-25"),
                          (approved["approved_by"], approved["approved_on"], approved["review_by"]))
         # The same repository and tag with another digest has no approval.
         other = labs[0].split("@sha256:")[0] + "@sha256:" + "0" * 64
@@ -126,7 +131,7 @@ class LabGateTest(unittest.TestCase):
         def run(*args):
             out, err = io.StringIO(), io.StringIO()
             with redirect_stdout(out), redirect_stderr(err):
-                code = ie.main(["lab-gate", "--compose", str(compose), "--today", "2026-12-08", *args])
+                code = ie.main(["lab-gate", "--compose", str(compose), "--today", "2026-12-25", *args])
             return code, out.getvalue() + err.getvalue()
 
         def gate_file(document):
@@ -139,7 +144,7 @@ class LabGateTest(unittest.TestCase):
         self.assertEqual((ie.EXIT_NOT_APPROVED, True), (code, "reassessment" in output))
         self.assertEqual(1, run("--image", COMPOSE)[0])
         self.assertEqual(1, run("--image", lab, "--gate-file", gate_file("{ not json"))[0])
-        code, output = run("--image", lab, "--gate-file", gate_file(gate_document(lab, "2026-10-01", "2026-12-08")))
+        code, output = run("--image", lab, "--gate-file", gate_file(gate_document(lab, "2026-10-01", "2026-12-25")))
         self.assertEqual((1, True), (code, "reassessment was due" in output))
 
 
