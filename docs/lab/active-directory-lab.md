@@ -113,8 +113,13 @@ A probe container runs on the lab network with the DC image: read-only, `cap-dro
 
 `active-directory-membership` is run locally, not in CI. It adds nested groups to the domain, discovers it with the real connector, and compares the answers of the [membership evaluator](../architecture.md#active-directory-membership) with the stored memberships and with `tokenGroups` of the domain controller. It does so in seven states of the directory: complete, a member group outside the subtree, a foreign member, a change during the scan, a group whose members the discovery identity may not read, the same group readable again, and an organizational unit that it may not list. Where something could not be read, the run is partial and no `DENIED` may be given. The controller is Samba; nothing here is evidence about a Windows domain controller.
 
+## Unusual members
+
+[`unusual-members.sh`](../../infra/active-directory-lab/unusual-members/unusual-members.sh) asks the running domain controller, after `bootstrap`, `identity` and `credential`, for what an administrator can do and a test directory does not have: a group that is a member of itself, two groups in each other, and members with 21 unusual names, inside and outside the subtree that is read. The real connector runs as the discovery identity, and every membership is compared with what the controller stores. The run must be COMPLETE, with one problem: `active-directory.member-of-itself`, for the first group.
+
 ## Troubleshooting
 
+- **`connector contract violation … the run is not published` (exit code 6).** Up to v1.0.1 a group that is a member of itself did this, in every run, and nothing named the group. On such a version, find the group and remove it from itself; the next run needs nothing else.
 - **`run-in-progress` (409).** An interrupted run is still OPEN in the platform database and blocks the source for `abandon-open-runs-after` (15 minutes), or a received run is not published yet. In the lab, `admin-plane.sh teardown` followed by `up` resets the platform database.
 - **The core refuses a failed run with `source-identity-mismatch`.** A failed run has no source identity. A policy pinned to the bound identity refuses its completion, and the run is closed `REJECTED`. The next run of the source can start. The read plane's output (`health DOWN (…)`) and its exit code give the cause.
 - **`entrypoint: no such file or directory` when the DC starts.** A file was checked out with CRLF line endings. `.gitattributes` forces LF; rebuild after a fresh checkout.

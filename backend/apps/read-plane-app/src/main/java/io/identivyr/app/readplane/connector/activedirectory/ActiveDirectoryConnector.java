@@ -695,7 +695,7 @@ public final class ActiveDirectoryConnector implements Connector {
                 return Optional.empty();
             }
             remaining--;
-            Optional<SourceObjectRef> ref = directory.read(name, List.of("objectGUID", "objectClass")).flatMap(e -> {
+            Optional<SourceObjectRef> ref = read(name).flatMap(e -> {
                 List<String> classes = e.values("objectClass").stream().map(o -> o.toString().toLowerCase(Locale.ROOT)).toList();
                 ObjectType type = classes.contains("computer") ? COMPUTER
                         : classes.contains("group") ? GROUP
@@ -711,6 +711,21 @@ public final class ActiveDirectoryConnector implements Connector {
             });
             resolved.put(name, ref);
             return ref;
+        }
+
+        /**
+         * Empty also if the server refuses this name, for example because it is of another domain: one member must not stop the
+         * discovery of all the others. A server that does not answer, or no longer accepts the identity, still does.
+         */
+        private Optional<Entry> read(String name) throws DirectoryException {
+            try {
+                return directory.read(name, List.of("objectGUID", "objectClass"));
+            } catch (DirectoryException e) {
+                if (e.errorClass() == ErrorClass.INVALID_SOURCE_DATA || e.errorClass() == ErrorClass.AUTHORIZATION) {
+                    return Optional.empty();
+                }
+                throw e;
+            }
         }
     }
 
@@ -771,6 +786,11 @@ public final class ActiveDirectoryConnector implements Connector {
                 String problem = lookups.problem(member);
                 plan.reject(p, MEMBER_OF, Problem.at(problem.contains(".unreadable.") ? ErrorClass.AUTHORIZATION : ErrorClass.INVALID_SOURCE_DATA,
                         problem, locator(to.nativeId().value())));
+                continue;
+            }
+            if (from.get().equals(to)) {
+                // A server can store it. It gives nobody a membership, so the list without it is still the whole list.
+                plan.problem(Problem.at(ErrorClass.INVALID_SOURCE_DATA, "active-directory.member-of-itself", locator(to.nativeId().value())));
                 continue;
             }
             plan.relationship(p, MEMBER_OF, from.get(), to, locator(to.nativeId().value()), Set.of());

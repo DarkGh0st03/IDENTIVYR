@@ -5,6 +5,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -45,6 +46,8 @@ final class FakeDirectory implements Directory, Directory.Factory {
     Runnable duringSearch = () -> { };
     DirectoryException searchFailure;
     String failingBase;
+    /** What the server answers instead of an entry, by the name that is read. */
+    final Map<String, DirectoryException> readFailures = new HashMap<>();
     int opened;
     /** What the directory withholds, by normalized DN: attribute names, or {@code *} for all of them. */
     final Map<String, Set<String>> withheld = new LinkedHashMap<>();
@@ -159,8 +162,11 @@ final class FakeDirectory implements Directory, Directory.Factory {
     }
 
     @Override
-    public Optional<Entry> read(String dn, Collection<String> attributes) {
+    public Optional<Entry> read(String dn, Collection<String> attributes) throws DirectoryException {
         requested.addAll(attributes);
+        if (readFailures.containsKey(dn)) {
+            throw readFailures.get(dn);
+        }
         if (dn.isEmpty()) {
             return Optional.of(new Entry("", Map.of("highestcommittedusn", List.of(Long.toString(usn)),
                     "dsservicename", List.of(DS_SERVICE), "defaultnamingcontext", List.of(NAMING_CONTEXT),

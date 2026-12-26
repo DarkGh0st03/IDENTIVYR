@@ -29,6 +29,8 @@ import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 /** The Active Directory connector against an in-memory domain (M1.3b); the Samba lab runs it end to end. */
 class ActiveDirectoryConnectorTest {
@@ -252,6 +254,44 @@ class ActiveDirectoryConnectorTest {
         Run spent = run(connector(Map.of("max-lookups", "0")));
         assertThat(spent.result().problems()).filteredOn(p -> p.locator().filter(l -> l.value().endsWith(spent.id("grp-external"))).isPresent())
                 .extracting(p -> p.code()).containsExactly("active-directory.lookup-limit");
+    }
+
+    @Test
+    @DisplayName("a group that is a member of itself: the membership is left out and said, and the list is still whole")
+    void aGroupThatIsAMemberOfItself() throws Exception {
+        String loop = "CN=grp-loop," + GROUPS;
+        String back = "CN=grp-back," + GROUPS;
+        domain.group(loop, 211, 1211, "grp-loop", GLOBAL_SECURITY, List.of(loop, CAROL, back));
+        domain.group(back, 212, 1212, "grp-back", GLOBAL_SECURITY, List.of(loop));
+        Run run = run(connector(Map.of()));
+        assertThat(run.members("grp-loop")).containsExactly("carol.verdi", "grp-back");
+        assertThat(run.members("grp-back")).as("two groups in each other are two memberships").containsExactly("grp-loop");
+        assertThat(run.result().coverage()).allSatisfy(c -> {
+            assertThat(c.status()).isEqualTo(CoverageStatus.COMPLETE);
+            assertThat(c.consistency()).isEqualTo(ConsistencyClass.BRACKETED);
+        });
+        assertThat(run.result().problems()).singleElement().satisfies(p -> {
+            assertThat(p.code()).isEqualTo("active-directory.member-of-itself");
+            assertThat(p.errorClass()).isEqualTo(ErrorClass.INVALID_SOURCE_DATA);
+            assertThat(p.locator().orElseThrow().value()).endsWith(run.id("grp-loop"));
+        });
+    }
+
+    @ParameterizedTest(name = "{0} {1}")
+    @DisplayName("a member that the server refuses to read is one member less; a server that fails still stops the discovery")
+    @CsvSource({"INVALID_SOURCE_DATA, active-directory.referral, true", "AUTHORIZATION, active-directory.permission-denied, true",
+            "UNAVAILABLE, active-directory.unavailable, false", "AUTHENTICATION, active-directory.authentication-failed, false"})
+    void aMemberThatTheServerRefuses(ErrorClass errorClass, String code, boolean goesOn) throws Exception {
+        String elsewhere = "CN=x,DC=other,DC=test";
+        domain.readFailures.put(elsewhere, new Directory.DirectoryException(errorClass, code));
+        domain.group("CN=grp-external," + GROUPS, 211, 1211, "grp-external", GLOBAL_SECURITY, List.of(elsewhere, CAROL));
+        if (!goesOn) {
+            assertThatThrownBy(() -> run(connector(Map.of()))).isInstanceOfSatisfying(ConnectorException.class, e -> assertThat(e.code()).isEqualTo(code));
+            return;
+        }
+        Run run = run(connector(Map.of()));
+        assertThat(run.members("grp-external")).containsExactly("carol.verdi");
+        assertPartial(run, "member", 1, "ad.member-of");
     }
 
     @Test
