@@ -68,7 +68,7 @@ IDENTIVYR_GOVERNANCE_DECLARATIONS=.lab-data/identivyr-admin/demo/declarations.js
   --spring.config.additional-location=file:.lab-data/identivyr-admin/demo/core.yml
 ```
 
-It evaluates once, stores the result and ends. Exit status 0 means recorded. 3 means refused with nothing recorded, and the reason is a code on standard error. 1 means failed.
+It evaluates once, stores the result and ends. Exit status 0 means recorded. 4 means recorded, but [a source exceeded a limit](#a-source-that-exceeds-a-limit), and what depends on it was not judged. 3 means refused with nothing recorded, and the reason is a code on standard error. 1 means failed.
 
 To repeat the discoveries and the evaluation at an interval, use [periodic.py](architecture.md#at-an-interval). It is a program beside the product. Your installation must start it, and must renew the credentials that expire, such as the token of the cluster.
 
@@ -87,6 +87,22 @@ docker compose -p identivyr-admin -f infra/admin-plane/compose.yaml exec -T -u p
 | `CLOSED_ABSENT` | A complete reading no longer has the object. It may still exist outside what is read |
 
 **Who changed it?** For a RoleBinding with a finding, `GET /api/v1/admin/governance/changes` says whether each observed change came from the correction path (`THROUGH_REMEDIATION`), was made outside it (`OUTSIDE_REMEDIATION`), is no change of the binding (`NO_CHANGE_OBSERVED`), or cannot be determined. It never says who made a change outside the path: that is not observed. See [Observed changes](api-reference.md#observed-changes).
+
+### A source that exceeds a limit
+
+It does not stop the others. What depends on it is not evaluable, and nothing is cut in silence: rule G05 reports its controls, with the reason and the name of the limit, and its open findings stay open as `NOT_VERIFIABLE`. No finding closes because of it. The command ends with exit status 4 and names the source and the limit. Once the source is within the limits, the next evaluation judges it as before.
+
+| Limit | What is not evaluable | Reason |
+| --- | --- | --- |
+| `access.loading.max-items`, all the declared sources together. Also 10,000 coverage entries together, and `access.loading.max-duration` for each source alone | Every source that was left out | `source-over-bound` |
+| `identity.bounds.*`, for each directory alone with the people | Whatever needs to know whose an account of that directory is: G01 | `correlation-over-bound` |
+| 1,000,000 steps for one question about a membership, and 1,000 times as many for all those about one directory | G04 on that group, from that question on | `membership-over-bound` |
+
+If the declared sources are together above `max-items`, the largest one is left out, then the next, until the rest is within it. The people are left out only if they do not fit alone, because the other sources are judged with them. Of a cluster only service accounts, RoleBindings and their subjects count. An object that was deleted still counts.
+
+**Keep the normal total plus the largest source (the people apart) below `max-items`.** Then a source that grows can only leave out itself. Otherwise it can take the place of a larger one. The source of the people is the exception: it is left out last, so if it grows, the others are left out first. If you raise a limit, the core needs more memory. The properties are in the [configuration](configuration.md).
+
+Questions about access do not work in this way: they are refused if what they read exceeds a limit.
 
 ## 3. Propose
 

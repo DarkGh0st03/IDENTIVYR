@@ -4,6 +4,9 @@ import io.identivyr.access.DependencySet;
 import io.identivyr.access.EntityRef;
 import io.identivyr.access.Reason;
 import io.identivyr.access.directory.DirectoryMembershipEvaluator;
+import io.identivyr.app.core.access.SourceLoader;
+import io.identivyr.app.core.access.SourceLoader.Fitted;
+import io.identivyr.app.core.access.SourceLoader.LeftOut;
 import io.identivyr.app.core.access.SourceLoader.Loaded;
 import io.identivyr.app.core.access.SourceLoader.SourceFacts;
 import io.identivyr.governance.Declarations;
@@ -25,7 +28,6 @@ import io.identivyr.governance.Observed.Age;
 import io.identivyr.governance.Observed.Standing;
 import io.identivyr.identity.IdentityReason;
 import io.identivyr.identity.PrincipalRef;
-import io.identivyr.identity.Results.CorrelationResult;
 import io.identivyr.identity.Results.PrincipalResult;
 import io.identivyr.identity.Vocabulary.CorrelationOutcome;
 import io.identivyr.observation.projection.Projection.Applicability;
@@ -36,6 +38,7 @@ import io.identivyr.observation.projection.Projection.ItemEvidence;
 import io.identivyr.observation.projection.Projection.LatestObservation;
 import io.identivyr.observation.projection.Projection.ObjectState;
 import io.identivyr.observation.projection.Projection.RelationshipState;
+import io.identivyr.observation.projection.Projection.SourceState;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -53,8 +56,8 @@ import java.util.TreeSet;
  */
 final class ObservedFacts {
 
-    private static final String HAS_SUBJECT = "k8s.has-subject";
-    private static final String BINDING_SUBJECT = "k8s.binding-subject";
+    static final String HAS_SUBJECT = "k8s.has-subject";
+    static final String BINDING_SUBJECT = "k8s.binding-subject";
     /** A partition no object can have: such an entry supports no absence. */
     private static final String NO_PARTITION = "(no partition)";
 
@@ -70,27 +73,48 @@ final class ObservedFacts {
 
     private final List<Coverage> coverage = new ArrayList<>();
 
-    private ObservedFacts(Loaded loaded, CorrelationResult correlation) {
-        this.loaded = loaded;
-        correlation.principals().forEach(p -> principals.put(p.ref(), p));
+    private final Map<String, LeftOut> leftOut;
+    private final Map<String, String> uncorrelated;
+
+    private ObservedFacts(Fitted sources, Collection<PrincipalResult> correlated, Map<String, String> uncorrelated) {
+        this.loaded = sources.loaded();
+        this.leftOut = sources.leftOut();
+        this.uncorrelated = uncorrelated;
+        correlated.forEach(p -> principals.put(p.ref(), p));
     }
 
     /**
-     * @param loaded every declared source, whole
-     * @param correlation made in the same session
+     * @param sources the declared sources, each of them loaded or left out
+     * @param correlated the principals of the loaded directories
+     * @param uncorrelated the loaded directories whose accounts were not correlated, each with the limit that was exceeded
      */
-    static Facts of(Declarations declared, Loaded loaded, CorrelationResult correlation) {
-        return new ObservedFacts(loaded, correlation).facts(declared);
+    static Facts of(Declarations declared, Fitted sources, Collection<PrincipalResult> correlated, Map<String, String> uncorrelated) {
+        return new ObservedFacts(sources, correlated, uncorrelated).facts(declared);
+    }
+
+    /** The code of a limit, as reasons and refusals say it. */
+    static String limit(SourceLoader.Refusal reason) {
+        return code(reason);
     }
 
     private Facts facts(Declarations declared) {
-        people(loaded.sources().get(declared.people()));
-        declared.directories().forEach(d -> directory(loaded.sources().get(d)));
-        declared.clusters().forEach(c -> cluster(loaded.sources().get(c)));
-        loaded.sources().values().forEach(this::coverage);
+        loaded(declared.people()).ifPresent(this::people);
+        declared.directories().forEach(d -> loaded(d).ifPresent(this::directory));
+        declared.clusters().forEach(c -> loaded(c).ifPresent(this::cluster));
+        loaded.sources().values().forEach(s -> coverage(s.state(), s.coverage(), Set.of()));
+        // Its entries stay, and none of them supports anything: an empty source with a clean reading would say that nothing is there.
+        leftOut.values().forEach(s -> coverage(s.state(), s.coverage(), Set.of(new Reason("source-over-bound", limit(s.limit())))));
         // The epochs of every source, also undeclared: the correlation read them all.
         return new Facts(loaded.context().evaluatedAt(), loaded.context().configurationDigest(), loaded.context().epochs(),
                 people, accounts, nonHumans, bindings, groups, coverage);
+    }
+
+    private Optional<SourceFacts> loaded(String source) {
+        SourceFacts facts = loaded.sources().get(source);
+        if (facts == null && !leftOut.containsKey(source)) {
+            throw new IllegalStateException("a declared source was neither loaded nor left out");
+        }
+        return Optional.ofNullable(facts);
     }
 
     private void people(SourceFacts source) {
@@ -138,6 +162,11 @@ final class ObservedFacts {
 
     /** Only {@code definitiveCurrent()} names a person (ADR-043 §6). Everything that is neither that nor a missing number is unsettled. */
     private Association association(ObjectState account) {
+        String limit = uncorrelated.get(account.source());
+        if (limit != null) {
+            // It may be anybody's.
+            return new Association(Link.UNSETTLED, Optional.empty(), Set.of(new Reason("correlation-over-bound", limit)));
+        }
         PrincipalResult p = principals.get(new PrincipalRef(account.source(), account.type(), account.nativeId()));
         if (p == null) {
             return new Association(Link.UNSETTLED, Optional.empty(), Set.of(Reason.of("not-correlated")));
@@ -207,10 +236,11 @@ final class ObservedFacts {
         return List.copyOf(out.values());
     }
 
-    private void coverage(SourceFacts source) {
-        for (CoverageEntryState e : source.coverage()) {
-            DependencySet one = DependencySet.of(List.of(DependencySet.Entry.of(source.state(), e)));
+    private void coverage(SourceState source, List<CoverageEntryState> entries, Set<Reason> notLoaded) {
+        for (CoverageEntryState e : entries) {
+            DependencySet one = DependencySet.of(List.of(DependencySet.Entry.of(source, e)));
             Set<Reason> blocking = new TreeSet<>(one.blocking());
+            blocking.addAll(notLoaded);
             if (e.latestCoverage() == null) {
                 blocking.add(Reason.of("coverage-not-recorded"));
             }
@@ -219,7 +249,7 @@ final class ObservedFacts {
                 DirectoryMembershipEvaluator.superseded(e).ifPresent(blocking::add);
             }
             Set<Reason> qualifying = e.freshness() == null ? Set.of() : one.qualifying();
-            coverage.add(new Coverage(source.state().source(), e.entry().partition() == null ? NO_PARTITION : e.entry().partition(),
+            coverage.add(new Coverage(source.source(), e.entry().partition() == null ? NO_PARTITION : e.entry().partition(),
                     e.entry().type(), e.latestCoverage() == null ? null : e.latestCoverage().run().runId(), blocking, qualifying));
         }
     }

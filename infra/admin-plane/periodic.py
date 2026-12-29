@@ -24,8 +24,9 @@ One cycle at a time for each ``work``. The lock is shared with the running comma
 that is killed: a cycle that finds it taken is skipped and recorded. A discovery that fails stops neither the others nor
 the evaluation, which finds the older evidence and says so. SIGTERM and SIGINT end the program after the current
 command. The journal has names, exit statuses and times only.
-Exit status: 0 if every cycle was evaluated and recorded, or stopped on request; 1 if one was not, or was skipped; 2 for
-a plan that is not valid.
+An evaluation that is "incomplete" was recorded, but a source exceeded a limit and what depends on it was not judged.
+Exit status: 0 if every cycle was evaluated whole and recorded, or stopped on request; 1 if one was not, or was skipped;
+2 for a plan that is not valid.
 """
 
 import argparse
@@ -45,7 +46,7 @@ SETTLE_PAUSE = 2
 KEYS = {"schema", "interval_seconds", "settle_seconds", "timeout_seconds", "work", "sources", "evaluate"}
 # The statuses of the read plane's discover command and of governance-evaluate; any other one is a failure.
 DISCOVERY = {0: "complete", 3: "partial", 7: "unknown"}
-EVALUATION = {0: "recorded", 3: "refused"}
+EVALUATION = {0: "recorded", 3: "refused", 4: "incomplete"}
 
 
 class InvalidPlan(ValueError):
@@ -124,7 +125,7 @@ class Periodic:
         return False
 
     def cycle(self) -> bool:
-        """Whether an evaluation was recorded."""
+        """Whether a whole evaluation was recorded."""
         lock = os.open(self.work / "lock", os.O_RDWR | os.O_CREAT, 0o600)
         try:
             try:

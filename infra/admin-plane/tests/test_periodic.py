@@ -67,8 +67,8 @@ class PeriodicTest(unittest.TestCase):
         self.assertEqual(["hr", "part", "k8s", "evaluate"], self.ran())
         self.assertEqual(["failed", "failed", "partial", "complete"], [e["result"] for e in self.journal() if e["event"] == "discovery"])
 
-    def test_an_evaluation_that_was_not_recorded_is_reported(self):
-        for status, result in ((3, "refused"), (1, "failed")):
+    def test_an_evaluation_that_was_not_recorded_or_not_whole_is_reported(self):
+        for status, result in ((3, "refused"), (4, "incomplete"), (1, "failed")):
             self.assertEqual(1, self.finish(self.plan(evaluate=self.command("evaluate", status)), "--cycles", "1"))
             self.assertEqual(result, self.journal()[-1]["result"])
 

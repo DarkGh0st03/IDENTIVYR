@@ -6,11 +6,14 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.identivyr.app.core.access.SourceLoader.Bounds;
 import io.identivyr.app.core.access.SourceLoader.CoverageSummary;
+import io.identivyr.app.core.access.SourceLoader.Fitted;
+import io.identivyr.app.core.access.SourceLoader.LeftOut;
 import io.identivyr.app.core.access.SourceLoader.Load;
 import io.identivyr.app.core.access.SourceLoader.Loaded;
 import io.identivyr.app.core.access.SourceLoader.PagingContractException;
 import io.identivyr.app.core.access.SourceLoader.Refusal;
 import io.identivyr.app.core.access.SourceLoader.Refused;
+import io.identivyr.app.core.access.SourceLoader.Selection;
 import io.identivyr.observation.projection.CurrentStateProjection;
 import io.identivyr.observation.projection.CurrentStateProjection.ObjectKey;
 import io.identivyr.observation.projection.CurrentStateProjection.ProjectionSession;
@@ -30,13 +33,19 @@ import io.identivyr.observation.projection.ProjectionEvidence.Kind;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Random;
+import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.stream.Collectors;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -52,6 +61,7 @@ class SourceLoaderTest {
         final AtomicInteger sessions = new AtomicInteger();
         final AtomicInteger open = new AtomicInteger();
         final AtomicInteger pages = new AtomicInteger();
+        final Map<String, Integer> objectsRead = new TreeMap<>();
         int cap = 500;
 
         Memory with(String source, int objectCount, int relationshipCount) {
@@ -94,7 +104,9 @@ class SourceLoaderTest {
 
         @Override
         public List<ObjectState> objects(String source, Optional<ObjectKey> after, int limit) {
-            return page(objects.get(source), after.map(ObjectKey::nativeId), limit, ObjectState::nativeId);
+            List<ObjectState> page = page(objects.get(source), after.map(k -> k.type() + "\0" + k.nativeId()), limit, o -> o.type() + "\0" + o.nativeId());
+            objectsRead.merge(source, page.size(), Integer::sum);
+            return page;
         }
 
         @Override
@@ -110,7 +122,11 @@ class SourceLoaderTest {
     }
 
     private static ObjectState object(String source, String id) {
-        return new ObjectState(source, "t", id, "p", Applicability.CONTEMPORARY, List.of(), "OBSERVED", null, null, null, null,
+        return object(source, "t", id);
+    }
+
+    private static ObjectState object(String source, String type, String id) {
+        return new ObjectState(source, type, id, "p", Applicability.CONTEMPORARY, List.of(), "OBSERVED", null, null, null, null,
                 null, null, null);
     }
 
@@ -357,6 +373,126 @@ class SourceLoaderTest {
         };
         assertThatThrownBy(() -> load(broken.with("s", 5, 5), 100, 2, "s")).hasMessage("database");
         assertThat(broken.open.get()).as("the session is closed").isZero();
+    }
+
+    private static Map<String, Selection> everything(String... sources) {
+        return Stream.of(sources).collect(Collectors.toMap(s -> s, s -> Selection.EVERYTHING));
+    }
+
+    private static Map<String, Refusal> limits(Fitted f) {
+        return f.leftOut().entrySet().stream().collect(Collectors.toMap(Map.Entry::getKey, e -> e.getValue().limit()));
+    }
+
+    @Test
+    @DisplayName("What fits: the largest sources are left out one by one until the rest is within the bound, whatever their names")
+    void whatFits() {
+        Random r = new Random(7);
+        int left = 0;
+        for (int round = 0; round < 400; round++) {
+            Memory m = new Memory();
+            List<String> bySize = new ArrayList<>();
+            Map<String, Integer> sizes = new TreeMap<>();
+            for (String s : List.of("a", "b", "c", "d", "e")) {
+                int objects = r.nextInt(6);
+                int relationships = r.nextInt(6);
+                m.with(s, objects, relationships);
+                sizes.put(s, objects + relationships);
+                bySize.add(s);
+            }
+            bySize.sort(Comparator.comparing((String s) -> -sizes.get(s)).thenComparing(s -> s));
+            int max = 1 + r.nextInt(30);
+            String needed = List.of("a", "b", "c", "d", "e", "none").get(r.nextInt(6));
+            if (sizes.getOrDefault(needed, 0) <= max && bySize.remove(needed)) {
+                bySize.add(needed);
+            }
+            Set<String> out = new TreeSet<>();
+            while (sizes.entrySet().stream().filter(e -> !out.contains(e.getKey())).mapToInt(Map.Entry::getValue).sum() > max) {
+                out.add(bySize.get(out.size()));
+            }
+            left += out.size();
+            Fitted f = (Fitted) new SourceLoader(m, new Bounds(5, max, 50, 1 + r.nextInt(4), Duration.ofMinutes(1)))
+                    .loadWhatFits(everything("a", "b", "c", "d", "e"), needed);
+            assertThat(limits(f)).as("round %s, %s within %s", round, sizes, max)
+                    .isEqualTo(out.stream().collect(Collectors.toMap(s -> s, s -> Refusal.TOO_MANY_ITEMS)));
+            assertThat(f.loaded().sources().keySet()).containsExactlyElementsOf(bySize.stream().filter(s -> !out.contains(s)).sorted().toList());
+            f.loaded().sources().forEach((s, facts) -> {
+                assertThat(facts.objects()).isEqualTo(m.objects.get(s));
+                assertThat(facts.relationships()).isEqualTo(m.relationships.get(s));
+            });
+        }
+        assertThat(left).isGreaterThan(200);
+    }
+
+    @Test
+    @DisplayName("What fits: a source beyond the bound is not read further, and keeps its state and its coverage")
+    void leftOut() {
+        Memory m = new Memory().with("small", 3, 2).with("large", 5000, 0);
+        m.coverage.add(entry(true, EntryResult.COMPLETE_ELIGIBLE));
+        Fitted f = (Fitted) new SourceLoader(m, new Bounds(5, 100, 50, 10, Duration.ofMinutes(1))).loadWhatFits(everything("small", "large"), "none");
+        assertThat(f.leftOut()).isEqualTo(Map.of("large", new LeftOut(state("large"), m.coverage, Refusal.TOO_MANY_ITEMS)));
+        assertThat(m.objectsRead.get("large")).isLessThanOrEqualTo(2 * 101);
+        assertThat(m.open.get()).isZero();
+        Fitted all = (Fitted) new SourceLoader(m, new Bounds(5, 5005, 50, 500, Duration.ofMinutes(1))).loadWhatFits(everything("small", "large"), "none");
+        assertThat(all.leftOut()).isEmpty();
+        assertThat(all.loaded().sources().get("large").objects()).hasSize(5000);
+    }
+
+    @Test
+    @DisplayName("What fits: a source that is slow is left out, and takes no time from the others")
+    void slowSource() {
+        AtomicLong clock = new AtomicLong();
+        Memory m = new Memory() {
+            @Override
+            public List<ObjectState> objects(String source, Optional<ObjectKey> after, int limit) {
+                clock.addAndGet(source.equals("slow") ? 40 : 1);
+                return super.objects(source, after, limit);
+            }
+        }.with("a", 3, 2).with("slow", 30, 0).with("z", 3, 2);
+        Bounds bounds = new Bounds(5, 100, 50, 10, Duration.ofNanos(100));
+        Fitted f = (Fitted) new SourceLoader(m, bounds, clock::get).loadWhatFits(everything("a", "slow", "z"), "none");
+        assertThat(limits(f)).isEqualTo(Map.of("slow", Refusal.TIME_LIMIT));
+        assertThat(f.loaded().sources().keySet()).containsExactly("a", "z");
+        // Counting and loading are of one source: together they have the time of one.
+        Fitted twice = (Fitted) new SourceLoader(m, new Bounds(5, 100, 50, 10, Duration.ofNanos(162)), clock::get).loadWhatFits(everything("a", "slow", "z"), "none");
+        assertThat(limits(twice)).isEqualTo(Map.of("slow", Refusal.TIME_LIMIT));
+    }
+
+    @Test
+    @DisplayName("What fits: by coverage entries too; what is about the request is refused, and a failure stays a failure")
+    void whatDoesNotFit() {
+        Memory m = new Memory().with("a", 1, 0).with("b", 1, 0);
+        m.coverage.addAll(List.of(entry(true, EntryResult.COMPLETE_ELIGIBLE), entry(true, EntryResult.PARTIAL)));
+        Fitted f = (Fitted) new SourceLoader(m, new Bounds(2, 10, 3, 5, Duration.ofMinutes(1))).loadWhatFits(everything("a", "b"), "none");
+        assertThat(limits(f)).isEqualTo(Map.of("a", Refusal.TOO_MANY_COVERAGE_ENTRIES));
+        assertThat(f.leftOut().get("a").coverage()).as("all of them").hasSize(2);
+        Bounds bounds = new Bounds(2, 10, 50, 5, Duration.ofMinutes(1));
+        assertThat(new SourceLoader(m, bounds).loadWhatFits(everything("a", "b", "c"), "none")).isEqualTo(new Refused(Refusal.TOO_MANY_SOURCES, null, bounds));
+        assertThat(new SourceLoader(m, bounds).loadWhatFits(everything("a", "c"), "none")).isEqualTo(new Refused(Refusal.UNKNOWN_SOURCE, "c", bounds));
+        Memory broken = new Memory() {
+            @Override
+            public List<RelationshipState> relationships(String source, Optional<RelationshipKey> after, int limit) {
+                throw new IllegalStateException("database");
+            }
+        };
+        assertThatThrownBy(() -> new SourceLoader(broken.with("s", 2, 5), bounds).loadWhatFits(everything("s"), "none")).hasMessage("database");
+    }
+
+    @Test
+    @DisplayName("What fits: only the selected types are read and counted, wherever they are among the others")
+    void severalTypes() {
+        for (int pageSize : new int[] {1, 2, 7, 1000}) {
+            Memory m = new Memory().with("s", 0, 4);
+            m.objects.put("s", List.of("a", "b", "c", "d").stream()
+                    .flatMap(t -> IntStream.range(0, t.equals("c") ? 90 : 5).mapToObj(i -> object("s", t, "o" + i))).toList());
+            Bounds bounds = new Bounds(3, 14, 50, pageSize, Duration.ofMinutes(1));
+            Fitted f = (Fitted) new SourceLoader(m, bounds).loadWhatFits(Map.of("s", Selection.only(Set.of("a", "d", "none"), Set.of("t"))), "none");
+            assertThat(f.leftOut()).as("page %s", pageSize).isEmpty();
+            assertThat(f.loaded().sources().get("s").objects()).containsExactlyElementsOf(
+                    m.objects.get("s").stream().filter(o -> Set.of("a", "d").contains(o.type())).toList());
+            assertThat(f.loaded().sources().get("s").relationships()).hasSize(4);
+            assertThat(((Fitted) new SourceLoader(m, bounds).loadWhatFits(Map.of("s", Selection.only(Set.of("a"), Set.of("u"))), "none")).loaded().sources()
+                    .get("s").relationships()).isEmpty();
+        }
     }
 
     @Test

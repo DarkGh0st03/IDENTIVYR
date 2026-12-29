@@ -26,6 +26,8 @@ import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.LongSupplier;
+import java.util.function.Predicate;
+import java.util.function.ToIntFunction;
 
 /**
  * Loads whole sources for an access evaluation (M2-1, ADR-045 §5): everything the projection says about
@@ -91,7 +93,7 @@ public final class SourceLoader {
      * Nothing was loaded. {@code source} is where the load stopped; {@code null} if
      * that was outside any source (TOO_MANY_SOURCES, or the deadline passed while the session was closing).
      */
-    public record Refused(Refusal reason, String source, Bounds bounds) implements Load {
+    public record Refused(Refusal reason, String source, Bounds bounds) implements Load, Fit {
 
         public Refused {
             Objects.requireNonNull(reason, "reason");
@@ -144,6 +146,44 @@ public final class SourceLoader {
         }
     }
 
+    /** What is read of the items of a source: every type, or only the named ones. Its coverage is always read whole. */
+    public record Selection(Optional<Types> only) {
+
+        /** The types to read; the others are neither read whole nor counted. */
+        public record Types(Set<String> objects, Set<String> relationships) {
+            public Types {
+                objects = Collections.unmodifiableSet(new TreeSet<>(objects));
+                relationships = Collections.unmodifiableSet(new TreeSet<>(relationships));
+            }
+        }
+
+        public static final Selection EVERYTHING = new Selection(Optional.empty());
+
+        public static Selection only(Set<String> objects, Set<String> relationships) {
+            return new Selection(Optional.of(new Types(objects, relationships)));
+        }
+    }
+
+    /** A source that was not loaded, because of {@code limit}: its state, its coverage entries, and none of its items. */
+    public record LeftOut(SourceState state, List<CoverageEntryState> coverage, Refusal limit) {
+        public LeftOut {
+            Objects.requireNonNull(state, "state");
+            Objects.requireNonNull(limit, "limit");
+            coverage = List.copyOf(coverage);
+        }
+    }
+
+    public sealed interface Fit permits Fitted, Refused {
+    }
+
+    /** The sources that stay within the bounds, whole as they were selected, and by name the ones that were left out. */
+    public record Fitted(Loaded loaded, Map<String, LeftOut> leftOut) implements Fit {
+        public Fitted {
+            Objects.requireNonNull(loaded, "loaded");
+            leftOut = Collections.unmodifiableMap(new TreeMap<>(leftOut));
+        }
+    }
+
     private static final class Stop extends RuntimeException {
 
         private final transient Refused refused;
@@ -173,11 +213,111 @@ public final class SourceLoader {
     }
 
     /**
+     * Loads what stays within the bounds. If everything does, the answer is that of {@link #load}. If not, every source is
+     * counted, and the largest ones are left out, one after the other, until the rest stays within the bounds: first by their
+     * coverage entries, then by their items. Of two sources of the same size the one whose key comes first is left out. So
+     * what is left out depends on the sizes only, never on the order of reading, and a small source is never left out for a
+     * larger one. A source that alone takes longer than the deadline is left out too.
+     *
+     * @param needed the source that the others are judged with: it is left out only if it does not fit alone
+     * @return {@link Refused} only for what is about the request: too many sources, or an unknown one
+     */
+    public Fit loadWhatFits(Map<String, Selection> sources, String needed) {
+        Load all = load(sources, session -> { });
+        if (all instanceof Loaded l) {
+            return new Fitted(l, Map.of());
+        }
+        Refused refused = (Refused) all;
+        if (refused.reason() == Refusal.TOO_MANY_SOURCES || refused.reason() == Refusal.UNKNOWN_SOURCE) {
+            return refused;
+        }
+        try {
+            return projection.read(session -> loadWhatFits(session, new TreeMap<>(sources), needed));
+        } catch (Stop stop) {
+            return stop.refused;
+        }
+    }
+
+    /** What was found out about one source before anything of it is kept. */
+    private record Measure(SourceState state, List<CoverageEntryState> coverage, int items, long nanos) {
+    }
+
+    private Fitted loadWhatFits(ProjectionSession session, Map<String, Selection> sources, String needed) {
+        Map<String, Measure> measures = new TreeMap<>();
+        Map<String, Refusal> out = new TreeMap<>();
+        sources.forEach((source, selection) -> {
+            SourceState state = session.source(source).orElseThrow(() -> refuse(Refusal.UNKNOWN_SOURCE, source));
+            List<CoverageEntryState> coverage = session.coverage(source);
+            long start = nanoTime.getAsLong();
+            int items = 0;
+            try {
+                items = read(session, source, selection, bounds.maxItems(), start, null, null);
+            } catch (Stop stop) {
+                if (stop.refused.reason() == Refusal.TIME_LIMIT) {
+                    out.put(source, Refusal.TIME_LIMIT);
+                } else {
+                    items = Integer.MAX_VALUE; // More than the bound: how many does not matter.
+                }
+            }
+            measures.put(source, new Measure(state, coverage, items, nanoTime.getAsLong() - start));
+        });
+        leaveOut(measures, out, needed, m -> m.coverage().size(), bounds.maxCoverageEntries(), Refusal.TOO_MANY_COVERAGE_ENTRIES);
+        leaveOut(measures, out, needed, Measure::items, bounds.maxItems(), Refusal.TOO_MANY_ITEMS);
+        Map<String, SourceFacts> loaded = new TreeMap<>();
+        measures.forEach((source, m) -> {
+            if (!out.containsKey(source)) {
+                List<ObjectState> objects = new ArrayList<>();
+                List<RelationshipState> relationships = new ArrayList<>();
+                try {
+                    // The time that counting took is of the same source.
+                    read(session, source, sources.get(source), bounds.maxItems(), nanoTime.getAsLong() - m.nanos(), objects, relationships);
+                    loaded.put(source, new SourceFacts(m.state(), objects, relationships, m.coverage()));
+                } catch (Stop stop) {
+                    out.put(source, stop.refused.reason());
+                }
+            }
+        });
+        Map<String, LeftOut> leftOut = new TreeMap<>();
+        out.forEach((source, limit) -> leftOut.put(source, new LeftOut(measures.get(source).state(), measures.get(source).coverage(), limit)));
+        return new Fitted(new Loaded(session.context(), loaded), leftOut);
+    }
+
+    private static void leaveOut(Map<String, Measure> measures, Map<String, Refusal> out, String needed, ToIntFunction<Measure> size, int bound,
+            Refusal limit) {
+        while (true) {
+            Map<String, Integer> in = new TreeMap<>();
+            measures.forEach((source, m) -> {
+                if (!out.containsKey(source)) {
+                    in.put(source, size.applyAsInt(m));
+                }
+            });
+            if (in.values().stream().mapToLong(Integer::longValue).sum() <= bound) {
+                return;
+            }
+            if (in.getOrDefault(needed, 0) <= bound) {
+                in.remove(needed); // The others make room for it.
+            }
+            int largest = Collections.max(in.values());
+            out.put(in.entrySet().stream().filter(e -> e.getValue() == largest).findFirst().orElseThrow().getKey(), limit);
+        }
+    }
+
+    private static Map<String, Selection> everything(Collection<String> sources) {
+        Map<String, Selection> selected = new TreeMap<>();
+        sources.forEach(s -> selected.put(s, Selection.EVERYTHING));
+        return selected;
+    }
+
+    /**
      * @param alongside reads something else from the same snapshot, after the sources were found and before their items. It
      *     has its own bounds; the time it takes counts for the deadline of the load
      */
     Load load(Collection<String> sources, Consumer<ProjectionSession> alongside) {
-        Set<String> keys = new TreeSet<>(sources);
+        return load(everything(sources), alongside);
+    }
+
+    private Load load(Map<String, Selection> sources, Consumer<ProjectionSession> alongside) {
+        Map<String, Selection> keys = new TreeMap<>(sources);
         if (keys.isEmpty()) {
             throw new IllegalArgumentException("a load names at least one source");
         }
@@ -194,10 +334,10 @@ public final class SourceLoader {
         }
     }
 
-    private Loaded load(ProjectionSession session, Set<String> keys, long start, Consumer<ProjectionSession> alongside) {
+    private Loaded load(ProjectionSession session, Map<String, Selection> keys, long start, Consumer<ProjectionSession> alongside) {
         // Every source is looked up first: an unknown one is refused before any item is read.
         Map<String, SourceState> states = new TreeMap<>();
-        for (String key : keys) {
+        for (String key : keys.keySet()) {
             Optional<SourceState> state = session.source(key);
             // Before the time: a refusal for the time is about a source that exists.
             states.put(key, state.orElseThrow(() -> refuse(Refusal.UNKNOWN_SOURCE, key)));
@@ -210,14 +350,9 @@ public final class SourceLoader {
         int coverageLeft = bounds.maxCoverageEntries();
         for (Map.Entry<String, SourceState> e : states.entrySet()) {
             String key = e.getKey();
-            List<ObjectState> objects = this.<ObjectState, ObjectKey>drain(key, left, start,
-                    (after, limit) -> session.objects(key, after, limit),
-                    o -> new ObjectKey(o.type(), o.nativeId()));
-            left -= objects.size();
-            List<RelationshipState> relationships = this.<RelationshipState, RelationshipKey>drain(key, left, start,
-                    (after, limit) -> session.relationships(key, after, limit),
-                    r -> new RelationshipKey(r.type(), r.from().type(), r.from().nativeId(), r.to().type(), r.to().nativeId()));
-            left -= relationships.size();
+            List<ObjectState> objects = new ArrayList<>();
+            List<RelationshipState> relationships = new ArrayList<>();
+            left -= read(session, key, keys.get(key), left, start, objects, relationships);
             List<CoverageEntryState> coverage = session.coverage(key);
             checkTime(key, start);
             coverageLeft -= coverage.size();
@@ -227,6 +362,34 @@ public final class SourceLoader {
             result.put(key, new SourceFacts(e.getValue(), objects, relationships, coverage));
         }
         return new Loaded(session.context(), result);
+    }
+
+    /**
+     * Reads the selected items of a source.
+     *
+     * @param objects where to keep them; null, as {@code relationships}, to count only
+     * @return how many there are, at most {@code left}
+     */
+    private int read(ProjectionSession session, String source, Selection selection, int left, long start, List<ObjectState> objects,
+            List<RelationshipState> relationships) {
+        int count = 0;
+        // A null type is every type. The order is by type and then by identifier, and no identifier comes before the empty one.
+        for (String type : types(selection, Selection.Types::objects)) {
+            count += this.<ObjectState, ObjectKey>drain(source, left - count, start, Optional.ofNullable(type).map(t -> new ObjectKey(t, "")),
+                    o -> type == null || o.type().equals(type), (after, limit) -> session.objects(source, after, limit),
+                    o -> new ObjectKey(o.type(), o.nativeId()), objects);
+        }
+        for (String type : types(selection, Selection.Types::relationships)) {
+            count += this.<RelationshipState, RelationshipKey>drain(source, left - count, start,
+                    Optional.ofNullable(type).map(t -> new RelationshipKey(t, "", "", "", "")), r -> type == null || r.type().equals(type),
+                    (after, limit) -> session.relationships(source, after, limit),
+                    r -> new RelationshipKey(r.type(), r.from().type(), r.from().nativeId(), r.to().type(), r.to().nativeId()), relationships);
+        }
+        return count;
+    }
+
+    private static Collection<String> types(Selection selection, Function<Selection.Types, Set<String>> of) {
+        return selection.only().map(only -> (Collection<String>) of.apply(only)).orElseGet(() -> Collections.singletonList(null));
     }
 
     private void checkTime(String source, long start) {
@@ -241,20 +404,25 @@ public final class SourceLoader {
      * together with the bound on items, this ends every load. The next page starts after the last key of this
      * one. The order is the database's, so it cannot be checked here; the session compares and sorts by it in
      * one statement, which is what leaves nothing out ({@code SourceLoaderIT} compares with a full read).
+     *
+     * @param first the position to start after
+     * @param wanted false for the first item after the last one to read: the list ends there
+     * @param keep where the items go; null to count them only
+     * @return how many there are
      */
-    private <T, K> List<T> drain(String source, int left, long start, BiFunction<Optional<K>, Integer, List<T>> page,
-            Function<T, K> key) {
-        List<T> items = new ArrayList<>();
+    private <T, K> int drain(String source, int left, long start, Optional<K> first, Predicate<T> wanted,
+            BiFunction<Optional<K>, Integer, List<T>> page, Function<T, K> key, List<T> keep) {
+        int count = 0;
         Set<K> seen = new HashSet<>();
-        Optional<K> after = Optional.empty();
+        Optional<K> after = first;
         while (true) {
             // One more than what is left tells "exactly at the bound" from "above it".
-            int limit = (int) Math.min(bounds.pageSize(), left - items.size() + 1L);
+            int limit = (int) Math.min(bounds.pageSize(), left - count + 1L);
             List<T> next = page.apply(after, limit);
             // Before looking at the page: an empty one that came late does not end the load successfully.
             checkTime(source, start);
             if (next.isEmpty()) {
-                return items;
+                return count;
             }
             if (next.size() > limit) {
                 throw new PagingContractException("a page of " + source + " has " + next.size() + " items, asked for " + limit);
@@ -264,9 +432,16 @@ public final class SourceLoader {
                     throw new PagingContractException("a page of " + source + " repeats an item already read");
                 }
             }
-            items.addAll(next);
-            if (items.size() > left) {
+            List<T> kept = next.stream().takeWhile(wanted).toList();
+            count += kept.size();
+            if (count > left) {
                 throw refuse(Refusal.TOO_MANY_ITEMS, source);
+            }
+            if (keep != null) {
+                keep.addAll(kept);
+            }
+            if (kept.size() < next.size()) {
+                return count;
             }
             after = Optional.of(key.apply(next.getLast()));
         }

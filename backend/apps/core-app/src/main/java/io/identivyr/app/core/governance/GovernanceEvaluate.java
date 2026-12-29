@@ -16,6 +16,7 @@ import java.nio.file.Path;
 import java.sql.SQLException;
 import java.time.Clock;
 import java.util.Map;
+import java.util.stream.Collectors;
 import javax.sql.DataSource;
 import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.builder.SpringApplicationBuilder;
@@ -29,13 +30,16 @@ import org.springframework.core.env.Environment;
  * discoveries and the declarations file named by {@code IDENTIVYR_GOVERNANCE_DECLARATIONS}, and appends the result to the
  * history. It is run after the <b>publication</b> of a discovery (ADR-047); nothing starts it by itself, and it writes
  * to no target. One line on standard output says what changed, with counts only; another names the sources with a
- * discovery received and not published yet. Exit codes: 0 recorded; 3 refused, with nothing recorded (the reason is on
+ * discovery received and not published yet, and a third one the sources that exceeded a limit: what depends on them was not
+ * judged. Exit codes: 0 recorded; 4 recorded, with such sources; 3 refused, with nothing recorded (the reason is on
  * standard error, and never repeats the declarations); 1 failed. After a failure of the commit itself the outcome is not
  * known: the last evaluation in the database says it.
  */
 public final class GovernanceEvaluate {
 
     static final String DECLARATIONS = "IDENTIVYR_GOVERNANCE_DECLARATIONS";
+    /** Recorded, and not whole: a limit was exceeded, and what depends on that source was not judged. */
+    static final int INCOMPLETE = 4;
 
     private GovernanceEvaluate() {
     }
@@ -74,6 +78,11 @@ public final class GovernanceEvaluate {
             if (!r.notPublished().isEmpty()) {
                 System.out.println("governance-evaluate: received and not published yet, so not evaluated: "
                         + String.join(", ", r.notPublished()) + "; evaluate again after the publication");
+            }
+            if (!r.overBound().isEmpty()) {
+                System.out.println("governance-evaluate: over a limit, so not judged or not all judged: " + r.overBound().entrySet().stream()
+                        .map(e -> e.getKey() + " (" + String.join(", ", e.getValue()) + ")").collect(Collectors.joining("; ")));
+                return INCOMPLETE;
             }
             return 0;
         } catch (InvalidDeclarationsException e) {

@@ -241,7 +241,7 @@ Design record ADR-051. The `governance` module compares what was observed with a
 | G04 | A member of a privileged Active Directory group that is not declared |
 | G05 | Objects or sources that the other rules could not evaluate |
 
-- **Uncertain evidence is never compliant.** Every object gets an outcome. Only current evidence gives a violation or a compliant one; otherwise the object is `NOT_EVALUABLE`, and G05 counts it.
+- **Uncertain evidence is never compliant.** Every object gets an outcome. Only current evidence gives a violation or a compliant one; otherwise the object is `NOT_EVALUABLE`, and G05 counts it. So is a source that [exceeds a limit](using-governance-and-remediation.md#a-source-that-exceeds-a-limit); the others are judged.
 - **A rule can be disabled or given another severity** in the declarations, with a reason and an approver. A disabled rule closes nothing: its open findings become `NOT_VERIFIABLE`, and every answer counts its controls among those that could not judge. G05 cannot be disabled.
 - **Exceptions** cover one condition of one finding until they expire. G05 accepts none.
 - **An append-only history.** Each evaluation adds its findings and what changed; the state of a finding is derived from it. The database refuses changes and deletions, also by the owner of the tables. A database superuser can still disable that; the evidence ledger then disagrees.
@@ -253,7 +253,7 @@ Design record ADR-051. The `governance` module compares what was observed with a
 
 ### At an interval
 
-`infra/admin-plane/periodic.py PLAN` repeats a cycle: the discovery of each source, then the evaluation. It is a program outside the core, and holds no credential. A discovery that fails closes no finding, and a cycle never overlaps the one before. `periodic.py --help` lists the fields of the plan.
+`infra/admin-plane/periodic.py PLAN` repeats a cycle: the discovery of each source, then the evaluation. It is a program outside the core, and holds no credential. A discovery that fails closes no finding, and a cycle never overlaps the one before. An evaluation that left something out because a source exceeded a limit is `incomplete` in the journal, and the program then ends with status 1. `periodic.py --help` lists the fields of the plan.
 
 **Limits:** it needs Linux or WSL. Nothing starts it at boot, and nobody is told when a cycle fails: the journal shows it. It does not renew a credential that expires, such as the Kubernetes token of the lab after ten minutes.
 

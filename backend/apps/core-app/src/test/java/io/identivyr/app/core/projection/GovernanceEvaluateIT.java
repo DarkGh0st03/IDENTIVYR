@@ -26,6 +26,8 @@ class GovernanceEvaluateIT {
             {"schema": "identivyr.governance-declarations/v1", "id": "cmd", "version": 1, "people": "%s", "directories": [], "clusters": [],
              "nonHumanOwners": [], "roleBindings": [], "privilegedGroups": [], "exceptions": []}""";
 
+    private static final String NS = GovernanceEvaluatorIT.NS;
+
     @TempDir
     private Path directory;
 
@@ -72,7 +74,7 @@ class GovernanceEvaluateIT {
     }
 
     @Test
-    @DisplayName("0 recorded, 3 refused, 1 failed; a refusal records nothing and does not repeat the declarations")
+    @DisplayName("0 recorded, 4 recorded without a source that exceeds a limit, 3 refused, 1 failed; a refusal records nothing and does not repeat the declarations")
     void theExitStatusSaysWhatHappened() throws Exception {
         assertThat(run(Map.of())).isEqualTo(new Result(3, "", "governance-evaluate refused: declarations-file-not-configured\n"));
         ProjectionLab lab = new ProjectionLab(DB).configure("hr", "hr-1", "hr-csv", null, grant("source", List.of("hr.employee"), List.of()));
@@ -90,14 +92,29 @@ class GovernanceEvaluateIT {
         assertThat(evaluations()).isEqualTo("1");
         assertThat(DB.superuser("SELECT count(*) FROM identivyr.ledger_event WHERE event_type = 'governance.evaluation_recorded'")).isEqualTo("1");
 
+        String cluster = "--identivyr.observation-ingest.clients[0].connector-instances[1].";
+        String[] limited = {cluster + "id=k8s-1", cluster + "source=k8s", cluster + "connector-type=kubernetes", cluster + "source-identity=uid-a",
+                cluster + "modes[0]=FULL", cluster + "capabilities[0]=FULL_DISCOVERY", cluster + "grants[0].partitions[0]=" + NS,
+                cluster + "grants[0].object-types[0]=k8s.service-account", "--identivyr.access.loading.max-items=2"};
+        lab.configure("k8s", "k8s-1", "kubernetes", "uid-a", grant(NS, List.of("k8s.service-account"), List.of()));
+        ProjectionLab.Run three = lab.run("k8s");
+        for (String name : List.of("s1", "s2", "s3")) {
+            three.observed(NS, "k8s.service-account", name, Map.of("namespace", "a", "name", name));
+        }
+        assertThat(three.publish()).isEqualTo("PUBLISHED");
+        Result without = run(EMPTY.formatted("hr").replace("\"clusters\": []", "\"clusters\": [\"k8s\"]"), limited);
+        assertThat(without.status()).isEqualTo(4);
+        assertThat(without.out()).contains("recorded evaluation 2")
+                .endsWith("governance-evaluate: over a limit, so not judged or not all judged: k8s (too-many-items)\n");
+
         lab.run("hr").object("source", "hr.employee", "e1").delivered().receive();
         Result waiting = run(EMPTY.formatted("hr"));
         assertThat(waiting.status()).isZero();
-        assertThat(waiting.out()).contains("recorded evaluation 2").contains("received and not published yet, so not evaluated: hr;");
+        assertThat(waiting.out()).contains("recorded evaluation 3").contains("received and not published yet, so not evaluated: hr;");
 
         Result failed = run(EMPTY.formatted("hr"), "--spring.datasource.password=wrong");
         assertThat(failed.status()).isEqualTo(1);
         assertThat(failed.err()).startsWith("governance-evaluate failed: ").doesNotContain("wrong", "password");
-        assertThat(evaluations()).isEqualTo("2");
+        assertThat(evaluations()).isEqualTo("3");
     }
 }

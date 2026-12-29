@@ -514,14 +514,13 @@ class GovernanceEvaluatorIT {
     }
 
     @Test
-    @DisplayName("Declarations that do not fit the installation are refused, and so is a load beyond its bound")
+    @DisplayName("Declarations that do not fit the installation are refused, and so are more sources than the bound")
     void refusals() {
         Enterprise x = new Enterprise().user("u", "E1").user("v", "E2").serviceAccount("s").discover();
         refused("people-source-is-not-the-authoritative-source", x, x.declarations(x.ad, List.of(x.hr), List.of(x.k8s)), BOUNDS);
         refused("declared-source-unknown", x, x.declarations(x.hr, List.of("nowhere"), List.of(x.k8s)), BOUNDS);
         refused("declared-source-unknown", x, x.declarations(x.hr, List.of(x.ad), List.of(x.k8s, "nowhere")), BOUNDS);
         refused("declared-source-of-another-kind", x, x.declarations(x.hr, List.of(x.k8s), List.of(x.ad)), BOUNDS);
-        refused("bound:too-many-items", x, x.declarations(), new Bounds(10, 5, 1000, 500, Duration.ofMinutes(1)));
         refused("bound:too-many-sources", x, x.declarations(), new Bounds(2, 1000, 1000, 500, Duration.ofMinutes(1)));
     }
 
@@ -551,7 +550,7 @@ class GovernanceEvaluatorIT {
 
     private static final List<String> DIRECTORY = List.of("ad.user", "ad.computer", "ad.group", "ad.member-of", "ad.primary-group");
 
-    private static String guid(String name) {
+    static String guid(String name) {
         return UUID.nameUUIDFromBytes(name.getBytes(StandardCharsets.UTF_8)).toString();
     }
 
@@ -670,13 +669,15 @@ class GovernanceEvaluatorIT {
     }
 
     @Test
-    @DisplayName("G04: a question that is too long refuses the whole evaluation, and is not an answer")
+    @DisplayName("G04: a question that is too long has no answer, and the control says so")
     void privilegedGroupsTooLarge() {
         Privileged p = new Privileged();
         p.run("0.2.0").publish();
         p.evaluate();
-        assertThatThrownBy(() -> new GovernanceEvaluator(p.x.lab.projection(), p.x.identity(), BOUNDS, 2).evaluate(p.x.declarations()))
-                .isInstanceOfSatisfying(RefusedException.class, r -> assertThat(r.code()).isEqualTo("bound:directory-max-steps"));
+        Evaluation e = new GovernanceEvaluator(p.x.lab.projection(), p.x.identity(), BOUNDS, 2).evaluate(p.x.declarations()).evaluation();
+        assertThat(Privileged.outcomes(e)).isEqualTo(Map.of("ann", "COMPLIANT", "bob", "NOT_EVALUABLE [membership-not-established, membership-over-bound]",
+                "eve", "NOT_EVALUABLE [membership-not-established, membership-over-bound]"));
+        assertThat(Privileged.controlEvaluable(e)).isFalse();
     }
 
     @Test

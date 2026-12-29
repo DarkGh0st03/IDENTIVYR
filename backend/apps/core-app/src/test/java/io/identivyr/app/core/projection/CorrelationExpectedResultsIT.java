@@ -493,6 +493,9 @@ class CorrelationExpectedResultsIT {
         for (String c : List.of("C-13", "C-14", "C-15", "C-16", "C-17", "C-18", "C-19", "C-20", "C-21", "C-53")) {
             check(c, s, r);
         }
+        // identivyr.projection.max-page-size makes the pages shorter than the correlation asks for: nothing is left out.
+        s.lab.properties = new ProjectionProperties(null, 1, null);
+        assertThat(s.evaluate().contentDigest()).isEqualTo(r.contentDigest());
         // C-53: same native name, two binding occurrences: two references, never merged, each with its provenance.
         PrincipalResult ref1 = principal(r, "k8s-ref-1");
         PrincipalResult ref2 = principal(r, "k8s-ref-2");

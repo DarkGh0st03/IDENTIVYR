@@ -47,8 +47,9 @@ A property such as `identivyr.projection.max-page-size` can be given in an addit
 | `identity.api.max-listing-entries` | 5000 | from 1 |
 | `access.api.max-waiting` | 8 | 0–50. Questions about access that wait for their turn, one for each account. 0: refused at once |
 | `access.api.max-wait` | 30 s | 100 ms–1 min |
-| `access.loading.max-items` | 100,000 | 1–1,000,000 |
-| `access.loading.max-duration` | 60 s | 1 s–10 min |
+| `access.loading.max-items` | 100,000 | 1–1,000,000. The objects and relationships that one question about access or one evaluation of the rules reads, all its sources together. Beyond it a question is refused, and an evaluation [leaves out the largest sources and says so](using-governance-and-remediation.md#a-source-that-exceeds-a-limit) |
+| `access.loading.max-duration` | 60 s | 1 s–10 min. For one question, and in an evaluation for each source |
+| `identity.bounds.max-objects-scanned`, `identity.bounds.max-relationships-scanned` | 200,000 | from 1. What one correlation reads. In an evaluation of the rules, each directory with the people |
 
 **Commands.** `migrate` applies the migrations with a role of its own (`IDENTIVYR_PLATFORM_DB_URL`, `IDENTIVYR_MIGRATION_SECRETS_DIR`). `verify-ledger` checks the whole ledger. `projection-report`, `identity-report` and `access-report` read the database, answer in JSON and exit. So do the classes `InverseAccessReport` and `DirectoryMembershipReport`. **Write the report to a file,** named in `IDENTIVYR_PROJECTION_REPORT`, `IDENTIVYR_IDENTITY_REPORT`, `IDENTIVYR_ACCESS_REPORT`, `IDENTIVYR_INVERSE_ACCESS_REPORT` or `IDENTIVYR_DIRECTORY_MEMBERSHIP_REPORT`: if the write fails, the exit status is 1, and the file that is left must not be used. On standard output, a full disk or a closed pipe is not noticed: the report can be incomplete although the exit status is 0.
 

@@ -37,6 +37,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.SortedMap;
+import java.util.SortedSet;
 import java.util.TreeMap;
 import java.util.UUID;
 import java.util.function.Supplier;
@@ -57,9 +58,10 @@ public final class GovernanceHistory {
     /**
      * What was recorded. {@code changes} has only the kinds of change that occurred. {@code notPublished} names the
      * sources with a discovery that was received and not published yet: the evaluation knows nothing of it.
+     * {@code overBound} names the sources of which something was not judged, and the bounds that were exceeded.
      */
     public record Recorded(long sequence, UUID evaluationId, Instant evaluatedAt, SortedMap<String, Integer> changes, int open,
-            List<String> notPublished) {
+            List<String> notPublished, SortedMap<String, SortedSet<String>> overBound) {
     }
 
     private record Event(String key, String change, long opened, String rule, String severity, EntityRef object, String condition,
@@ -169,7 +171,7 @@ public final class GovernanceHistory {
         // Last: the ledger lock is held only for the commit.
         ledger.appendWithin(connection, event);
         return new Recorded(sequence, stored.id, evaluatedAt, changes, open, evaluated.inProgress().stream()
-                .filter(r -> r.status().equals("COMPLETING")).map(RunInProgress::source).toList());
+                .filter(r -> r.status().equals("COMPLETING")).map(RunInProgress::source).toList(), evaluated.overBound());
     }
 
     private static List<Event> events(long sequence, List<Event> before, Instant previous, Evaluated evaluated) {

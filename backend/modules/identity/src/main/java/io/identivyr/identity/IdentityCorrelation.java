@@ -135,7 +135,8 @@ public final class IdentityCorrelation {
                         budget.principals(principals.size());
                     }
                 }
-                if (page.size() < config.bounds().pageSize()) {
+                // A page can be shorter than asked, because the projection has a limit of its own: only an empty one is the end.
+                if (page.isEmpty()) {
                     break;
                 }
                 ObjectState last = page.getLast();
@@ -241,7 +242,7 @@ public final class IdentityCorrelation {
                             Results.LinkState.of(r.applicability(), r.to().resolved(), r.to().applicability())));
                 }
             }
-            if (page.size() < bounds.pageSize()) {
+            if (page.isEmpty()) {
                 return;
             }
             RelationshipState last = page.getLast();

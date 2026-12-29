@@ -57,6 +57,9 @@ class EvaluationTest {
             return this;
         }
 
+        /** The most objects the session gives in a page, whatever is asked for. */
+        int cap = Integer.MAX_VALUE;
+
         FakeSession objects(String source, List<ObjectState> list) {
             List<ObjectState> sorted = new ArrayList<>(list);
             sorted.sort(Comparator.comparing(ObjectState::type).thenComparing(ObjectState::nativeId));
@@ -96,7 +99,7 @@ class EvaluationTest {
                     }
                 }
                 out.add(o);
-                if (out.size() == limit) {
+                if (out.size() == Math.min(limit, cap)) {
                     break;
                 }
             }
@@ -106,7 +109,10 @@ class EvaluationTest {
         @Override
         public List<RelationshipState> relationships(String source, Optional<RelationshipKey> after, int limit) {
             List<RelationshipState> all = relationships.getOrDefault(source, List.of());
-            if (after.isPresent() || all.size() >= limit) {
+            if (after.isPresent()) {
+                return List.of();
+            }
+            if (all.size() > limit) {
                 throw new IllegalStateException("the fake session serves relationships in one page only");
             }
             return all;
@@ -170,6 +176,10 @@ class EvaluationTest {
         CorrelationResult small = IdentityCorrelation.evaluate(lab(3), bounded(bounds(8, 1000, 100, 100, 100, 100, t, 1)));
         CorrelationResult large = IdentityCorrelation.evaluate(lab(3), bounded(bounds(8, 1000, 100, 100, 100, 100, t, 500)));
         assertThat(small.contentDigest()).isEqualTo(large.contentDigest());
+        // The same if the session gives fewer than were asked for: a short page is not the end.
+        FakeSession capped = lab(3);
+        capped.cap = 2;
+        assertThat(IdentityCorrelation.evaluate(capped, bounded(bounds(8, 1000, 100, 100, 100, 100, t, 500))).contentDigest()).isEqualTo(large.contentDigest());
     }
 
     @Test

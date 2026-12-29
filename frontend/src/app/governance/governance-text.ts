@@ -97,7 +97,7 @@ const REASON_TEXT: Readonly<Record<string, string>> = {
   'not-a-member': 'It is not a member of the group, directly or through other groups.',
   'not-correlated': 'The account was not matched with the people.',
   'not-in-complete-reading': 'A complete reading no longer has it.',
-  'object-not-evaluated': 'It is not among the objects evaluated: its source is no longer declared, or no longer has it.',
+  'object-not-evaluated': 'It is not among the objects evaluated: its source is no longer declared, no longer has it, or exceeded a limit.',
   'observation-not-current': 'The observation is not current.',
   'outside-observed-scope': 'It is outside the scope that is read.',
   'owner-employed': 'The declared owner is employed.',
