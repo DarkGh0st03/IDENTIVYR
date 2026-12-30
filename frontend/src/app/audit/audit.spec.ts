@@ -76,12 +76,18 @@ describe('Audit events', () => {
     expect(q(el, 'audit-events')).toBeNull();
   });
 
+  it('does not say "done" of a comparison that had nothing to compare', async () => {
+    const event = { ...E[0], eventType: 'ledger.compared', outcome: 'SUCCESS', payload: '{"events":9,"positions":0,"result":"NOTHING_TO_COMPARE"}' };
+    const { el } = await show('/audit', { events: [event], nextAfter: event.sequence });
+    expect(rows(el, 'audit-events')[0].querySelectorAll('td')[3].textContent).toBe('Nothing to compare');
+  });
+
   it('says what the list does not hold, with events and without, and where a correction is shown', async () => {
     for (const [url, body] of [['/audit', DOC.EVENTS], ['/audit?after=100000', DOC.END]] as const) {
       const { el } = await show(url, body);
       expect(text(el, 'not-listed')).toBe(
-        'This is not everything that was done. Approvals are in the ledger of the approval authority, and deletions on a target in the one of the executor: no page shows them. ' +
-          'The core also keeps the progress and the verification of a correction, and the evaluations of the rules, as evidence and not as audit events. ' +
+        'This is not everything that was done. Approvals are in the ledger of the approval authority, which shows them on its own pages, and deletions on a target in the one of the executor, which no page shows. ' +
+          'The core also keeps the progress and the verification of a correction, and the evaluations of the rules, as evidence and not as audit events: a search shows them, if you choose them. ' +
           'To see how a correction ended, open Corrections.',
       );
       expect(q(el, 'to-corrections')?.getAttribute('href')).toBe('/corrections');
@@ -119,6 +125,7 @@ describe('Audit events', () => {
     ['no event, but another position', '/audit?after=5', { events: [], nextAfter: 9 }],
     ['more events than asked for', '/audit', { events: Array.from({ length: 51 }, (_, i) => ({ ...E[0], sequence: i + 1 })), nextAfter: 51 }],
     ['an event without its hash', '/audit', { ...DOC.EVENTS, events: [{ ...E[0], hash: undefined }, ...E.slice(1)] }],
+    ['a number between two', '/audit', { events: [E[0], { ...E[0], sequence: E[0].sequence + 0.5 }, { ...E[0], sequence: E[0].sequence + 1 }], nextAfter: E[0].sequence + 1 }],
     ['an event without its number', '/audit', { events: [{ ...E[0], sequence: '1' }], nextAfter: 1 }],
     ['an event with an odd target', '/audit', { events: [{ ...E[0], targetId: 7 }], nextAfter: E[0].sequence }],
     ['an event without related ones', '/audit', { events: [{ ...E[0], relatedEventIds: null }], nextAfter: E[0].sequence }],
@@ -407,7 +414,12 @@ describe('The whole text, so that nothing can go missing unnoticed', () => {
       expect(paragraphs).toContain(sentence);
     }
     expect(all(el, '[data-testid="audit-events"] th').map(words)).toEqual(['Number', 'Time (UTC)', 'Action', 'Outcome', 'By', 'On']);
-    expect(all(el, 'label').map(words)).toEqual(['Event number (optional)', 'Its hash (optional)', 'After event number']);
+    expect(all(el, 'label').map(words)).toEqual([
+      'Event number (optional)', 'Its hash (optional)', 'Records Audit eventsEvidence: corrections and evaluations', 'Action',
+      'Outcome AnyDone, or step recorded (SUCCESS)Refused (DENIED)Did not complete (FAILURE)', 'By: identifier', 'On: kind', 'On: identifier', 'Correlation', 'From (UTC)',
+      'Before (UTC)', 'After event number (optional)', 'Source', 'Type, such as ad.user', 'Identifier in the source',
+      'Or a person: identifier, idv-identity:v1:…', 'After event number',
+    ]);
   });
 
   it('of each verdict', async () => {
@@ -434,7 +446,12 @@ describe('The whole text, so that nothing can go missing unnoticed', () => {
   });
 
   it('of each word of the ledger, and none for a word it does not know', () => {
-    expect(['SUCCESS', 'DENIED', 'FAILURE', 'NEW'].map(outcomeText)).toEqual(['Done', 'Refused', 'Did not complete', 'NEW']);
+    expect(['SUCCESS', 'DENIED', 'FAILURE', 'NEW'].map((o) => outcomeText(o))).toEqual(['Done', 'Refused', 'Did not complete', 'NEW']);
+    expect([outcomeText('FAILURE', 'ledger.compared'), outcomeText('FAILURE', 'idp.events_collected')]).toEqual(['Differs from what the authority keeps', 'Collected, some may be missing']);
+    expect([outcomeText('SUCCESS', 'ledger.compared'), outcomeText('FAILURE', 'toString')]).toEqual(['Done', 'Did not complete']);
+    const compared = (result: string) => `{"events":9,"positions":0,"result":"${result}"}`;
+    expect(['NOTHING_TO_COMPARE', 'EQUAL'].map((r) => outcomeText('SUCCESS', 'ledger.compared', compared(r)))).toEqual(['Nothing to compare', 'Done']);
+    expect(outcomeText('SUCCESS', 'admin.session.read', compared('NOTHING_TO_COMPARE'))).toBe('Done');
     expect(['HUMAN', 'NON_HUMAN', 'SYSTEM', 'NEW'].map(actorText)).toEqual(['Person', 'Workload', 'IDENTIVYR itself', 'NEW']);
     expect(
       Object.fromEntries(

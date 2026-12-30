@@ -6,11 +6,13 @@ import { STRICT_CODEC, isSourceKey } from '../identity/identity-api';
 export const FINDINGS_URL = '/api/v1/admin/governance/findings';
 export const LATEST_EVALUATION_URL = '/api/v1/admin/governance/evaluations/latest';
 
-export const RULES = ['G01', 'G02', 'G03', 'G04', 'G05'] as const;
+export const RULES = ['G01', 'G02', 'G03', 'G04', 'G05', 'G06', 'G07', 'G08', 'G09', 'G10'] as const;
 export const SEVERITIES = ['HIGH', 'MEDIUM', 'LOW'] as const;
 export const STATES = ['open', 'closed', 'all'] as const;
 
-const FINDING_ID = /^G0[1-5]:[0-9a-f]{64}$/;
+/** The form of a rule, also of one that a later core has and this console does not know: it is asked for and shown, never left out. */
+const RULE = /^G(?!00)\d{2}$/;
+const FINDING_ID = /^G(?!00)\d{2}:[0-9a-f]{64}$/;
 
 export interface FindingFilter {
   rule: string;
@@ -23,11 +25,14 @@ export function isFindingId(value: string | null | undefined): value is string {
   return typeof value === 'string' && FINDING_ID.test(value);
 }
 
+export const isRule = (value: string) => RULE.test(value);
+export const isKnownRule = (value: string) => (RULES as readonly string[]).includes(value);
+
 /** The filters whose value the core would refuse: the address was edited, and the page says so instead of asking. */
 export function invalidFilters(f: FindingFilter): string[] {
   const known = (list: readonly string[], value: string) => value === '' || list.includes(value);
   return [
-    ...(known(RULES, f.rule) ? [] : ['rule']),
+    ...(f.rule === '' || isRule(f.rule) ? [] : ['rule']),
     ...(known(SEVERITIES, f.severity) ? [] : ['severity']),
     ...(known(STATES, f.state) ? [] : ['state']),
     ...(f.source === '' || isSourceKey(f.source) ? [] : ['source']),

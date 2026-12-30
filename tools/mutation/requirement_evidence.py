@@ -7,9 +7,13 @@ Needs Docker.
 """
 C = 'apps/core-app/src/main/java/io/identivyr/app/core/'
 STORE, HISTORY, ROUTES = C + 'observation/JdbcObservationStore.java', C + 'governance/GovernanceHistory.java', C + 'security/AdminApiSecurityConfiguration.java'
-ROLE = '.hasRole(AdminAuthoritiesConverter.PLATFORM_ADMIN)'
-LEDGER = '.requestMatchers(HttpMethod.GET, LedgerController.VERIFICATION_PATH)\n                                '
-ONE = '.requestMatchers(HttpMethod.GET, RemediationController.PATH, RemediationController.ONE_MATCHER)\n                                ' + ROLE
+# The rule of every route is made in one loop from AdminRoutes (ADR-062).
+RULE = "if (route.need() == AdminRoutes.Need.ACT) {"
+
+
+def anyone(path, rule="authenticated"):
+    return f'if (route.path().equals("/api/v1/admin{path}")) {{ requests.{rule}(); }} else ' + RULE
+
 
 M = [(n, f, a, b, 'killed') for n, f, a, b in [
     ('time-of-an-object-moved', STORE, 'utc(o.observedAt())', 'utc(o.observedAt().plusSeconds(3600))'),
@@ -27,7 +31,6 @@ M = [(n, f, a, b, 'killed') for n, f, a, b in [
     ('version-of-the-declarations-changed', HISTORY, 'now.declarationsVersion(), now.declarationsDigest()', 'now.declarationsVersion() + 1, now.declarationsDigest()'),
     ('version-of-the-declarations-fixed', HISTORY, 'now.declarationsVersion(), now.declarationsDigest()', '1, now.declarationsDigest()'),
     ('name-of-the-declarations-changed', HISTORY, 'now.rulesVersion(), now.declarationsId(),', 'now.rulesVersion(), now.declarationsId() + "x",'),
-    ('ledger-verification-for-anyone-signed-in', ROUTES, LEDGER + ROLE, LEDGER + '.authenticated()'),
-    ('one-remediation-for-anyone-signed-in', ROUTES, ONE, ONE.replace(', RemediationController.ONE_MATCHER', '')
-     + '\n                        .requestMatchers(HttpMethod.GET, RemediationController.ONE_MATCHER).authenticated()'),
+    ('ledger-verification-for-anyone-signed-in', ROUTES, RULE, anyone('/ledger/verification')),
+    ('one-remediation-for-anyone-signed-in', ROUTES, RULE, anyone('/remediations/{operation}')),
 ]]

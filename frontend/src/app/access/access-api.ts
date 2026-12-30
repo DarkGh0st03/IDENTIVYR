@@ -1,27 +1,37 @@
 import { HttpErrorResponse, HttpResourceRequest } from '@angular/common/http';
-import { AccessCapabilities, AccessEvaluation, AccessQuestion, AccessRefusal, InverseAccessEvaluation, InverseAccessQuestion } from './access.models';
+import { AccessCapabilities, AccessEvaluation, AccessQuestion, AccessRefusal, InverseAccessEvaluation, InverseAccessQuestion, ReachEvaluation, ReachQuestion, RowAccessEvaluation } from './access.models';
+import { ListQuestion } from './lists.models';
+import { ROWS_DOMAIN, ROWS_FORMAT, loginText } from './rows-text';
 
 export const ACCESS_CAPABILITIES_URL = '/api/v1/admin/access/capabilities';
 export const ACCESS_EVALUATIONS_URL = '/api/v1/admin/access/evaluations';
 export const INVERSE_EVALUATIONS_URL = '/api/v1/admin/access/inverse-evaluations';
+export const REACH_EVALUATIONS_URL = '/api/v1/admin/access/reach-evaluations';
+export const STEPS_URL = '/api/v1/admin/access/step-chains';
 
 /**
- * One question, about one subject or about who has an access. It is a read, sent as a POST so that the names it holds stay in the body: they reach no
+ * One question: about one subject, about who has an access, about what an identity reaches, or about whom it could become. It is a read, sent as a POST so that the names it holds stay in the body: they reach no
  * address, history or access log (ADR-056 §2). The console puts it nowhere else.
  */
-export function evaluationRequest(question: AccessQuestion | InverseAccessQuestion): HttpResourceRequest {
-  const url = question.format === 'inverse-access-question/1' ? INVERSE_EVALUATIONS_URL : ACCESS_EVALUATIONS_URL;
-  return { url, method: 'POST', body: question };
+export function evaluationRequest(question: AccessQuestion | InverseAccessQuestion | ReachQuestion | ListQuestion): HttpResourceRequest {
+  return { url: URLS[question.format], method: 'POST', body: question };
 }
 
-const isObject = (value: unknown): value is Record<string, unknown> =>
+const URLS = {
+  'access-question/1': ACCESS_EVALUATIONS_URL,
+  'inverse-access-question/1': INVERSE_EVALUATIONS_URL,
+  'access-reach-question/1': REACH_EVALUATIONS_URL,
+  'access-steps-question/1': STEPS_URL,
+} as const;
+
+export const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
-const isText = (value: unknown): value is string => typeof value === 'string';
-const isListOf = (value: unknown, item: (v: unknown) => boolean) => Array.isArray(value) && value.every(item);
-const isCoded = (value: unknown) => isObject(value) && isText(value['code']) && isText(value['detail']);
-const isRef = (value: unknown) => isObject(value) && ['source', 'type', 'nativeId'].every((key) => isText(value[key]));
-const isStep = (value: unknown) =>
+export const isText = (value: unknown): value is string => typeof value === 'string';
+export const isListOf = (value: unknown, item: (v: unknown) => boolean) => Array.isArray(value) && value.every(item);
+export const isCoded = (value: unknown) => isObject(value) && isText(value['code']) && isText(value['detail']);
+export const isRef = (value: unknown) => isObject(value) && ['source', 'type', 'nativeId'].every((key) => isText(value[key]));
+export const isStep = (value: unknown) =>
   isObject(value) && isText(value['kind']) && isText(value['name']) && isRef(value['from']) && isRef(value['to']) && isListOf(value['findings'], isText);
 
 /**
@@ -71,9 +81,53 @@ export function isEvaluation(value: unknown): value is AccessEvaluation {
   );
 }
 
+export const isMap = (value: unknown) => isObject(value) && Object.values(value).every(isText);
+const isCertainty = (value: Record<string, unknown>) =>
+  ['CONFIRMED', 'DENIED', 'UNKNOWN'].includes(value['outcome'] as string) && [null, 'CONTEMPORARY', 'UNCERTAIN'].includes(value['currency'] as string | null) &&
+  typeof value['definitive'] === 'boolean' && isListOf(value['conditionalOn'], isText);
+
+/** One part of an answer about rows, with what its outcome has to rest on and nothing that belongs to another outcome. */
+const isRowPart = (layer: string) => (value: unknown) => {
+  if (!isObject(value) || value['layer'] !== layer || !isCertainty(value) || !isListOf(value['reasons'], isCoded)) {
+    return false;
+  }
+  const { outcome, path, coverage, residualConditions, provenance, digests } = value;
+  return (
+    (outcome === 'CONFIRMED' ? isListOf(path, isStep) && (path as unknown[]).length > 0 : path === undefined) &&
+    (outcome === 'DENIED' ? isListOf(coverage, isObject) && (coverage as unknown[]).length > 0 : coverage === undefined) &&
+    (outcome === 'UNKNOWN' ? isListOf(residualConditions, isCoded) && (value['reasons'] as unknown[]).length > 0 : residualConditions === undefined) &&
+    isObject(provenance) && ['evaluatedAt', 'configurationDigest', 'evaluator', 'evaluatorVersion'].every((key) => isText(provenance[key])) &&
+    ['epochs', 'domain', 'assumptions'].every((key) => isMap(provenance[key])) &&
+    isObject(digests) && ['semantic', 'content', 'context'].every((key) => isText(digests[key]))
+  );
+};
+
+/** The three privileges, in the order in which the server asks for them. */
+const PRIVILEGES = ['CONNECT', 'USAGE'] as const;
+
+/**
+ * Whether an answer about rows has every part the page shows. Parts that disagree with each other are another matter: such
+ * an answer is shown, and said to contradict itself.
+ */
+export function isRowEvaluation(value: unknown): value is RowAccessEvaluation {
+  if (!isObject(value) || value['format'] !== ROWS_FORMAT || !isCertainty(value)) {
+    return false;
+  }
+  const { question, layers, privileges, digests } = value;
+  return (
+    isObject(question) && question['domain'] === ROWS_DOMAIN && isText(question['source']) && isObject(question['subject']) && isObject(question['request']) &&
+    isObject(question['hypotheses']) && (question['hypotheses']['login'] === null || loginText(question['hypotheses']['login']) !== null) &&
+    isListOf(value['causes'], isCoded) && isListOf(value['limits'], isText) &&
+    isObject(layers) && isRowPart('L1')(layers['privileges']) && isRowPart('L2')(layers['rowSecurity']) && isRowPart('L3')(layers['login']) &&
+    Array.isArray(privileges) && privileges.length === 3 && privileges.every((p) => isRowPart('L1')(p) && isText(p['privilege']) && isRef(p['on'])) &&
+    PRIVILEGES.every((name, i) => privileges[i]['privilege'] === name) &&
+    isObject(digests) && isText(digests['question'])
+  );
+}
+
 const COUNTS = ['CONFIRMED', 'POTENTIAL', 'UNKNOWN', 'DENIED', 'NOT_EVALUATED'] as const;
 const LISTS = [['confirmed', 'CONFIRMED'], ['potential', 'POTENTIAL'], ['unknown', 'UNKNOWN']] as const;
-const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
+export const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
 
 /** A line whose certainty the format allows in its list: only a confirmed one on current evidence can be definitive. */
 const isLine = (list: string) => (value: unknown) =>
@@ -106,6 +160,58 @@ export function isInverseEvaluation(value: unknown): value is InverseAccessEvalu
   );
 }
 
+const isPart = (value: unknown) =>
+  isObject(value) && isText(value['reason']) && ['verbs', 'names', 'urls'].every((key) => isListOf(value[key], isText)) && (value['verbs'] as unknown[]).length > 0 &&
+  isListOf(value['resources'], (r) => isObject(r) && isText(r['apiGroup']) && isText(r['resource']));
+const isWay = (value: unknown) => isObject(value) && isText(value['kind']) && isText(value['name']) && isRef(value['subject']) && typeof value['usable'] === 'boolean';
+
+/** A rule that gives something has a way that is established and a certainty. One that nobody can tell about has neither a certainty nor silence about why. */
+const isReachLine = (within: unknown) => (value: unknown) =>
+  isObject(value) && (value['namespace'] === null || (isText(value['namespace']) && (within === null || value['namespace'] === within))) &&
+  isText(value['roleName']) && ['binding', 'role', 'rule'].every((key) => isRef(value[key])) &&
+  ['verbs', 'apiGroups', 'resources', 'names', 'urls'].every((key) => isListOf(value[key], isText)) && (value['verbs'] as unknown[]).length > 0 &&
+  ['notGranted', 'undecided', 'uncertain'].every((key) => isListOf(value[key], isPart)) &&
+  isListOf(value['reasons'], isCoded) && isListOf(value['ways'], isWay) && (value['ways'] as unknown[]).length > 0 &&
+  (value['outcome'] === 'CONFIRMED'
+    ? (value['ways'] as { usable: boolean }[]).some((w) => w.usable) &&
+      (value['currency'] === 'UNCERTAIN' || (value['currency'] === 'CONTEMPORARY' && (value['uncertain'] as unknown[]).length === 0))
+    : value['outcome'] === 'UNKNOWN' && value['currency'] === null && (value['reasons'] as unknown[]).length > 0);
+
+const REACH_COUNTS = ['CONFIRMED', 'UNKNOWN', 'WITHOUT_EFFECT', 'NOT_EVALUATED'] as const;
+
+/**
+ * Whether an answer about what an account reaches can be shown: it is about the account, the source and the namespace asked about,
+ * its numbers agree with its lists, and it does not call itself complete while it says what is missing.
+ */
+export function isReachEvaluation(value: unknown, asked: ReachQuestion): value is ReachEvaluation {
+  if (!isObject(value) || value['format'] !== 'access-reach-evaluation/1' || !isObject(value['question'])) {
+    return false;
+  }
+  const { question, counts, withoutEffectReasons, notEvaluated, lines, why, provenance, digests } = value;
+  const subject = question['subject'];
+  if (
+    !isObject(subject) || subject['kind'] !== 'user' || subject['name'] !== asked.subject.name || question['domain'] !== asked.domain ||
+    question['source'] !== asked.source || question['within'] !== asked.within ||
+    !isListOf(lines, isReachLine(asked.within)) || !isListOf(why, isCoded) || !isObject(notEvaluated) || typeof notEvaluated['onlyCounted'] !== 'boolean' ||
+    !isListOf(notEvaluated['bindings'], isRef) ||
+    !isListOf(notEvaluated['count'], (c) => isObject(c) && (c['namespace'] === null || isText(c['namespace'])) && isCount(c['bindings']) && c['bindings'] > 0)
+  ) {
+    return false;
+  }
+  const left = (notEvaluated['count'] as { bindings: number }[]).reduce((sum, c) => sum + c.bindings, 0);
+  const ofOutcome = (outcome: string) => (lines as { outcome: string }[]).filter((l) => l.outcome === outcome).length;
+  return (
+    isObject(counts) && Object.keys(counts).length === REACH_COUNTS.length && REACH_COUNTS.every((key) => isCount(counts[key])) &&
+    counts['CONFIRMED'] === ofOutcome('CONFIRMED') && counts['UNKNOWN'] === ofOutcome('UNKNOWN') && counts['NOT_EVALUATED'] === left &&
+    (notEvaluated['bindings'] as unknown[]).length === (notEvaluated['onlyCounted'] ? 0 : left) && !(notEvaluated['onlyCounted'] && left === 0) &&
+    (value['complete'] === true ? (why as unknown[]).length === 0 && left === 0 : value['complete'] === false && (why as unknown[]).length > 0) &&
+    typeof value['subjectObserved'] === 'boolean' && isObject(withoutEffectReasons) && Object.values(withoutEffectReasons).every(isCount) &&
+    isText(value['layer']) && isListOf(value['limits'], isText) && isObject(digests) && isText(digests['question']) &&
+    isObject(provenance) && ['evaluatedAt', 'configurationDigest', 'evaluator', 'evaluatorVersion'].every((key) => isText(provenance[key])) &&
+    ['epochs', 'domain', 'assumptions'].every((key) => isMap(provenance[key]))
+  );
+}
+
 export function isCapabilities(value: unknown): value is AccessCapabilities {
   return isObject(value) && value['format'] === 'access-capabilities/1' && Array.isArray(value['domains']);
 }
@@ -126,7 +232,7 @@ export function refusalOf(error: unknown): AccessRefusal | null {
 export type AccessProblem = 'question' | 'limit' | 'busy' | 'source' | 'failed' | 'unavailable' | 'other';
 
 /** The bounds of a load or of an evaluation (ADR-056 §3): a 422 that says nothing against the question. */
-const BOUNDS: ReadonlySet<string> = new Set(['work-limit', 'too-many-items', 'too-many-coverage-entries', 'time-limit', 'inverse-max-candidates', 'kubernetes-max-steps', 'kubernetes-max-accounts', 'postgresql-max-steps', 'postgresql-max-roles', 'directory-max-steps']);
+const BOUNDS: ReadonlySet<string> = new Set(['work-limit', 'too-many-items', 'too-many-items-use-source-to-narrow', 'too-many-rows-use-source-to-narrow', 'too-many-coverage-entries', 'time-limit', 'inverse-max-candidates', 'reach-max-lines', 'reach-max-values', 'steps-max-lines', 'kubernetes-max-steps', 'kubernetes-max-accounts', 'postgresql-max-steps', 'postgresql-max-roles', 'directory-max-steps']);
 /** The bounds of the evaluation that links people to accounts begin with this. */
 const isBound = (code: string) => BOUNDS.has(code) || code.startsWith('identity-');
 
@@ -163,8 +269,13 @@ const QUESTION_CODES: ReadonlySet<string> = new Set([
   'person-not-supported',
   'person-not-associated',
   'unknown-source',
+  'unknown-or-not-a-credential-source',
   'source-of-another-domain',
   'source-not-configured',
+  'inverse-not-supported',
+  'reach-not-supported',
+  'steps-not-supported',
+  'subject-not-supported',
 ]);
 
 export const ACCESS_PROBLEM_TEXT: Record<AccessProblem, { title: string; detail: string; retryable: boolean }> = {
@@ -204,9 +315,3 @@ export const ACCESS_PROBLEM_TEXT: Record<AccessProblem, { title: string; detail:
     retryable: true,
   },
 };
-
-/** The seconds of a Retry-After header, or null if there is none in that form. */
-export function retryAfterSeconds(error: unknown): number | null {
-  const value = error instanceof HttpErrorResponse ? error.headers.get('Retry-After') : null;
-  return value !== null && /^\d{1,5}$/.test(value) ? Number(value) : null;
-}

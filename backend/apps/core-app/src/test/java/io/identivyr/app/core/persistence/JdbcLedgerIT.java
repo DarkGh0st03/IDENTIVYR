@@ -13,16 +13,24 @@ import io.identivyr.evidence.LedgerEvent;
 import io.identivyr.evidence.LedgerEventDraft;
 import io.identivyr.evidence.LedgerHash;
 import io.identivyr.evidence.LedgerHead;
+import io.identivyr.evidence.LedgerSearch;
+import io.identivyr.evidence.LedgerStretch;
 import io.identivyr.evidence.LedgerUnavailableException;
 import io.identivyr.evidence.RecordClass;
+import io.identivyr.testsupport.CommandOutput;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
+import java.sql.Connection;
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.stream.LongStream;
+import javax.sql.DataSource;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -95,6 +103,36 @@ class JdbcLedgerIT {
         IntegrityReport report = verify(null);
         assertThat(report.verified()).isTrue();
         assertThat(report.eventCount()).isEqualTo(5);
+    }
+
+    @Test
+    @DisplayName("A search sees one picture: an event added after it read the end is not in it, and does not look like a broken end")
+    void aSearchSeesOnePicture() {
+        append(3);
+        List<LedgerEvent> added = new ArrayList<>();
+        DataSource adding = proxy(DataSource.class, (method, arguments) -> {
+            Object result = method.invoke(POOL, arguments);
+            return !(result instanceof Connection c) ? result : proxy(Connection.class, (m, a) -> {
+                if (m.getName().equals("prepareStatement") && a[0].toString().contains("max(sequence)")) { // the head was read
+                    added.add(LEDGER.append(LedgerTestEvents.draft(4)));
+                }
+                return m.invoke(c, a);
+            });
+        });
+        LedgerStretch found = new JdbcLedger(adding).search(0, 100, 10,
+                new LedgerSearch(RecordClass.AUDIT, null, null, null, null, null, List.of(), null, null, null));
+        assertThat(added).hasSize(1);
+        assertThat(found.lastSequence()).isEqualTo(3);
+        assertThat(found.through()).isEqualTo(3);
+        assertThat(found.events()).extracting(LedgerEvent::sequence).containsExactly(1L, 2L, 3L);
+    }
+
+    private interface Call {
+        Object on(Method method, Object[] arguments) throws Exception;
+    }
+
+    private static <T> T proxy(Class<T> type, Call call) {
+        return type.cast(Proxy.newProxyInstance(JdbcLedgerIT.class.getClassLoader(), new Class<?>[] {type}, (p, m, a) -> call.on(m, a)));
     }
 
     @Test
@@ -203,16 +241,23 @@ class JdbcLedgerIT {
     @DisplayName("The verify-ledger command: 0 verified, 1 changed, 2 not read")
     void theCommand() {
         append(3);
-        assertThat(command(DB.jdbcUrl())).isZero();
+        CommandOutput verified = command(DB.jdbcUrl());
+        assertThat(verified.status()).isZero();
+        assertThat(verified.event()).containsEntry("event.action", "verify-ledger").containsEntry("identivyr.outcome", "VERIFIED");
+        assertThat(verified.counts()).isEqualTo(Map.of("events", 3L, "findings", 0L));
         DB.superuser("SET session_replication_role = replica; UPDATE identivyr.ledger_event SET payload = '{\"n\":999}' WHERE sequence = 2");
-        assertThat(command(DB.jdbcUrl())).isOne();
-        assertThat(command("jdbc:postgresql://127.0.0.1:1/none")).isEqualTo(2);
+        CommandOutput changed = command(DB.jdbcUrl());
+        assertThat(changed.status()).isOne();
+        assertThat(changed.counts().get("findings")).isPositive();
+        CommandOutput unread = command("jdbc:postgresql://127.0.0.1:1/none");
+        assertThat(unread.status()).isEqualTo(2);
+        assertThat(unread.get("event.reason")).isEqualTo("database-unavailable");
     }
 
-    private static int command(String url) {
-        return LedgerVerification.run(new String[] {"--spring.datasource.url=" + url, "--spring.datasource.username=identivyr_app",
+    private static CommandOutput command(String url) {
+        return CommandOutput.capture(() -> LedgerVerification.run(new String[] {"--spring.datasource.url=" + url, "--spring.datasource.username=identivyr_app",
                 "--spring.datasource.password=" + DB.appPassword(),
-                "--spring.datasource.hikari.data-source-properties.sslrootcert=" + PlatformTestDatabase.CERTIFICATE.file()});
+                "--spring.datasource.hikari.data-source-properties.sslrootcert=" + PlatformTestDatabase.CERTIFICATE.file()}));
     }
 
     @Test

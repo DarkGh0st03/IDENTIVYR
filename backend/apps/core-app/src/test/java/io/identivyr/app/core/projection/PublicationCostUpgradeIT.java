@@ -162,7 +162,7 @@ class PublicationCostUpgradeIT {
                     + " {identivyr_owner=X/identivyr_owner} ");
 
             // The run opened before the upgrade is completed after it, by the runtime role; then the next one.
-            assertThat(db.migrate().migrationsExecuted).isEqualTo(3); // the current code needs V8, and V9 and V10 follow it
+            assertThat(db.migrate().migrationsExecuted).isEqualTo(9); // the current code needs V8, and V9, V10, V12, V13, V14, V15, V16 and V17 follow it
             assertThat(projection(lab)).isEqualTo(projection);
             assertThat(open.complete(lab.store).status()).isEqualTo("PUBLISHED");
             assertThat(open.complete(lab.store).duplicate()).isTrue();

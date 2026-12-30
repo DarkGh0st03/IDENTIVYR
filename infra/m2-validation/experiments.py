@@ -5,6 +5,8 @@
   experiments.py run OUT [--scale full|reduced] [--only NAME,...]  one after the other, then the report; again: only what is missing
   experiments.py report OUT                                        results.json and report.md, from the raw results alone
 
+Each takes --set v1.0 (the default) or --set scale: one operation after the other at Small, Medium and Large (docs/architecture.md, Large sources).
+
 Every measurement has a script of its own, which this command starts and does not replace. OUT/NAME/N is its attempt number N: run.json says
 on which code, machine and versions, with which seed and parameters, when, and how it ended; raw/ and log.txt are what it left, each file with
 its SHA-256. Nothing is ever deleted there: a failed attempt stays, and the report counts it.
@@ -22,6 +24,7 @@ import fcntl
 import hashlib
 import importlib.util
 import json
+import math
 import os
 import pathlib
 import platform
@@ -229,10 +232,97 @@ def measures():
     return out
 
 
+def publications(log):
+    """Seconds from the receipt of a run to its publication, by the operation that delivered it, from the core's own log. What the database gives (closed_at) is of
+    before the commit, and a commit at Large takes minutes. A run may be published after the client gave up, while the next operation goes on."""
+    out, began = {}, []
+    for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
+        if m := re.fullmatch(r"SCALE (.*) (20\d\d-\S+)", line):
+            began.append((moment(m[2]), m[1]))
+        elif (m := re.search(r"PUBLISHED by attempt \d+ in \d+ ms, (\d+) ms after its receipt", line)) and (at := re.search(r'"@timestamp":"([^"]+)"', line)):
+            received = moment(at[1]) - int(m[1]) / 1000
+            # The core says it an instant after it took the time.
+            if name := next((n for start, n in reversed(began) if start <= received + 0.001), None):
+                out.setdefault(name, []).append(int(m[1]) / 1000)
+    return out
+
+
+def moment(text):
+    """Java writes nanoseconds."""
+    return datetime.datetime.fromisoformat(re.sub(r"(\.\d{6})\d+", r"\1", text).replace("Z", "+00:00")).timestamp()
+
+
+def nearest(values):
+    """Median, 95% and most, by nearest rank."""
+    v = sorted(values)
+    return [v[math.ceil(q * len(v)) - 1] for q in (0.5, 0.95, 1)]
+
+
+def read_scale(raw):
+    """What finished, what was refused and by which limit. A threshold that is not reached is a result, and it is said."""
+    left = json.loads((raw / "scale.json").read_text(encoding="utf-8"))
+    if left["wrong"]:
+        raise ValueError(f"wrong: {left['wrong'][:3]}")
+    if not all(o["outcomes"] for o in left["operations"]):
+        raise ValueError("an operation without an outcome")
+    if not left["operations"]:
+        return []
+    size = f"{left['namespaces']} x {left['accounts']} accounts, {left['employees'] + left['users']} people and users"
+    ended, times, memory = [], [], []
+    published = publications(raw.parent / "log.txt")
+    for o in left["operations"]:
+        # The field of the measurement is the time until closed_at. The threshold is for the whole publication.
+        if "publication" in o["times"]:
+            o["times"]["publication without its commit"] = o["times"].pop("publication")
+        if mine := published.get(o["operation"]):
+            p50, p95, most = nearest(mine)
+            o["times"]["publication"] = {"n": len(mine), "p50": p50, "p95": p95, "max": most}
+        name, threshold = o["operation"], next((t for start, t in THRESHOLDS if o["operation"].startswith(start)), None)
+        refused = {k: v for k, v in o["outcomes"].items() if k.startswith(("refused", "no answer", "not published"))}
+        ended += [(name, k, v) for k, v in o["outcomes"].items()]
+        for what, t in o["times"].items():
+            reached = "-"
+            if threshold and what == threshold[0]:
+                reached = f"{'yes' if t['p95'] <= threshold[1] and not refused else 'NO'}: {threshold[1]} s"
+            times.append((name, what, t["n"], t["p50"], t["p95"], t["max"], reached))
+        if threshold and threshold[0] not in o["times"]:
+            times.append((name, threshold[0], 0, "-", "-", "-", f"NO: none finished, {threshold[1]} s"))
+        memory.append((name, o["heapPeakMiB"], o["heapMostAfterCollectionMiB"], o["databaseMemoryMiB"]))
+    whole = [("Resident memory of the core and the client, most, MiB", left["residentMostMiB"]), ("Limit of the heap, MiB", left["maxHeapMiB"]), ("Database at the end, MiB", left["databaseMiB"]),
+             *((f"The database logged: {k}", v) for k, v in left["databaseErrors"].items())]
+    return [table(f"{size}: how each operation ended", ("Operation", "Outcome", "Times"), ended),
+            table(f"{size}: seconds", ("Operation", "What", "Number", "Median", "95%", "Most", "95% within the threshold"), times),
+            table(f"{size}: memory in MiB", ("Operation", "Heap in use, most", "Heap after a collection, most", "PostgreSQL without the cache of files, most"), memory), table(f"{size}: in all", ("What", "Value"), whole)]
+
+
+# Written elsewhere before: NFR-004, the limit of one evaluation of the identities, and how long the read plane waits for a publication.
+THRESHOLDS = (("access:", ("one question", 2)), ("correlation", ("one evaluation", 30)), ("cluster:", ("publication", 600)), ("employees:", ("publication", 600)), ("directory:", ("publication", 600)))
+
+
+REDUCED = {"namespaces": 4, "accounts": 52, "employees": 500, "later": 1, "reads": 1, "identities": 2, "forward": 2, "inverse": 2}
+
+
+def scale():
+    """The protocol of docs/architecture.md, Large sources. Not of v1.0: these change neither the number nor the outcome of measures()."""
+    def one(name, title, **p):
+        return java(name, title, "ScaleIT", "512m", {f"identivyr.scale.{k}": str(v).lower() for k, v in p.items()},
+                    {f"identivyr.scale.{k}": str(min(p[k], most)) for k, most in REDUCED.items() if k in p}, read_scale, 20261224, own=True)
+    sizes = (("small", 4, 52, 500, 10, 3), ("medium", 20, 102, 5000, 10, 3), ("large", 40, 510, 50000, 6, 1))
+    out = [one(f"scale-{size}{again}", f"{size.capitalize()}, every operation{said}", namespaces=n, accounts=a, employees=e, later=later, reads=reads, identities=20, forward=40, inverse=20,
+               wide=size == "large") for again, said in (("", ""), ("-again", ", the same again")) for size, n, a, e, later, reads in sizes]
+    out += [one(f"scale-forward-{n}", f"One forward question about {n} namespaces of 102 accounts", namespaces=n, accounts=102, forward=40) for n in (26, 25)]
+    out += [one(f"scale-inverse-{n}", f"One inverse question about {n} namespaces of 102 accounts", namespaces=n, accounts=102, inverse=20) for n in (10, 9, 8)]
+    # Four employees and six users in ten.
+    return out + [one(f"scale-identities-{n}", f"Correlation of {n:,} employees and users", namespaces=1, accounts=2, employees=n * 2 // 5, identities=20) for n in (100000, 75000, 50000, 25000)]
+
+
+SETS = {"v1.0": measures, "scale": scale}
+
+
 EXCLUDED = (
     ("tools/e01/measure-baseline.sh (E-01)", "its protocol is about the reference computer; on another machine its numbers are not that result"),
     ("infra/remediation-gate (SG-2)", "a security gate: it passes or does not, and measures nothing"),
-    ("infra/kubernetes-lab/volume.py", "runs on Windows only, with the Kind cluster of the workstation"),
+    ("infra/kubernetes-lab/volume.py", "needs a cluster: Kind, or the API server of apiserver-lab.sh"),
     ("IdentityInventoryContractIT", "needs a dataset that the laboratory of the admin plane exports; checks a contract"),
     ("ProjectionPlanIT, AsynchronousCompletionUpgradeIT, PublicationCostUpgradeIT", "tests; their optional timings leave no result, only a line in the log"),
     ("Latency of two commits, alternating (results/forward.json)", "compares two commits; every result here is of one"),
@@ -535,7 +625,9 @@ def run_java(test, own, work, raw, options):
     home = pathlib.Path(os.environ["JAVA_HOME"]) / "bin"
     subprocess.run(["./mvnw", "-q", "-DskipTests", "-pl", "apps/core-app,apps/read-plane-app", "-am", "test-compile", "dependency:build-classpath", "-Dmdep.outputFile=target/classpath.txt",
                     "-Dmdep.includeScope=test"], cwd=backend, check=True)
-    path = [str(core / "test-classes"), str(core / "classes"), *(core / "classpath.txt").read_text().strip().split(os.pathsep)]
+    # Without the comparison of the answers with the description of the API: it is for the tests, and its time would be measured too.
+    shutil.copytree(core / "test-classes", work / "tests", ignore=lambda d, names: {"spring.factories"} & set(names))
+    path = [str(work / "tests"), str(core / "classes"), *(core / "classpath.txt").read_text().strip().split(os.pathsep)]
     engine = pathlib.Path(next(p for p in path if "junit-platform-engine" in p))
     launcher = engine.parents[2] / "junit-platform-launcher" / engine.parent.name / f"junit-platform-launcher-{engine.parent.name}.jar"
     if not launcher.exists():
@@ -543,7 +635,7 @@ def run_java(test, own, work, raw, options):
     path.append(str(launcher))
     for d in ("classes", "target", "tmp"):
         (work / d).mkdir()
-    sources = [HERE / "load/RunMeasure.java", *([HERE / f"load/{test}.java"] if own else [])]
+    sources = [HERE / "load/RunMeasure.java", *(sorted((HERE / "load").glob(f"{test}*.java")) if own else [])]
     subprocess.run([str(home / "javac"), "-proc:none", "-parameters", "-cp", os.pathsep.join(path), "-d", str(work / "classes"), *map(str, sources)], check=True)
     r = subprocess.run([str(home / "java"), *options, f"-Djava.io.tmpdir={work / 'tmp'}", "-cp", os.pathsep.join([*path, str(work / "classes")]), "RunMeasure",
                         f"io.identivyr.app.core.projection.{test}"], cwd=work)
@@ -555,12 +647,15 @@ def run_java(test, own, work, raw, options):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     s = p.add_subparsers(dest="command", required=True)
-    s.add_parser("list")
+    l = s.add_parser("list")
     r = s.add_parser("run")
     r.add_argument("out", type=pathlib.Path)
     r.add_argument("--scale", choices=("full", "reduced"), default="full")
     r.add_argument("--only", default="")
-    s.add_parser("report").add_argument("out", type=pathlib.Path)
+    t = s.add_parser("report")
+    t.add_argument("out", type=pathlib.Path)
+    for command in (l, r, t):
+        command.add_argument("--set", choices=SETS, default="v1.0")
     j = s.add_parser("java")  # used by run
     j.add_argument("test")
     j.add_argument("--own", action="store_true")
@@ -570,7 +665,7 @@ def main():
     a = p.parse_args()
     if a.command == "java":
         return run_java(a.test, a.own, a.work, a.raw, a.options)
-    listed = measures()
+    listed = SETS[a.set]()
     if a.command == "list":
         for m in listed:
             print(f"{m.name}\n    {m.title}\n    full: {m.parameters['full']}\n    reduced: {m.parameters['reduced']}")

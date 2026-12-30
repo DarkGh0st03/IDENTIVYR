@@ -1,0 +1,6 @@
+{
+  "format" : "access-refusal/1",
+  "code" : "inverse-not-supported",
+  "why" : "who can reach the rows of a relation is not evaluated: ask about one role, or in the domain postgresql-privileges who has a privilege on the relation",
+  "meaning" : "no answer about access: this is neither DENIED nor UNKNOWN"
+}

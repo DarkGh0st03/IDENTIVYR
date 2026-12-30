@@ -14,6 +14,7 @@
   closed     it may not list the children of one organizational unit, nor read the primary group of one account
   hide GROUP, show GROUP   the same as hidden and shown, for any group of the domain
   remove GROUP SAM         takes a direct member out of a group
+  number SAM NUMBER        writes the number of an employee into an account
   dump       prints, for the whole domain, the stored memberships and what the server puts into tokenGroups
 
 Prints JSON for dump, one line otherwise. Nothing here is read by discovery or by the evaluator.
@@ -210,6 +211,10 @@ def main(step, *names):
     elif step == "remove":
         modify(named(names[0]), "delete", "member", named(names[1]))
         print(f"ok: {names[1]} is no longer a direct member of {names[0]}")
+    elif step == "number":
+        for attribute in ("employeeID", "employeeNumber"):
+            modify(named(names[0]), "replace", attribute, names[1])
+        print(f"ok: {names[0]} has the number of an employee")
     elif step == "dump":
         dump()
     else:

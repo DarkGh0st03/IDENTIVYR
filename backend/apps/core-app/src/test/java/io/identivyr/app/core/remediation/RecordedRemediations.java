@@ -2,6 +2,7 @@ package io.identivyr.app.core.remediation;
 
 import io.identivyr.app.core.access.SourceLoader;
 import io.identivyr.app.core.persistence.JdbcLedger;
+import io.identivyr.app.core.persistence.LedgerComparisons;
 import io.identivyr.app.core.remediation.RemediationProperties.Source;
 import io.identivyr.evidence.Actor;
 import io.identivyr.evidence.LedgerEventDraft;
@@ -27,7 +28,7 @@ public final class RecordedRemediations {
         JdbcLedger ledger = new JdbcLedger(dataSource);
         this.service = new RemediationService(new RemediationProperties(false, null, null,
                 List.of(new Source(source, "spiffe://identivyr.lab/executor/kubernetes", false)), null, null, null, null, null),
-                new JdbcRemediationStore(dataSource, ledger), ledger, new ClusterObservation(projection), authority,
+                new JdbcRemediationStore(dataSource, ledger), ledger, new LedgerComparisons(dataSource, clock), new ClusterObservation(projection), authority,
                 new ResidualAccess(new SourceLoader(projection, new SourceLoader.Bounds(1, 1000, 100, 100, Duration.ofSeconds(30)))), clock);
     }
 

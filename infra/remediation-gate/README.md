@@ -14,7 +14,7 @@ export IDV_KIND=... IDV_KUBECTL=...     # the binaries pinned in ../kubernetes-l
 
 | File | What it is |
 | --- | --- |
-| `cases.json` | The catalogue: who attacks, how, expected result, invariants, component needed, status |
+| `cases.json` | The catalogue: who attacks, how, expected result, invariants, component needed, status. One case of the project is not published, so the numbers have a gap |
 | `audit-policy.yaml` | What the cluster records: user, verb, UID, preconditions and answer of each deletion |
 | `gate/invariants.py` | The five invariants, checked on a trace. Knows nothing of how a component works |
 | `gate/hostile.py`, `gate/contracts.py`, `contract/` | Documents and grants made in Python, valid and altered, against the merged Java classes |
@@ -29,9 +29,13 @@ export IDV_KIND=... IDV_KUBECTL=...     # the binaries pinned in ../kubernetes-l
 | `gate/recovery.py` | The real authority and executor with databases restored from older copies (H-1) |
 | `gate/identity.py` | What the real executor brings besides its program: its identity and admission policy, and its database searched and without disk space |
 | `verification.sh`, `gate/verification.py` | The cases V, C and E on the real core, access verifier and read plane, with everything else real too |
-| `gate/verification_faults.py` | Deliberate faults in a copy of the core and of the verifier, which the cases V and C06 must detect |
+| `gate/verification_faults.py` | Deliberate faults in a copy of the core and of the verifier, which the cases V, C06, C11, C13 and L07 must detect |
 | `gate/sessions.py` | Requests from nobody, and the sessions that they leave in a server's memory (A30, C06) |
 | `gate/ledger.py` | The core's ledger rewritten or cut by whoever administers its database (L) |
+| `gate/separation.py` | Roles that change, the reader of Keycloak's events, findings without a correction, the core's database role, comparisons under attack (B08, C09 to C11, C13, L06, L07) |
+| `gate/discovery.py` | The stolen token of the discovery, what it asks and what is kept of the workloads (B06, B07, C08, S03) |
+| `gate/flood.py` | Somebody who asks without end, in a process of its own (A32, C13) |
+| `gate/midpoint.py` | The stolen password of midPoint's reader (B10) |
 | `revision.sh` | Prints the commit that a run is about, as its first line |
 | `gate/credentials.py` | Every database credential tried on every database (B04) |
 | `gate/model.py` | Exhaustive model of crashes and lost answers. Checks the design, not the product |

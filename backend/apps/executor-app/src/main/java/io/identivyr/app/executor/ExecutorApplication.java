@@ -23,7 +23,7 @@ public class ExecutorApplication {
                 case "migrate" -> ExecutorCommands.migrate(System.getenv(), System.out, System.err);
                 default -> {
                     System.err.println("unknown command; use execute, abandon or migrate");
-                    yield ExecutorCommands.CONFIGURATION_ERROR;
+                    yield ExecutorCommands.unknown(System.err);
                 }
             });
         }

@@ -11,7 +11,7 @@ import { IdentityInventoryDocument } from './identity.models';
  * clears it: the request is withdrawn and the resource returns to idle, so no data outlives the
  * session. A 401 or 403 answered to ANY request of the console clears it too (ApiAccess): what was loaded
  * before the refusal is not shown afterwards, and the refusal is shown instead (error), with no new request
- * until the administrator asks.
+ * until the administrator asks, or, after a 403, opens another page.
  *
  * Not a cache with expiry: one evaluation, shown with its evaluation time, until reloaded.
  */
@@ -22,7 +22,7 @@ export class InventoryStore {
   private readonly requested = signal(false);
 
   readonly inventory = httpResource<IdentityInventoryDocument>(() =>
-    this.auth.signedIn() && this.requested() ? IDENTITY_INVENTORY_URL : undefined,
+    this.auth.signedIn() && this.requested() && this.access.refusal() === null ? IDENTITY_INVENTORY_URL : undefined,
   );
 
   /** The listing's own error, or the API's latest refusal of the session (which withdrew the listing). */
@@ -42,11 +42,9 @@ export class InventoryStore {
     });
   }
 
-  /** Loads the listing if it has not been requested in this session. */
+  /** Loads the listing if it has not been requested in this session; while a refusal stands, when it no longer does. */
   ensureLoaded(): void {
-    if (!this.requested() && this.access.refusal() === null) {
-      this.requested.set(true);
-    }
+    this.requested.set(true);
   }
 
   /** A new evaluation, on the administrator's request only. */

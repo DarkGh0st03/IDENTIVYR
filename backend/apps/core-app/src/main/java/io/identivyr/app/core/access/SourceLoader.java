@@ -1,5 +1,7 @@
 package io.identivyr.app.core.access;
 
+import io.identivyr.access.ItemTypes;
+import io.identivyr.access.Reads;
 import io.identivyr.observation.projection.CurrentStateProjection;
 import io.identivyr.observation.projection.CurrentStateProjection.ObjectKey;
 import io.identivyr.observation.projection.CurrentStateProjection.ProjectionSession;
@@ -20,6 +22,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.SortedSet;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.function.BiFunction;
@@ -27,6 +30,7 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.LongSupplier;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 import java.util.function.ToIntFunction;
 
 /**
@@ -37,7 +41,7 @@ import java.util.function.ToIntFunction;
  * interpretation of an item. Its answers cannot be confused with each other:
  *
  * <ul>
- *   <li>{@link Loaded}: every item of every requested source. {@link SourceFacts#summary()} describes its
+ *   <li>{@link Loaded}: every item of every requested source, or of the types that were asked for. {@link SourceFacts#summary()} describes its
  *       coverage for a report and proves no absence;
  *   <li>{@link Refused}: a source the projection does not know, or a bound that was exceeded. It carries no
  *       data. It is about the request, never about access: it must not become an UNKNOWN answer;
@@ -65,7 +69,7 @@ public final class SourceLoader {
     public sealed interface Load permits Loaded, Refused {
     }
 
-    /** The requested sources, whole, from one snapshot at one evaluation time. */
+    /** The requested sources, from one snapshot at one evaluation time. */
     public record Loaded(EvaluationContext context, Map<String, SourceFacts> sources) implements Load {
 
         public Loaded {
@@ -116,18 +120,61 @@ public final class SourceLoader {
         ENTRIES_NOT_ALL_READ
     }
 
-    /** One source as the projection gives it, in the projection's order. */
+    /**
+     * One source as the projection gives it, in the projection's order.
+     *
+     * @param only the types whose items were read, if not every type was: then nothing can be said about the items of another
+     *     one. The coverage is always whole
+     * @param reader what took the items, if the evaluator gave one: then they are not in the lists, which cannot be asked for
+     */
     public record SourceFacts(SourceState state, List<ObjectState> objects, List<RelationshipState> relationships,
-            List<CoverageEntryState> coverage) {
+            List<CoverageEntryState> coverage, Optional<ItemTypes> only, Optional<Reads.Reader> reader) {
 
         public SourceFacts {
             Objects.requireNonNull(state, "state");
             objects = List.copyOf(objects);
             relationships = List.copyOf(relationships);
             coverage = List.copyOf(coverage);
+            Objects.requireNonNull(only, "only");
+            Objects.requireNonNull(reader, "reader");
         }
 
+        @Override
+        public List<ObjectState> objects() {
+            return kept(objects);
+        }
+
+        @Override
+        public List<RelationshipState> relationships() {
+            return kept(relationships);
+        }
+
+        private <T> List<T> kept(List<T> items) {
+            if (reader.isPresent()) {
+                throw new IllegalStateException("the items were given to the reader of the evaluator, and not kept");
+            }
+            return items;
+        }
+
+        /** These facts, for an evaluator that reads {@code needed}. Without one of its types it would take what was not read for absent. */
+        public SourceFacts with(ItemTypes needed) {
+            if (only.isPresent() && !only.get().covers(needed)) {
+                throw new IllegalStateException("the evaluator reads types that were not loaded");
+            }
+            return this;
+        }
+
+        /** These facts, for an evaluator that can look at any type. */
+        public SourceFacts whole() {
+            if (only.isPresent()) {
+                throw new IllegalStateException("the evaluator reads the whole source, and only some types were loaded");
+            }
+            return this;
+        }
+
+        /** @throws IllegalStateException if only some types were read: whether the source has items is then not known */
         public CoverageSummary summary() {
+            whole();
             List<CoverageEntryState> configured = coverage.stream().filter(CoverageEntryState::inConfiguredScope).toList();
             if (configured.isEmpty()
                     || !configured.stream().allMatch(e -> e.latestResult() == EntryResult.COMPLETE_ELIGIBLE)) {
@@ -147,20 +194,12 @@ public final class SourceLoader {
     }
 
     /** What is read of the items of a source: every type, or only the named ones. Its coverage is always read whole. */
-    public record Selection(Optional<Types> only) {
-
-        /** The types to read; the others are neither read whole nor counted. */
-        public record Types(Set<String> objects, Set<String> relationships) {
-            public Types {
-                objects = Collections.unmodifiableSet(new TreeSet<>(objects));
-                relationships = Collections.unmodifiableSet(new TreeSet<>(relationships));
-            }
-        }
+    public record Selection(Optional<ItemTypes> only) {
 
         public static final Selection EVERYTHING = new Selection(Optional.empty());
 
         public static Selection only(Set<String> objects, Set<String> relationships) {
-            return new Selection(Optional.of(new Types(objects, relationships)));
+            return new Selection(Optional.of(ItemTypes.of(objects, relationships)));
         }
     }
 
@@ -213,6 +252,37 @@ public final class SourceLoader {
     }
 
     /**
+     * Loads {@code sources} and of each only the types that {@code reads} gives for it, or all of it where that gives none. The
+     * coverage is read whole. The bounds count what is read, so a source can be within them for one question and not for another.
+     */
+    public Load loadOnly(Collection<String> sources, Function<SourceState, Optional<Reads>> reads) {
+        return loadOnly(sources, reads, session -> { });
+    }
+
+    /**
+     * Loads {@code sources} whole, and of the others only the objects of one type, without any relationship: for a reader
+     * that needs nothing else of a large source. The bounds count what is kept.
+     *
+     * @param onlyType the object type to read, by source; none of them is also in {@code sources}
+     */
+    public Load load(Collection<String> sources, Map<String, String> onlyType) {
+        Map<String, Selection> selected = everything(sources);
+        onlyType.forEach((source, type) -> {
+            if (selected.put(source, Selection.only(Set.of(type), Set.of())) != null) {
+                throw new IllegalArgumentException("a source is loaded whole or in part, not both");
+            }
+        });
+        return load(selected, session -> { });
+    }
+
+    /** Loads of each source only the objects of some types, without any relationship. The bounds count what is kept. */
+    public Load loadTypes(Map<String, SortedSet<String>> types) {
+        Map<String, Selection> selected = new TreeMap<>();
+        types.forEach((source, only) -> selected.put(source, Selection.only(only, Set.of())));
+        return load(selected, session -> { });
+    }
+
+    /**
      * Loads what stays within the bounds. If everything does, the answer is that of {@link #load}. If not, every source is
      * counted, and the largest ones are left out, one after the other, until the rest stays within the bounds: first by their
      * coverage entries, then by their items. Of two sources of the same size the one whose key comes first is left out. So
@@ -251,7 +321,7 @@ public final class SourceLoader {
             long start = nanoTime.getAsLong();
             int items = 0;
             try {
-                items = read(session, source, selection, bounds.maxItems(), start, null, null);
+                items = read(session, source, selection.only(), bounds.maxItems(), start, o -> { }, r -> { });
             } catch (Stop stop) {
                 if (stop.refused.reason() == Refusal.TIME_LIMIT) {
                     out.put(source, Refusal.TIME_LIMIT);
@@ -270,8 +340,8 @@ public final class SourceLoader {
                 List<RelationshipState> relationships = new ArrayList<>();
                 try {
                     // The time that counting took is of the same source.
-                    read(session, source, sources.get(source), bounds.maxItems(), nanoTime.getAsLong() - m.nanos(), objects, relationships);
-                    loaded.put(source, new SourceFacts(m.state(), objects, relationships, m.coverage()));
+                    read(session, source, sources.get(source).only(), bounds.maxItems(), nanoTime.getAsLong() - m.nanos(), objects::add, relationships::add);
+                    loaded.put(source, new SourceFacts(m.state(), objects, relationships, m.coverage(), sources.get(source).only(), Optional.empty()));
                 } catch (Stop stop) {
                     out.put(source, stop.refused.reason());
                 }
@@ -317,7 +387,22 @@ public final class SourceLoader {
     }
 
     private Load load(Map<String, Selection> sources, Consumer<ProjectionSession> alongside) {
-        Map<String, Selection> keys = new TreeMap<>(sources);
+        return load(sources.keySet(), s -> new Reading(sources.get(s.source()).only(), Optional.empty()), alongside);
+    }
+
+    Load loadOnly(Collection<String> sources, Function<SourceState, Optional<Reads>> reads, Consumer<ProjectionSession> alongside) {
+        return load(sources, s -> {
+            Optional<Reads> read = reads.apply(s);
+            return new Reading(read.map(Reads::types), read.flatMap(Reads::reader).map(Supplier::get));
+        }, alongside);
+    }
+
+    /** What is read of one source: everything, or some types; and who takes the items, if they are not kept. */
+    private record Reading(Optional<ItemTypes> only, Optional<Reads.Reader> reader) {
+    }
+
+    private Load load(Collection<String> sources, Function<SourceState, Reading> readings, Consumer<ProjectionSession> alongside) {
+        Set<String> keys = new TreeSet<>(sources);
         if (keys.isEmpty()) {
             throw new IllegalArgumentException("a load names at least one source");
         }
@@ -326,7 +411,7 @@ public final class SourceLoader {
         }
         long start = nanoTime.getAsLong();
         try {
-            Loaded loaded = projection.read(session -> load(session, keys, start, alongside));
+            Loaded loaded = projection.read(session -> load(session, keys, readings, start, alongside));
             checkTime(null, start);
             return loaded;
         } catch (Stop stop) {
@@ -334,10 +419,11 @@ public final class SourceLoader {
         }
     }
 
-    private Loaded load(ProjectionSession session, Map<String, Selection> keys, long start, Consumer<ProjectionSession> alongside) {
+    private Loaded load(ProjectionSession session, Set<String> keys, Function<SourceState, Reading> readings, long start,
+            Consumer<ProjectionSession> alongside) {
         // Every source is looked up first: an unknown one is refused before any item is read.
         Map<String, SourceState> states = new TreeMap<>();
-        for (String key : keys.keySet()) {
+        for (String key : keys) {
             Optional<SourceState> state = session.source(key);
             // Before the time: a refusal for the time is about a source that exists.
             states.put(key, state.orElseThrow(() -> refuse(Refusal.UNKNOWN_SOURCE, key)));
@@ -350,46 +436,50 @@ public final class SourceLoader {
         int coverageLeft = bounds.maxCoverageEntries();
         for (Map.Entry<String, SourceState> e : states.entrySet()) {
             String key = e.getKey();
+            Reading reading = readings.apply(e.getValue());
             List<ObjectState> objects = new ArrayList<>();
             List<RelationshipState> relationships = new ArrayList<>();
-            left -= read(session, key, keys.get(key), left, start, objects, relationships);
+            left -= read(session, key, reading.only(), left, start,
+                    reading.reader().<Consumer<ObjectState>>map(r -> r::object).orElse(objects::add),
+                    reading.reader().<Consumer<RelationshipState>>map(r -> r::relationship).orElse(relationships::add));
             List<CoverageEntryState> coverage = session.coverage(key);
             checkTime(key, start);
             coverageLeft -= coverage.size();
             if (coverageLeft < 0) {
                 throw refuse(Refusal.TOO_MANY_COVERAGE_ENTRIES, key);
             }
-            result.put(key, new SourceFacts(e.getValue(), objects, relationships, coverage));
+            result.put(key, new SourceFacts(e.getValue(), objects, relationships, coverage, reading.only(), reading.reader()));
         }
         return new Loaded(session.context(), result);
     }
 
     /**
-     * Reads the selected items of a source.
+     * Reads the items of a source, of every type or of some.
      *
-     * @param objects where to keep them; null, as {@code relationships}, to count only
+     * @param objects takes the objects one by one, as {@code relationships} the relationships
      * @return how many there are, at most {@code left}
      */
-    private int read(ProjectionSession session, String source, Selection selection, int left, long start, List<ObjectState> objects,
-            List<RelationshipState> relationships) {
+    private int read(ProjectionSession session, String source, Optional<ItemTypes> only, int left, long start, Consumer<ObjectState> objects,
+            Consumer<RelationshipState> relationships) {
         int count = 0;
-        // A null type is every type. The order is by type and then by identifier, and no identifier comes before the empty one.
-        for (String type : types(selection, Selection.Types::objects)) {
-            count += this.<ObjectState, ObjectKey>drain(source, left - count, start, Optional.ofNullable(type).map(t -> new ObjectKey(t, "")),
-                    o -> type == null || o.type().equals(type), (after, limit) -> session.objects(source, after, limit),
+        // The order is by type and then by identifier, and no identifier comes before the empty one.
+        for (Optional<String> type : types(only.map(ItemTypes::objects))) {
+            count += this.<ObjectState, ObjectKey>drain(source, left - count, start, type.map(t -> new ObjectKey(t, "")),
+                    o -> type.isEmpty() || o.type().equals(type.get()), (after, limit) -> session.objects(source, after, limit),
                     o -> new ObjectKey(o.type(), o.nativeId()), objects);
         }
-        for (String type : types(selection, Selection.Types::relationships)) {
+        for (Optional<String> type : types(only.map(ItemTypes::relationships))) {
             count += this.<RelationshipState, RelationshipKey>drain(source, left - count, start,
-                    Optional.ofNullable(type).map(t -> new RelationshipKey(t, "", "", "", "")), r -> type == null || r.type().equals(type),
+                    type.map(t -> new RelationshipKey(t, "", "", "", "")), r -> type.isEmpty() || r.type().equals(type.get()),
                     (after, limit) -> session.relationships(source, after, limit),
                     r -> new RelationshipKey(r.type(), r.from().type(), r.from().nativeId(), r.to().type(), r.to().nativeId()), relationships);
         }
         return count;
     }
 
-    private static Collection<String> types(Selection selection, Function<Selection.Types, Set<String>> of) {
-        return selection.only().map(only -> (Collection<String>) of.apply(only)).orElseGet(() -> Collections.singletonList(null));
+    /** Each type to read by itself, or once everything. */
+    private static List<Optional<String>> types(Optional<SortedSet<String>> only) {
+        return only.map(types -> types.stream().map(Optional::of).toList()).orElse(List.of(Optional.empty()));
     }
 
     private void checkTime(String source, long start) {
@@ -407,11 +497,11 @@ public final class SourceLoader {
      *
      * @param first the position to start after
      * @param wanted false for the first item after the last one to read: the list ends there
-     * @param keep where the items go; null to count them only
+     * @param into takes every item, page by page; if the load is refused, what it took is worth nothing
      * @return how many there are
      */
     private <T, K> int drain(String source, int left, long start, Optional<K> first, Predicate<T> wanted,
-            BiFunction<Optional<K>, Integer, List<T>> page, Function<T, K> key, List<T> keep) {
+            BiFunction<Optional<K>, Integer, List<T>> page, Function<T, K> key, Consumer<T> into) {
         int count = 0;
         Set<K> seen = new HashSet<>();
         Optional<K> after = first;
@@ -437,9 +527,7 @@ public final class SourceLoader {
             if (count > left) {
                 throw refuse(Refusal.TOO_MANY_ITEMS, source);
             }
-            if (keep != null) {
-                keep.addAll(kept);
-            }
+            kept.forEach(into);
             if (kept.size() < next.size()) {
                 return count;
             }

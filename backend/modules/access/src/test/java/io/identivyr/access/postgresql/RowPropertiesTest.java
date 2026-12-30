@@ -9,6 +9,7 @@ import io.identivyr.access.AccessResult.Outcome;
 import io.identivyr.access.EvaluationRefusedException;
 import io.identivyr.access.Witness.Step;
 import io.identivyr.access.Witness.StepKind;
+import io.identivyr.access.Work;
 import io.identivyr.access.postgresql.PostgresqlPropertiesTest.Loss;
 import io.identivyr.access.postgresql.PostgresqlPropertiesTest.Member;
 import io.identivyr.access.postgresql.RowRequest.Command;
@@ -35,7 +36,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
 /**
- * P1 to P9 of OD-13 for the three evaluators of M2-7 together, over generated clusters with one relation. The oracle is
+ * P1 to P9 of OD-13, and P10 of its own, for the three evaluators of M2-7 together, over generated clusters with one relation. The oracle is
  * {@link Cluster#layers}: what the server decides, with the third answer "a policy decides" where one applies, which is what
  * makes an UNKNOWN right also on a complete observation. It shares nothing with the evaluators.
  */
@@ -59,11 +60,39 @@ class RowPropertiesTest {
             List<Rule> rules) {
 
         private Set<String> inherits(String role) {
+            return through("i", role);
+        }
+
+        /** The roles, other than this one, that a session of it may switch to, and so could begin as. */
+        private Set<String> assumes(String role) {
+            Set<String> all = through("s", role);
+            all.remove(role);
+            return all;
+        }
+
+        private Set<String> through(String option, String role) {
             Set<String> all = new TreeSet<>(Set.of(role));
-            while (members.stream().filter(m -> m.options().contains("i") && all.contains(m.member())).map(m -> all.add(m.role())).toList().contains(true)) {
+            while (members.stream().filter(m -> m.options().contains(option) && all.contains(m.member())).map(m -> all.add(m.role())).toList().contains(true)) {
                 continue;
             }
             return all;
+        }
+
+        /** USAGE, the privilege and row security: whether each of them leaves something. */
+        private List<Boolean> parts(String role, Command c) {
+            Set<String> has = inherits(role);
+            boolean superuser = role.equals(this.superuser);
+            boolean readsAll = has.contains(READS_ALL);
+            return List.of(superuser || usage.equals("public") || has.contains(usage) || readsAll, superuser || has.contains(granted) || c == Command.READ_ROWS && readsAll,
+                    layers(role, c).get(1) != Says.NO);
+        }
+
+        /** As {@link #layers}, but A_POLICY_DECIDES stands for a refusal too that a role to begin as could undo: every part refused is one that such a role has. */
+        List<Says> withoutSettings(String role, Command c) {
+            List<Says> as = layers(role, c);
+            List<Boolean> own = parts(role, c);
+            boolean open = as.get(2) != Says.NO && IntStream.range(0, 3).allMatch(i -> own.get(i) || assumes(role).stream().anyMatch(x -> parts(x, c).get(i)));
+            return as.stream().map(s -> open && s == Says.NO ? Says.A_POLICY_DECIDES : s).toList();
         }
 
         /** L1, L2 and L3. */
@@ -101,7 +130,7 @@ class RowPropertiesTest {
 
     private static RowAccess ask(PgWorld w, Question q, int maxSteps) {
         return RowAccess.evaluate(new RowRequest(q.command(), PgWorld.relation(T, q.command().privilege)).askedFor(PgWorld.SOURCE, q.role()), w.facts(), PgWorld.CONTEXT,
-                LoginAssumption.WITHOUT_PASSWORD, maxSteps);
+                LoginAssumption.WITHOUT_PASSWORD, maxSteps, Work.unlimited());
     }
 
     /** With the bound that P8 is about: the one of a single privilege, and every policy once. */
@@ -142,7 +171,8 @@ class RowPropertiesTest {
         P9("independent of the order of arrival", RowPropertiesTest::p9, 200, misled(w -> {
             List<String> all = List.copyOf(w.objects.keySet());
             all.subList(all.size() / 2, all.size()).forEach(w.objects::remove);
-        }), "CONFIRMED", "DENIED", "UNKNOWN");
+        }), "CONFIRMED", "DENIED", "UNKNOWN"),
+        P10("no false DENIED, whichever role the session begins as", RowPropertiesTest::p10, 1000, CLOSED_WORLD, "DENIED", "UNKNOWN", "incomplete-entry", "unknown-fact", "begins-as-another");
 
         final String title;
         final Check check;
@@ -333,7 +363,7 @@ class RowPropertiesTest {
         for (int i = 0; i < n; i++) {
             Observed o = observe(r, cluster(r, r.nextInt(8), r.nextInt(4)), new Loss(0, 0, .3, 0));
             for (Question q : questions()) {
-                List<Outcome> right = o.truth().layers(q.role(), q.command()).stream()
+                List<Outcome> right = o.truth().withoutSettings(q.role(), q.command()).stream()
                         .map(s -> s == Says.YES ? Outcome.CONFIRMED : s == Says.NO ? Outcome.DENIED : Outcome.UNKNOWN).toList();
                 v += ask(e, o, q).stream().map(AccessResult::outcome).toList().equals(right) ? 0 : 1;
             }
@@ -403,6 +433,20 @@ class RowPropertiesTest {
                 List<AccessResult> a = ask(e, o, q);
                 List<Says> truth = o.truth().layers(q.role(), q.command());
                 v += IntStream.range(0, 3).anyMatch(l -> falseAnswer(a.get(l).outcome(), truth.get(l))) ? 1 : 0;
+            }
+        }
+        return v;
+    }
+
+    private int p10(Evaluator e, Random r, int n) {
+        int v = 0;
+        for (int i = 0; i < n; i++) {
+            Observed o = observe(r, cluster(r, 8, 4), new Loss(.1, .3, .1, .05));
+            for (Question q : questions()) {
+                boolean login = o.truth().layers(q.role(), q.command()).get(2) == Says.YES;
+                boolean rows = login && o.truth().assumes(q.role()).stream().anyMatch(x -> !o.truth().layers(x, q.command()).subList(0, 2).contains(Says.NO));
+                count(rows, "begins-as-another");
+                v += ask(e, o, q).stream().anyMatch(l -> l.outcome() == Outcome.DENIED) && rows ? 1 : 0;
             }
         }
         return v;

@@ -27,12 +27,13 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.function.LongSupplier;
 
 /**
  * One identity evaluation over one {@code CurrentStateProjection} session (ADR-043 §8): reads, within its
  * bounds, the authoritative source's anchors and the principals and references of every configured
- * principal source, then applies {@link CorrelationRules}. Read-only; nothing is written or cached. An
+ * principal source, and no item of another type, then applies {@link CorrelationRules}. Read-only; nothing is written or cached. An
  * evaluation that would exceed a bound, or whose configuration does not match the sources the projection
  * knows, is refused as a whole ({@link EvaluationRefusedException}).
  *
@@ -42,7 +43,7 @@ import java.util.function.LongSupplier;
  */
 public final class IdentityCorrelation {
 
-    public static final String EVALUATOR_VERSION = "identity-correlation/2";
+    public static final String EVALUATOR_VERSION = "identity-correlation/3";
 
     static final String HAS_SUBJECT = "k8s.has-subject";
     static final String SUBJECT_SERVICE_ACCOUNT = "k8s.subject-service-account";
@@ -111,36 +112,31 @@ public final class IdentityCorrelation {
             if (!authoritative) {
                 infos.put(s.source(), new SourceInfo(s.source(), s.connectorType(), s.health(), s.identityConfidence()));
             }
-            Optional<ObjectKey> after = Optional.empty();
-            while (true) {
-                budget.time();
-                List<ObjectState> page = session.objects(s.source(), after, config.bounds().pageSize());
-                budget.objects(page.size());
-                c[0] += page.size();
-                for (ObjectState o : page) {
-                    if (!types.contains(o.type())) {
-                        continue;
-                    }
+            for (String type : new TreeSet<>(types)) {
+                // The order is by type and then by identifier, and no identifier comes before the empty one.
+                Optional<ObjectKey> after = Optional.of(new ObjectKey(type, ""));
+                boolean more = true;
+                while (more) {
+                    budget.time();
+                    List<ObjectState> page = session.objects(s.source(), after, config.bounds().pageSize());
+                    List<ObjectState> read = page.stream().takeWhile(o -> o.type().equals(type)).toList();
+                    budget.objects(read.size());
+                    c[0] += read.size();
                     if (authoritative) {
-                        anchors.add(o);
-                        c[3]++;
+                        anchors.addAll(read);
+                        c[3] += read.size();
                         budget.anchors(anchors.size());
                     } else {
-                        principals.add(o);
-                        if (o.type().equals("k8s.binding-subject")) {
-                            c[2]++;
-                        } else {
-                            c[1]++;
-                        }
+                        principals.addAll(read);
+                        c[type.equals("k8s.binding-subject") ? 2 : 1] += read.size();
                         budget.principals(principals.size());
                     }
+                    // A page can be shorter than asked, because the session has a limit of its own: only an empty one is the end.
+                    more = !page.isEmpty() && read.size() == page.size();
+                    if (more) {
+                        after = Optional.of(new ObjectKey(type, read.getLast().nativeId()));
+                    }
                 }
-                // A page can be shorter than asked, because the projection has a limit of its own: only an empty one is the end.
-                if (page.isEmpty()) {
-                    break;
-                }
-                ObjectState last = page.getLast();
-                after = Optional.of(new ObjectKey(last.type(), last.nativeId()));
             }
             if ("kubernetes".equals(s.connectorType())) {
                 readSubjectProvenance(session, s.source(), config.bounds(), budget, subjectBindings, subjectAccounts);
@@ -221,33 +217,37 @@ public final class IdentityCorrelation {
     private static void readSubjectProvenance(ProjectionSession session, String source, EvaluationBounds bounds,
             Budget budget, Map<PrincipalRef, List<BindingOccurrence>> bindings,
             Map<PrincipalRef, List<ServiceAccountLink>> accounts) {
-        Optional<RelationshipKey> after = Optional.empty();
-        while (true) {
-            budget.time();
-            List<RelationshipState> page = session.relationships(source, after, bounds.pageSize());
-            budget.relationships(page.size());
-            for (RelationshipState r : page) {
-                if (r.type().equals(HAS_SUBJECT)) {
-                    PrincipalRef subject = new PrincipalRef(source, r.to().type(), r.to().nativeId());
-                    List<BindingOccurrence> list = bindings.computeIfAbsent(subject, k -> new ArrayList<>());
-                    budget.nested(list.size() + 1, "binding occurrences of one reference");
-                    list.add(new BindingOccurrence(new PrincipalRef(source, r.from().type(), r.from().nativeId()),
-                            r.applicability()));
-                } else if (r.type().equals(SUBJECT_SERVICE_ACCOUNT)) {
-                    PrincipalRef subject = new PrincipalRef(source, r.from().type(), r.from().nativeId());
-                    List<ServiceAccountLink> list = accounts.computeIfAbsent(subject, k -> new ArrayList<>());
-                    budget.nested(list.size() + 1, "ServiceAccount links of one reference");
-                    list.add(new ServiceAccountLink(new PrincipalRef(source, r.to().type(), r.to().nativeId()),
-                            r.applicability(), r.to().resolved(), r.to().resolved() ? r.to().applicability() : null,
-                            Results.LinkState.of(r.applicability(), r.to().resolved(), r.to().applicability())));
+        for (String type : List.of(HAS_SUBJECT, SUBJECT_SERVICE_ACCOUNT)) {
+            Optional<RelationshipKey> after = Optional.of(new RelationshipKey(type, "", "", "", ""));
+            boolean more = true;
+            while (more) {
+                budget.time();
+                List<RelationshipState> page = session.relationships(source, after, bounds.pageSize());
+                List<RelationshipState> read = page.stream().takeWhile(r -> r.type().equals(type)).toList();
+                budget.relationships(read.size());
+                for (RelationshipState r : read) {
+                    if (type.equals(HAS_SUBJECT)) {
+                        PrincipalRef subject = new PrincipalRef(source, r.to().type(), r.to().nativeId());
+                        List<BindingOccurrence> list = bindings.computeIfAbsent(subject, k -> new ArrayList<>());
+                        budget.nested(list.size() + 1, "binding occurrences of one reference");
+                        list.add(new BindingOccurrence(new PrincipalRef(source, r.from().type(), r.from().nativeId()),
+                                r.applicability()));
+                    } else {
+                        PrincipalRef subject = new PrincipalRef(source, r.from().type(), r.from().nativeId());
+                        List<ServiceAccountLink> list = accounts.computeIfAbsent(subject, k -> new ArrayList<>());
+                        budget.nested(list.size() + 1, "ServiceAccount links of one reference");
+                        list.add(new ServiceAccountLink(new PrincipalRef(source, r.to().type(), r.to().nativeId()),
+                                r.applicability(), r.to().resolved(), r.to().resolved() ? r.to().applicability() : null,
+                                Results.LinkState.of(r.applicability(), r.to().resolved(), r.to().applicability())));
+                    }
+                }
+                more = !page.isEmpty() && read.size() == page.size();
+                if (more) {
+                    RelationshipState last = read.getLast();
+                    after = Optional.of(new RelationshipKey(type, last.from().type(), last.from().nativeId(),
+                            last.to().type(), last.to().nativeId()));
                 }
             }
-            if (page.isEmpty()) {
-                return;
-            }
-            RelationshipState last = page.getLast();
-            after = Optional.of(new RelationshipKey(last.type(), last.from().type(), last.from().nativeId(),
-                    last.to().type(), last.to().nativeId()));
         }
     }
 

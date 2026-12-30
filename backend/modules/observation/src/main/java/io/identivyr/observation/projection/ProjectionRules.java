@@ -46,6 +46,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -414,37 +415,104 @@ public final class ProjectionRules {
      */
     public static ObjectState object(Source s, SourceState source, Map<EntryKey, CoverageEntryState> entries, ObjectRecord o,
             Instant at) {
-        EntryKey key = new EntryKey(o.partition(), Kind.OBJECT, o.type());
-        CoverageEntryState entry = entries.get(key);
-        Item item = item(key, o.observed(), o.presenceRunId(), o.lastRunId(), o.lastUncertainties(),
-                o.lastRunConnectorInstance(), o.lastRunConnectorType(), o.runs(), entry, at, s.effective());
-        Assessment a = assess(source, entry, item);
+        return new Evaluation(s, source, entries, at).object(o);
+    }
+
+    /**
+     * The rules over one source at one time. What the items of one entry and one run have in common is the same for each of
+     * them, so it is evaluated once and shared: the states are equal to those evaluated one by one.
+     */
+    public static final class Evaluation {
+
+        /** Everything {@link #item} and {@link #assess} depend on, beside the source and the time. */
+        private record Common(EntryKey key, boolean observed, UUID presenceRunId, UUID lastRunId, Set<String> uncertainties,
+                String instance, String type, ItemRuns runs) {
+        }
+
+        private record Assessed(Item item, Assessment assessment, List<String> uncertainties) {
+        }
+
+        /** Runs and entries are few. A history with more combinations than this is evaluated as if nothing were shared. */
+        private static final int MOST = 50_000;
+
+        private final Source s;
+        private final SourceState source;
+        private final Map<EntryKey, CoverageEntryState> entries;
+        private final Instant at;
+        private final Map<Common, Assessed> assessed = new HashMap<>();
+        private final Map<List<Finding>, List<Finding>> findings = new HashMap<>();
+
+        public Evaluation(Source s, SourceState source, Map<EntryKey, CoverageEntryState> entries, Instant at) {
+            this.s = s;
+            this.source = source;
+            this.entries = entries;
+            this.at = at;
+        }
+
+        private Assessed assessed(Common c) {
+            Assessed known = assessed.get(c);
+            if (known == null) {
+                CoverageEntryState entry = entries.get(c.key);
+                Item item = item(c.key, c.observed, c.presenceRunId, c.lastRunId, c.uncertainties, c.instance, c.type, c.runs, entry, at, s.effective());
+                known = new Assessed(item, assess(source, entry, item), sortedNames(c.uncertainties));
+                if (assessed.size() < MOST) {
+                    assessed.put(c, known);
+                }
+            }
+            return known;
+        }
+
+        /** The findings of a relationship also depend on its ends: they are few different ones, each many times. */
+        private List<Finding> same(List<Finding> all) {
+            List<Finding> known = findings.size() < MOST ? findings.putIfAbsent(all, all) : findings.get(all);
+            return known == null ? all : known;
+        }
+
+        public ObjectState object(ObjectRecord o) {
+            return ProjectionRules.object(this, o, assessed(new Common(new EntryKey(o.partition(), Kind.OBJECT, o.type()), o.observed(),
+                    o.presenceRunId(), o.lastRunId(), o.lastUncertainties(), o.lastRunConnectorInstance(), o.lastRunConnectorType(), o.runs())));
+        }
+
+        /** The relationship between two ends as {@link #end} gives them; an end that is not a published object is unresolved. */
+        public RelationshipState relationship(RelationshipRecord r, Optional<EndpointState> from, Optional<EndpointState> to) {
+            return ProjectionRules.relationship(this, r, assessed(new Common(new EntryKey(r.partition(), Kind.RELATIONSHIP, r.type()), r.observed(),
+                    r.presenceRunId(), r.lastRunId(), r.lastUncertainties(), r.lastRunConnectorInstance(), r.lastRunConnectorType(), r.runs())),
+                    from.orElseGet(() -> unresolved(r.fromType(), r.fromNativeId())), to.orElseGet(() -> unresolved(r.toType(), r.toNativeId())));
+        }
+
+        /** An object as the end of a relationship. */
+        public static EndpointState end(ObjectState o) {
+            return new EndpointState(o.type(), o.nativeId(), true, o.applicability(), o.partition(), o.latestObservation().runId());
+        }
+
+        private static EndpointState unresolved(String type, String nativeId) {
+            return new EndpointState(type, nativeId, false, null, null, null);
+        }
+    }
+
+    private static ObjectState object(Evaluation e, ObjectRecord o, Evaluation.Assessed assessed) {
+        Item item = assessed.item;
+        Assessment a = assessed.assessment;
         FactVersion version = o.currentVersion() == 0 ? null
                 : new FactVersion(o.currentVersion(), o.versionRunId(), o.versionObservationId(), o.versionRecordedAt(), o.facts());
         LatestObservation latest = new LatestObservation(o.lastRunId(), o.lastObservationId(), o.lastRunReceivedAt(),
-                o.lastObservedAtClaim(), sortedNames(o.lastUncertainties()), o.runs().lastRunConnectorVersion());
-        return new ObjectState(s.source(), o.type(), o.nativeId(), o.partition(), a.applicability, a.findings, o.presence(),
+                o.lastObservedAtClaim(), assessed.uncertainties, o.runs().lastRunConnectorVersion());
+        return new ObjectState(e.s.source(), o.type(), o.nativeId(), o.partition(), a.applicability, a.findings, o.presence(),
                 version, latest, o.firstRunId(), o.firstObservedAtClaim(), item.evidence, item.covering,
-                source.identityConfidence());
+                e.source.identityConfidence());
     }
 
     // --- Relationships ------------------------------------------------------------------------------
 
     /**
-     * The projected state of one published relationship at {@code at}, with both endpoints evaluated as
+     * The projected state of one published relationship, with both ends evaluated as
      * objects. As for objects, its age and consistency are those of its own observation (R01).
      */
-    public static RelationshipState relationship(Source s, SourceState source, Map<EntryKey, CoverageEntryState> entries,
-            RelationshipRecord r, Instant at) {
-        EntryKey key = new EntryKey(r.partition(), Kind.RELATIONSHIP, r.type());
-        CoverageEntryState entry = entries.get(key);
-        Item item = item(key, r.observed(), r.presenceRunId(), r.lastRunId(), r.lastUncertainties(),
-                r.lastRunConnectorInstance(), r.lastRunConnectorType(), r.runs(), entry, at, s.effective());
-        Assessment own = assess(source, entry, item);
-
-        EndpointState from = endpoint(s, source, entries, r.fromType(), r.fromNativeId(), r.from(), at);
-        EndpointState to = endpoint(s, source, entries, r.toType(), r.toNativeId(), r.to(), at);
-        SnapshotRelation snapshot = snapshot(s.effective().consistencyScope(), r, from, to);
+    private static RelationshipState relationship(Evaluation evaluation, RelationshipRecord r, Evaluation.Assessed assessed, EndpointState from,
+            EndpointState to) {
+        Item item = assessed.item;
+        Assessment own = assessed.assessment;
+        SnapshotRelation snapshot = snapshot(evaluation.s.effective().consistencyScope(), r, from, to);
 
         Applicability applicability = own.applicability;
         TreeSet<Finding> findings = new TreeSet<>(Finding.ORDER);
@@ -477,20 +545,10 @@ public final class ProjectionRules {
             applicability = unknown ? Applicability.UNKNOWN : uncertain ? Applicability.UNCERTAIN : Applicability.CONTEMPORARY;
         }
         LatestObservation latest = new LatestObservation(r.lastRunId(), r.lastObservationId(), r.lastRunReceivedAt(),
-                r.lastObservedAtClaim(), sortedNames(r.lastUncertainties()), r.runs().lastRunConnectorVersion());
-        return new RelationshipState(s.source(), r.type(), from, to, r.partition(), applicability, List.copyOf(findings),
+                r.lastObservedAtClaim(), assessed.uncertainties, r.runs().lastRunConnectorVersion());
+        return new RelationshipState(evaluation.s.source(), r.type(), from, to, r.partition(), applicability, evaluation.same(List.copyOf(findings)),
                 r.presence(), latest, r.firstRunId(), r.firstObservedAtClaim(), item.evidence, item.covering, snapshot,
-                source.identityConfidence());
-    }
-
-    private static EndpointState endpoint(Source s, SourceState source, Map<EntryKey, CoverageEntryState> entries, String type,
-            String nativeId, Optional<ObjectRecord> object, Instant at) {
-        if (object.isEmpty()) {
-            return new EndpointState(type, nativeId, false, null, null, null);
-        }
-        ObjectRecord o = object.get();
-        ObjectState state = object(s, source, entries, o, at);
-        return new EndpointState(type, nativeId, true, state.applicability(), o.partition(), o.lastRunId());
+                evaluation.source.identityConfidence());
     }
 
     private static SnapshotRelation snapshot(ConsistencyScope scope, RelationshipRecord r, EndpointState from, EndpointState to) {

@@ -257,6 +257,29 @@ class GovernancePropertyTest {
         assertThat(seen.values()).allMatch(n -> n > WORLDS);
     }
 
+    /**
+     * A document without the parts of G06 and G07 means what it meant before them: the digest of everything that 5,000
+     * companies were told, computed with the build of FR-028 (e2ea5521), which had five rules.
+     */
+    @Test
+    void withoutTheNewPartsNothingChanges() {
+        Canonical all = new Canonical("test");
+        for (int seed = 0; seed < 5000; seed++) {
+            Random r = new Random(seed);
+            Truth t = new Truth(r);
+            Evaluation e = observe(t, new Desired(r, t), r, seed % 3 == 0 ? 0 : 2 + r.nextInt(12)).evaluate();
+            all.value(e.rulesVersion()).value(e.declarationsDigest());
+            for (Assessment a : e.assessments()) {
+                all.value(a.key()).value(a.outcome()).value(a.reasons()).value(a.evidence()).value(a.coverage());
+            }
+            for (Finding f : e.findings()) {
+                all.value(f.key()).value(f.severity()).value(f.condition()).value(f.evidence()).value(f.coverage()).value(f.qualifications())
+                        .value(f.detail() instanceof Finding.MemberNotAdmitted m ? m.answer().contentDigest() : f.detail());
+            }
+        }
+        assertThat(all.hex()).isEqualTo("09fe3c8b5963774b0752cab38d78cff72927042db8153c15c151cf4aefb5734a");
+    }
+
     @Test
     void damagedEvidenceNeverGivesAFalseAnswer() {
         int undecided = 0;
@@ -340,6 +363,29 @@ class GovernancePropertyTest {
             }
         }
         assertThat(seen.keySet()).containsExactlyInAnyOrder(Change.values());
+    }
+
+    /**
+     * What a document without {@code desiredClusters} means, over 5,000 generated enterprises: its digest, every assessment, and
+     * every finding with its evidence. The value was computed by the rules as they were before that part existed (e2ea5521).
+     */
+    @Test
+    void aDocumentWithoutDesiredClustersMeansWhatItAlwaysMeant() throws Exception {
+        java.security.MessageDigest all = java.security.MessageDigest.getInstance("SHA-256");
+        for (int seed = 0; seed < 5000; seed++) {
+            Random r = new Random(seed);
+            Truth t = new Truth(r);
+            Evaluation e = observe(t, new Desired(r, t), r, seed % 4 == 0 ? 0 : 2 + r.nextInt(12)).evaluate();
+            StringBuilder text = new StringBuilder(e.declarationsDigest()).append(e.rulesVersion());
+            e.assessments().forEach(text::append);
+            for (Finding f : e.findings()) {
+                text.append(f.key()).append(f.severity()).append(f.object()).append(f.condition()).append(f.evidence()).append(f.coverage())
+                        .append(f.qualifications()).append(f.acceptance())
+                        .append(f.detail() instanceof Finding.MemberNotAdmitted m ? m.group() + m.answer().contentDigest() : f.detail());
+            }
+            all.update(text.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
+        assertThat(java.util.HexFormat.of().formatHex(all.digest())).isEqualTo("aa1fc6d9a96cf0d04cdfb7282a462484c82e3a418e4c3677f9b711e7776d2722");
     }
 
     private static Map<FindingKey, Outcome> outcomes(Evaluation e) {

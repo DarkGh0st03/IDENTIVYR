@@ -228,8 +228,20 @@ class AdminLedgerApiIT {
         assertThat(read.get("payload").asString()).isEqualTo("{\"afterSequence\":" + before + ",\"limit\":5,\"returned\":0}");
     }
 
+    @Test
+    @DisplayName("The last position that the ledger can hold is a good one: nothing is after it, and the reading is recorded")
+    void theLastPosition() throws Exception {
+        long before = headSequence();
+        JsonNode page = json(send("GET", EVENTS + "?after=9007199254740991", adminToken(), Map.of()));
+        assertThat(page.get("events")).isEmpty();
+        assertThat(page.get("nextAfter").asLong()).isEqualTo(9007199254740991L);
+        assertThat(eventsAfter(before).getFirst().get("payload").asString())
+                .isEqualTo("{\"afterSequence\":9007199254740991,\"limit\":50,\"returned\":0}");
+    }
+
     @ParameterizedTest(name = "{0}")
-    @ValueSource(strings = {"?limit=0", "?limit=101", "?limit=abc", "?after=-1", "?after=1e3"})
+    @ValueSource(strings = {"?limit=0", "?limit=101", "?limit=abc", "?after=-1", "?after=1e3",
+            "?after=9007199254740992", "?after=9223372036854775807", "?after=9223372036854775808"})
     @DisplayName("Invalid paging parameters are refused with 400 and no body")
     void invalidParameters(String query) throws Exception {
         var response = send("GET", EVENTS + query, adminToken(), Map.of());

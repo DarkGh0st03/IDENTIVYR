@@ -1,0 +1,262 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:identivyr:role-reach-evaluation:1",
+  "title": "role-reach-evaluation/1",
+  "description": "What a PostgreSQL role has directly (FR-049, ADR-056 §13). Show subjectObserved, superuser, complete, why and everywhere before the lines. A refusal is another document, access-refusal/1.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "question",
+    "layer",
+    "subjectObserved",
+    "superuser",
+    "complete",
+    "why",
+    "everywhere",
+    "partitions",
+    "lines",
+    "otherRoles",
+    "provenance",
+    "digests",
+    "limits"
+  ],
+  "properties": {
+    "format": {"const": "role-reach-evaluation/1"},
+    "question": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["format", "domain", "source", "subject", "within"],
+      "properties": {
+        "format": {"const": "access-reach-question/1"},
+        "domain": {"const": "postgresql-privileges"},
+        "source": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,62}$"},
+        "subject": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "nativeId"],
+          "properties": {"kind": {"const": "role"}, "nativeId": {"type": "string", "pattern": "^[1-9][0-9]*$"}}
+        },
+        "within": {
+          "type": ["string", "null"],
+          "pattern": "^(database|schema):.",
+          "description": "A partition of a database or of a schema; null: every one that is read."
+        }
+      }
+    },
+    "layer": {"const": "L1"},
+    "subjectObserved": {"type": "boolean", "description": "Whether the role is known to exist. If not, an empty list does not mean that it has nothing."},
+    "superuser": {
+      "type": ["boolean", "null"],
+      "description": "A superuser has everything: see everywhere. null: it is not known, and then no privilege is denied."
+    },
+    "complete": {
+      "type": "boolean",
+      "description": "Whether the current evidence leaves out no direct privilege within the boundary asked about. Without a boundary it is never true."
+    },
+    "why": {"type": "array", "items": {"$ref": "#/$defs/reason"}},
+    "everywhere": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/everywhere"},
+      "description": "What a rule of the server gives on every object of a type, or could give. The lines do not repeat it."
+    },
+    "partitions": {"type": "array", "items": {"$ref": "#/$defs/partition"}, "description": "What holds for the objects that are not on a line."},
+    "lines": {"type": "array", "items": {"$ref": "#/$defs/line"}},
+    "otherRoles": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/otherRole"},
+      "description": "Roles that the subject can switch to, and whose privileges it does not have without that. Nothing in the lines comes from them."
+    },
+    "provenance": {"$ref": "#/$defs/provenance"},
+    "digests": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["question"],
+      "properties": {"question": {"type": "string", "pattern": "^[0-9a-f]{64}$"}}
+    },
+    "limits": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}}
+  },
+  "allOf": [
+    {
+      "oneOf": [{"properties": {"complete": {"const": true}, "why": {"maxItems": 0}}}, {"properties": {"complete": {"const": false}, "why": {"minItems": 1}}}]
+    }
+  ],
+  "$defs": {
+    "reason": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "detail"],
+      "properties": {"code": {"type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"}, "detail": {"type": "string"}}
+    },
+    "reference": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "type", "nativeId"],
+      "properties": {"source": {"type": "string", "minLength": 1}, "type": {"type": "string", "minLength": 1}, "nativeId": {"type": "string", "minLength": 1}},
+      "description": "A native reference. The model has no display name."
+    },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["evaluatedAt", "configurationDigest", "epochs", "evaluator", "evaluatorVersion", "domain", "assumptions"],
+      "properties": {
+        "evaluatedAt": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z$"},
+        "configurationDigest": {"type": "string", "minLength": 1},
+        "epochs": {"type": "object", "additionalProperties": {"type": "string", "minLength": 1}},
+        "evaluator": {"type": "string", "minLength": 1},
+        "evaluatorVersion": {"type": "string", "minLength": 1},
+        "domain": {"type": "object", "additionalProperties": {"type": "string"}},
+        "assumptions": {"type": "object", "additionalProperties": {"type": "string"}}
+      }
+    },
+    "everywhere": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rule", "outcome", "privilege", "type", "doubt", "through", "objects"],
+      "properties": {
+        "rule": {"enum": ["superuser", "pg-read-all-data", "pg-write-all-data", "pg-maintain"], "description": "The attribute, or the predefined role."},
+        "outcome": {"enum": ["CONFIRMED", "UNKNOWN"]},
+        "privilege": {
+          "enum": ["CREATE", "CONNECT", "TEMPORARY", "USAGE", "SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER", "MAINTAIN", null],
+          "description": "null: every privilege that an object of the type has."
+        },
+        "type": {"enum": ["pg.database", "pg.schema", "pg.relation"]},
+        "doubt": {"oneOf": [{"$ref": "#/$defs/reason"}, {"type": "null"}], "description": "Why it is not known whether the role has it; null if it has."},
+        "through": {"type": "array", "items": {"$ref": "#/$defs/reference"}, "description": "The roles between the subject and the predefined role, in order."},
+        "objects": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["partition", "objects", "contemporary", "uncertain", "otherwise"],
+            "properties": {
+              "partition": {"type": "string", "minLength": 1},
+              "objects": {"type": "integer", "minimum": 1},
+              "contemporary": {"type": "integer", "minimum": 0, "description": "Of how many it is known as of now."},
+              "uncertain": {"type": "integer", "minimum": 0, "description": "Of how many it is known, but not as of now."},
+              "otherwise": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "On how many the role holds the privilege also by a grant or as the owner. Not counted for a superuser."
+              }
+            }
+          },
+          "description": "The observed objects it is about, by partition.",
+          "minItems": 1
+        }
+      },
+      "oneOf": [
+        {"properties": {"outcome": {"const": "CONFIRMED"}, "doubt": {"type": "null"}}},
+        {"properties": {"outcome": {"const": "UNKNOWN"}, "doubt": {"type": "object"}}}
+      ]
+    },
+    "partition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["partition", "type", "objects", "listed", "unreadable", "notEvaluated", "why"],
+      "properties": {
+        "partition": {"type": "string", "minLength": 1},
+        "type": {"enum": ["pg.database", "pg.schema", "pg.relation"]},
+        "objects": {"type": "integer", "minimum": 0},
+        "listed": {"type": "integer", "minimum": 0, "description": "On how many of them there is a line."},
+        "unreadable": {"type": "integer", "minimum": 0, "description": "About how many nothing can be said, not even for a superuser."},
+        "notEvaluated": {"type": "integer", "minimum": 0, "description": "How many were not examined because the work was spent."},
+        "why": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["reason", "privileges"],
+            "properties": {
+              "reason": {"$ref": "#/$defs/reason"},
+              "privileges": {
+                "type": "array",
+                "items": {
+                  "enum": ["CREATE", "CONNECT", "TEMPORARY", "USAGE", "SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER", "MAINTAIN"]
+                },
+                "description": "The ones it is about; empty for every one."
+              }
+            }
+          },
+          "description": "What leaves open at least one privilege on at least one object that is not on a line. What it does not name is not held."
+        }
+      }
+    },
+    "line": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["object", "column", "partition", "kind", "ownedAs", "privileges"],
+      "properties": {
+        "object": {"$ref": "#/$defs/reference"},
+        "column": {"type": ["integer", "null"], "minimum": 1, "description": "The number of the column that the privileges are on; null: the object itself."},
+        "partition": {"type": "string", "minLength": 1},
+        "kind": {"type": ["string", "null"], "minLength": 1, "description": "Of a relation, such as table; null for the others."},
+        "ownedAs": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["role", "doubt"],
+              "properties": {
+                "role": {"$ref": "#/$defs/reference"},
+                "doubt": {"oneOf": [{"$ref": "#/$defs/reason"}, {"type": "null"}], "description": "Why it is not known; null if it is."}
+              }
+            },
+            {"type": "null"}
+          ],
+          "description": "The role as which the subject owns the object: itself, or one whose privileges it inherits. null: none."
+        },
+        "privileges": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/held"},
+          "description": "Empty if the role owns the object and has no privilege on it that is not in everywhere."
+        }
+      }
+    },
+    "held": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["privilege", "outcome", "currency", "reasons", "by", "through", "grant"],
+      "properties": {
+        "privilege": {"enum": ["CREATE", "CONNECT", "TEMPORARY", "USAGE", "SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER", "MAINTAIN"]},
+        "outcome": {"enum": ["CONFIRMED", "UNKNOWN"]},
+        "currency": {"enum": ["CONTEMPORARY", "UNCERTAIN", null]},
+        "reasons": {"type": "array", "items": {"$ref": "#/$defs/reason"}},
+        "by": {
+          "enum": ["granted", "granted-to-public", "owner-has-the-default-privileges", "public-has-the-default-privileges", null],
+          "description": "An entry of the object, or a rule for an object whose privileges were never changed; null if it is not known."
+        },
+        "through": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/reference"},
+          "description": "The roles whose privileges the subject inherits, in order. Empty: its own, or everybody's."
+        },
+        "grant": {
+          "oneOf": [{"$ref": "#/$defs/reference"}, {"type": "null"}],
+          "description": "The entry of the object's privileges; null if a rule gives it, or it is not known."
+        }
+      },
+      "allOf": [
+        {
+          "oneOf": [
+            {"properties": {"outcome": {"const": "CONFIRMED"}, "currency": {"enum": ["CONTEMPORARY", "UNCERTAIN"]}}},
+            {"properties": {"outcome": {"const": "UNKNOWN"}, "currency": {"const": null}}}
+          ]
+        }
+      ]
+    },
+    "otherRole": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["role", "superuser", "doubt"],
+      "properties": {
+        "role": {"oneOf": [{"$ref": "#/$defs/reference"}, {"type": "null"}], "description": "null: it could be any."},
+        "superuser": {"type": ["boolean", "null"]},
+        "doubt": {
+          "oneOf": [{"$ref": "#/$defs/reason"}, {"type": "null"}],
+          "description": "Why it is not known whether the subject can switch to it; null if it can."
+        }
+      }
+    }
+  }
+}

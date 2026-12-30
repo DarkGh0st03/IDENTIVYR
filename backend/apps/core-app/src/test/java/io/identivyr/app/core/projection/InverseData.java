@@ -21,7 +21,7 @@ final class InverseData {
     private static final List<String> K8S_PARTS = List.of("k8s.policy-rule", "k8s.binding-subject");
     private static final List<String> K8S_LINKS = List.of("k8s.has-rule", "k8s.has-subject");
     private static final List<String> PG_LINKS = List.of("pg.owned-by", "pg.acl-on", "pg.acl-grantee");
-    private static final Map<String, String> PREDEFINED = Map.ofEntries(Map.entry("3373", "pg_monitor"), Map.entry("3374", "pg_read_all_settings"),
+    static final Map<String, String> PREDEFINED = Map.ofEntries(Map.entry("3373", "pg_monitor"), Map.entry("3374", "pg_read_all_settings"),
             Map.entry("3375", "pg_read_all_stats"), Map.entry("3377", "pg_stat_scan_tables"), Map.entry("4200", "pg_signal_backend"),
             Map.entry("4544", "pg_checkpoint"), Map.entry("4550", "pg_use_reserved_connections"), Map.entry("4569", "pg_read_server_files"),
             Map.entry("4570", "pg_write_server_files"), Map.entry("4571", "pg_execute_server_program"), Map.entry("6171", "pg_database_owner"),

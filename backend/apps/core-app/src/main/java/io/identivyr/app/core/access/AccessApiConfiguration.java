@@ -1,6 +1,7 @@
 package io.identivyr.app.core.access;
 
 import io.identivyr.app.core.identity.IdentityService;
+import io.identivyr.app.core.projection.JdbcCurrentStateProjection;
 import io.identivyr.observation.projection.CurrentStateProjection;
 import io.identivyr.platform.security.metrics.Metrics;
 import java.util.List;
@@ -15,12 +16,18 @@ import org.springframework.context.event.ContextClosedEvent;
 @EnableConfigurationProperties(AccessApiProperties.class)
 public class AccessApiConfiguration {
 
-    private static final List<AccessDomain> DOMAINS = List.of(new KubernetesDomain(), new PostgresqlDomain(), new DirectoryDomain());
+    private static final List<AccessDomain> DOMAINS = List.of(new KubernetesDomain(), new PostgresqlDomain(), new DirectoryDomain(),
+            new PostgresqlRowsDomain());
 
     @Bean
     AccessEvaluationService accessEvaluationService(SourceLoader sourceLoader, CurrentStateProjection projection, IdentityService identities,
             Metrics metrics, AccessApiProperties properties) {
         return new AccessEvaluationService(sourceLoader, projection, DOMAINS, identities, metrics, properties);
+    }
+
+    @Bean
+    CredentialsList credentialsList(JdbcCurrentStateProjection projection, SourceLoadingProperties loading, AccessEvaluationService access) {
+        return new CredentialsList(projection, loading.bounds(), access);
     }
 
     /** Before the web server waits for its requests to end: those in the line would end too late. */

@@ -53,6 +53,36 @@ final class AdValues {
         }
     }
 
+    /** The "never" sentinel of a 64-bit FILETIME attribute ({@code accountExpires}, computed password expiry). */
+    static final long FILETIME_NEVER = 0x7FFFFFFFFFFFFFFFL;
+    private static final long FILETIME_EPOCH_OFFSET_SECONDS = 11644473600L;
+
+    /** A 64-bit decimal attribute as a signed long ({@code pwdLastSet}, {@code accountExpires} are signed FILETIMEs). */
+    static Optional<Long> signedNumber(String value) {
+        try {
+            return Optional.of(Long.parseLong(value.strip()));
+        } catch (NumberFormatException e) {
+            return Optional.empty();
+        }
+    }
+
+    /**
+     * A Windows FILETIME (100-ns ticks since 1601-01-01) as an ISO-8601 instant, or empty for a value that is not a real
+     * time (zero, negative, or the "never" sentinel): the caller decides what those mean, this never guesses a date.
+     */
+    static Optional<String> fileTimeIso(long ticks) {
+        if (ticks <= 0 || ticks == FILETIME_NEVER) {
+            return Optional.empty();
+        }
+        try {
+            long seconds = Math.floorDiv(ticks, 10_000_000L) - FILETIME_EPOCH_OFFSET_SECONDS;
+            long nanos = Math.floorMod(ticks, 10_000_000L) * 100L;
+            return Optional.of(java.time.Instant.ofEpochSecond(seconds, nanos).toString());
+        } catch (RuntimeException e) {
+            return Optional.empty();
+        }
+    }
+
     /** The scope of a group from its {@code groupType}. */
     static String groupScope(long groupType) {
         if ((groupType & 0x2) != 0) {

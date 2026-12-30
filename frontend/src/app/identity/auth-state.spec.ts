@@ -52,10 +52,13 @@ describe('Session state', () => {
 
     await harness.navigateByUrl('/principals');
     TestBed.tick();
+    harness.detectChanges();
+    expect(rows(harness.routeNativeElement as HTMLElement, 'principals')).toHaveLength(0);
+    // Not from memory: the page asks again, and is refused if the role is gone.
+    http.expectOne(IDENTITY_INVENTORY_URL).flush({}, { status: 403, statusText: 'Forbidden' });
     el = await settle(harness);
     expect(rows(el, 'principals')).toHaveLength(0);
     expect(q(el, 'api-error')?.textContent).toContain('403');
-    // No new request on its own: only when the administrator asks.
     http.expectNone(IDENTITY_INVENTORY_URL);
   });
 

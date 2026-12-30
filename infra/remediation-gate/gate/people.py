@@ -11,6 +11,7 @@ import http.client
 import json
 import re
 import secrets
+import ssl
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -54,6 +55,7 @@ class IdentityProvider:
 
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self._server.daemon_threads = True
+        self.ca = None
         self.issuer = f"http://localhost:{self._server.server_address[1]}/realms/gate"
         threading.Thread(target=self._server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
 
@@ -123,6 +125,21 @@ class Page:
         return found and {html.unescape(k): html.unescape(v) for k, v in re.findall(r'name="([^"]*)" value="([^"]*)"', found[1])}
 
 
+TLS: ssl.SSLContext | None = None
+
+
+def connect(scheme: str, port: int) -> http.client.HTTPConnection:
+    if scheme == "https":
+        return http.client.HTTPSConnection("127.0.0.1", port, timeout=20, context=TLS or ssl.create_default_context())
+    return http.client.HTTPConnection("127.0.0.1", port, timeout=20)
+
+
+def trust(authority) -> None:
+    """The certificate authority of the identity provider, for every browser here. The authority's pages stay on plain HTTP."""
+    global TLS
+    TLS = ssl.create_default_context(cafile=str(authority))
+
+
 class Browser:
     """Cookies by host and port, redirects, and the page that goes on by itself."""
 
@@ -132,7 +149,7 @@ class Browser:
 
     def request(self, url: str, fields: dict | None = None, *, cookies: bool = True, host: str | None = None, headers: dict | None = None) -> Page:
         address = urlsplit(url)
-        connection = http.client.HTTPConnection("127.0.0.1", address.port, timeout=20)
+        connection = connect(address.scheme, address.port)
         jar = self.jar.setdefault(address.netloc, {})
         sent = {"Host": host or address.netloc, **(headers or {})}
         if cookies and jar:

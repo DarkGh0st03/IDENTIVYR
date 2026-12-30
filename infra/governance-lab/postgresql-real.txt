@@ -1,0 +1,108 @@
+# G08 vs PostgreSQL 16
+7 memberships and 42 grants written by the query
+just generated                                                                         136 judged, findings  0, server  0  MATCH
+empty lists                                                                             87 judged, findings 50, server 50  MATCH
+a privilege on a table                                                                 137 judged, findings  1, server  1  MATCH
+one privilege more than approved                                                       137 judged, findings  1, server  1  MATCH
+the right to grant it on                                                               137 judged, findings  1, server  1  MATCH
+a privilege for everybody                                                              138 judged, findings  1, server  1  MATCH
+a role whose name begins like PUBLIC                                                   140 judged, findings  1, server  1  MATCH
+the sequence                                                                           141 judged, findings  1, server  1  MATCH
+odd names                                                                              142 judged, findings  1, server  1  MATCH
+CREATE on a schema                                                                     143 judged, findings  1, server  1  MATCH
+CREATE on a database                                                                   144 judged, findings  1, server  1  MATCH
+CONNECT for everybody, given by another than the owner                                 146 judged, findings  2, server  2  MATCH
+a membership                                                                           147 judged, findings  1, server  1  MATCH
+ADMIN on a membership                                                                  147 judged, findings  1, server  1  MATCH
+INHERIT on a membership                                                                147 judged, findings  1, server  1  MATCH
+SET on a membership                                                                    147 judged, findings  1, server  1  MATCH
+a predefined role                                                                      148 judged, findings  1, server  1  MATCH
+an approved membership taken away                                                      148 judged, findings  1, server  1  MATCH
+an approved option taken away                                                          149 judged, findings  1, server  1  MATCH
+an approved privilege taken away                                                       149 judged, findings  1, server  1  MATCH
+a part of an approved privilege taken away                                             149 judged, findings  1, server  1  MATCH
+an approved privilege for everybody taken away                                         149 judged, findings  1, server  1  MATCH
+one of two grantors of the same privilege                                              149 judged, findings  0, server  0  MATCH
+a column, which is a written limit                                                     149 judged, findings  0, server  0  MATCH
+the owner gives itself less                                                            149 judged, findings  0, server  0  MATCH
+the built-in CONNECT and TEMPORARY taken away                                          149 judged, findings  0, server  0  MATCH
+another owner                                                                          151 judged, findings  0, server  0  MATCH
+a table made again: nothing of what was approved                                       152 judged, findings  2, server  2  MATCH
+another name of a table                                                                153 judged, findings  3, server  3  MATCH
+another name of a role                                                                 153 judged, findings  1, server  1  MATCH
+the grantee of an open finding becomes the owner, and no longer is                     [NOT_VERIFIABLE], then [CLOSED_ABSENT]  MATCH
+40 random rounds: 164 statements, 30 refused by the server
+{ApprovedDatabaseGrantMissing=121, ApprovedDatabaseMembershipMissing=33, DatabaseGrantDivergence=924, DatabaseMembershipDivergence=165}
+RESULT: 72 comparisons, 1244 findings, 0 difference(s)
+# G08 vs PostgreSQL 17
+7 memberships and 42 grants written by the query
+just generated                                                                         136 judged, findings  0, server  0  MATCH
+empty lists                                                                             87 judged, findings 50, server 50  MATCH
+a privilege on a table                                                                 137 judged, findings  1, server  1  MATCH
+one privilege more than approved                                                       137 judged, findings  1, server  1  MATCH
+the right to grant it on                                                               137 judged, findings  1, server  1  MATCH
+a privilege for everybody                                                              138 judged, findings  1, server  1  MATCH
+a role whose name begins like PUBLIC                                                   140 judged, findings  1, server  1  MATCH
+the sequence                                                                           141 judged, findings  1, server  1  MATCH
+odd names                                                                              142 judged, findings  1, server  1  MATCH
+CREATE on a schema                                                                     143 judged, findings  1, server  1  MATCH
+CREATE on a database                                                                   144 judged, findings  1, server  1  MATCH
+CONNECT for everybody, given by another than the owner                                 146 judged, findings  2, server  2  MATCH
+a membership                                                                           147 judged, findings  1, server  1  MATCH
+ADMIN on a membership                                                                  147 judged, findings  1, server  1  MATCH
+INHERIT on a membership                                                                147 judged, findings  1, server  1  MATCH
+SET on a membership                                                                    147 judged, findings  1, server  1  MATCH
+a predefined role                                                                      148 judged, findings  1, server  1  MATCH
+an approved membership taken away                                                      148 judged, findings  1, server  1  MATCH
+an approved option taken away                                                          149 judged, findings  1, server  1  MATCH
+an approved privilege taken away                                                       149 judged, findings  1, server  1  MATCH
+a part of an approved privilege taken away                                             149 judged, findings  1, server  1  MATCH
+an approved privilege for everybody taken away                                         149 judged, findings  1, server  1  MATCH
+one of two grantors of the same privilege                                              149 judged, findings  0, server  0  MATCH
+a column, which is a written limit                                                     149 judged, findings  0, server  0  MATCH
+the owner gives itself less                                                            149 judged, findings  0, server  0  MATCH
+the built-in CONNECT and TEMPORARY taken away                                          149 judged, findings  0, server  0  MATCH
+another owner                                                                          151 judged, findings  0, server  0  MATCH
+a table made again: nothing of what was approved                                       152 judged, findings  2, server  2  MATCH
+another name of a table                                                                153 judged, findings  3, server  3  MATCH
+another name of a role                                                                 153 judged, findings  1, server  1  MATCH
+the grantee of an open finding becomes the owner, and no longer is                     [NOT_VERIFIABLE], then [CLOSED_ABSENT]  MATCH
+40 random rounds: 164 statements, 30 refused by the server
+{ApprovedDatabaseGrantMissing=121, ApprovedDatabaseMembershipMissing=33, DatabaseGrantDivergence=924, DatabaseMembershipDivergence=165}
+RESULT: 72 comparisons, 1244 findings, 0 difference(s)
+# G08 vs PostgreSQL 18
+7 memberships and 42 grants written by the query
+just generated                                                                         136 judged, findings  0, server  0  MATCH
+empty lists                                                                             87 judged, findings 50, server 50  MATCH
+a privilege on a table                                                                 137 judged, findings  1, server  1  MATCH
+one privilege more than approved                                                       137 judged, findings  1, server  1  MATCH
+the right to grant it on                                                               137 judged, findings  1, server  1  MATCH
+a privilege for everybody                                                              138 judged, findings  1, server  1  MATCH
+a role whose name begins like PUBLIC                                                   140 judged, findings  1, server  1  MATCH
+the sequence                                                                           141 judged, findings  1, server  1  MATCH
+odd names                                                                              142 judged, findings  1, server  1  MATCH
+CREATE on a schema                                                                     143 judged, findings  1, server  1  MATCH
+CREATE on a database                                                                   144 judged, findings  1, server  1  MATCH
+CONNECT for everybody, given by another than the owner                                 146 judged, findings  2, server  2  MATCH
+a membership                                                                           147 judged, findings  1, server  1  MATCH
+ADMIN on a membership                                                                  147 judged, findings  1, server  1  MATCH
+INHERIT on a membership                                                                147 judged, findings  1, server  1  MATCH
+SET on a membership                                                                    147 judged, findings  1, server  1  MATCH
+a predefined role                                                                      148 judged, findings  1, server  1  MATCH
+an approved membership taken away                                                      148 judged, findings  1, server  1  MATCH
+an approved option taken away                                                          149 judged, findings  1, server  1  MATCH
+an approved privilege taken away                                                       149 judged, findings  1, server  1  MATCH
+a part of an approved privilege taken away                                             149 judged, findings  1, server  1  MATCH
+an approved privilege for everybody taken away                                         149 judged, findings  1, server  1  MATCH
+one of two grantors of the same privilege                                              149 judged, findings  0, server  0  MATCH
+a column, which is a written limit                                                     149 judged, findings  0, server  0  MATCH
+the owner gives itself less                                                            149 judged, findings  0, server  0  MATCH
+the built-in CONNECT and TEMPORARY taken away                                          149 judged, findings  0, server  0  MATCH
+another owner                                                                          151 judged, findings  0, server  0  MATCH
+a table made again: nothing of what was approved                                       152 judged, findings  2, server  2  MATCH
+another name of a table                                                                153 judged, findings  3, server  3  MATCH
+another name of a role                                                                 153 judged, findings  1, server  1  MATCH
+the grantee of an open finding becomes the owner, and no longer is                     [NOT_VERIFIABLE], then [CLOSED_ABSENT]  MATCH
+40 random rounds: 164 statements, 30 refused by the server
+{ApprovedDatabaseGrantMissing=121, ApprovedDatabaseMembershipMissing=33, DatabaseGrantDivergence=924, DatabaseMembershipDivergence=165}
+RESULT: 72 comparisons, 1244 findings, 0 difference(s)

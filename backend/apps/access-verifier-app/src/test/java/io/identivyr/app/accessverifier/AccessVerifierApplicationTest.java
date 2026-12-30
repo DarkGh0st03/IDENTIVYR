@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import io.identivyr.app.accessverifier.LocalHttps.Reply;
 import io.identivyr.app.accessverifier.LocalHttps.Request;
+import io.identivyr.testsupport.CommandOutput;
 import io.identivyr.testsupport.TestServicePki;
 import io.identivyr.testsupport.TestServicePki.Store;
 import io.identivyr.testsupport.TestServicePki.Usage;
@@ -56,7 +57,9 @@ class AccessVerifierApplicationTest {
     private final Deque<Reply> clusterAnswers = new ArrayDeque<>();
     private String reviews = "[]";
     private int accepted = 204;
+    /** Without the event. */
     private String printed;
+    private CommandOutput event;
 
     @BeforeAll
     static void keys() throws Exception {
@@ -116,6 +119,8 @@ class AccessVerifierApplicationTest {
         assertThat(delivered.get("answers")).isEqualTo(JSON.readTree("[{\"answer\":\"DENIED\",\"times\":1},{\"answer\":\"UNKNOWN\",\"times\":1}]"));
         assertThat(Instant.parse(delivered.get("askedAt").asString())).isBetween(before, Instant.parse(delivered.get("finishedAt").asString()));
         assertThat(printed).contains("1 answered, 0 left").doesNotContain(TOKEN);
+        assertThat(event.get("event.outcome")).isEqualTo("success");
+        assertThat(event.counts()).isEqualTo(Map.of("answered", 1L, "left", 0L));
     }
 
     @Test
@@ -154,6 +159,8 @@ class AccessVerifierApplicationTest {
 
         assertThat(core.requests).extracting(Request::method).containsExactly("GET");
         assertThat(printed).contains("0 answered, 1 left").doesNotContain(TOKEN);
+        assertThat(event.get("event.outcome")).isEqualTo("failure");
+        assertThat(event.counts()).isEqualTo(Map.of("answered", 0L, "left", 1L));
     }
 
     @Test
@@ -203,6 +210,7 @@ class AccessVerifierApplicationTest {
     void aCoreThatIsNotUnderstoodIsNotObeyed(String body) throws Exception {
         core.answers = r -> new Reply(200, body);
         assertThat(run()).as(printed).isEqualTo(AccessVerifierApplication.CORE_UNAVAILABLE);
+        assertThat(event.get("event.reason")).isEqualTo("core-unavailable");
         assertThat(cluster.requests).isEmpty();
     }
 
@@ -261,6 +269,7 @@ class AccessVerifierApplicationTest {
         assertThat(run()).as(printed).isEqualTo(AccessVerifierApplication.CONFIGURATION_ERROR);
         assertThat(core.requests).isEmpty();
         assertThat(printed).contains("configuration error").doesNotContain(clientKey.passwordText());
+        assertThat(event.get("event.reason")).isEqualTo("configuration-error");
     }
 
     @Test
@@ -349,7 +358,11 @@ class AccessVerifierApplicationTest {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         PrintStream out = new PrintStream(bytes, true, StandardCharsets.UTF_8);
         int status = AccessVerifierApplication.run(environment, out, out);
-        printed = bytes.toString(StandardCharsets.UTF_8);
+        CommandOutput output = CommandOutput.of(status, bytes.toString(StandardCharsets.UTF_8));
+        assertThat(output.event()).containsEntry("event.action", "verify-access").containsEntry("service.name", "identivyr-access-verifier");
+        assertThat(output.line()).doesNotContain(TOKEN, clientKey.passwordText());
+        printed = output.text();
+        event = output;
         return status;
     }
 }

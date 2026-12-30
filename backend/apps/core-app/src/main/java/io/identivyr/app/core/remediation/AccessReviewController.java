@@ -1,6 +1,8 @@
 package io.identivyr.app.core.remediation;
 
+import io.identivyr.app.core.audit.CorrelationIdFilter;
 import io.identivyr.app.core.remediation.Remediation.Answered;
+import io.identivyr.evidence.LedgerUnavailableException;
 import io.identivyr.remediation.AccessQuestion;
 import io.identivyr.remediation.RolePermissions.Answer;
 import jakarta.servlet.http.HttpServletRequest;
@@ -14,8 +16,11 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -37,6 +42,7 @@ public class AccessReviewController {
     public static final String PATH = "/service/v1/access-reviews";
     static final int MAX_BODY = 16 * 1024;
 
+    private static final Logger LOG = LoggerFactory.getLogger(AccessReviewController.class);
     private static final Pattern UUID_TEXT = Pattern.compile("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
     private static final JsonMapper JSON = JsonMapper.builder().enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).build();
@@ -99,6 +105,14 @@ public class AccessReviewController {
         }
         worker.wake();
         return ResponseEntity.noContent().build();
+    }
+
+    /** Nothing was read or stored: the verifier asks again. */
+    @ExceptionHandler({RemediationStoreUnavailableException.class, LedgerUnavailableException.class})
+    ResponseEntity<Void> unavailable(RuntimeException e, HttpServletRequest request) {
+        String id = CorrelationIdFilter.of(request);
+        LOG.warn("A request of the verifier failed: {}, correlation id {}", e.getMessage(), id);
+        return ResponseEntity.status(503).header(CorrelationIdFilter.HEADER, id).build();
     }
 
     private static JsonNode fields(JsonNode node, Set<String> names) {

@@ -4,7 +4,6 @@ import io.identivyr.access.AccessResult.Outcome;
 import io.identivyr.access.EvaluationRefusedException;
 import io.identivyr.access.Work;
 import io.identivyr.access.inverse.InverseEvaluator;
-import io.identivyr.app.core.access.AccessQuestion.Answer;
 import io.identivyr.app.core.access.AccessRefusal.Kind;
 import io.identivyr.app.core.access.SourceLoader.Load;
 import io.identivyr.app.core.access.SourceLoader.Loaded;
@@ -40,6 +39,8 @@ public final class AccessEvaluationService {
     private static final String ENUMERABLE = "ENUMERABLE";
     private static final String NOT_ENUMERABLE = "NOT_ENUMERABLE";
     private static final String WORK_LIMIT = "WORK_LIMIT";
+    private static final String COMPLETE = "COMPLETE";
+    private static final String NOT_COMPLETE = "NOT_COMPLETE";
 
     private final SourceLoader loader;
     private final CurrentStateProjection projection;
@@ -48,6 +49,8 @@ public final class AccessEvaluationService {
     private final EvaluationTurns turns;
     private final Metrics.Timer evaluations;
     private final Metrics.Timer inverseEvaluations;
+    private final Metrics.Timer reachEvaluations;
+    private final Metrics.Timer stepsEvaluations;
 
     public AccessEvaluationService(SourceLoader loader, CurrentStateProjection projection, List<AccessDomain> domains, IdentityService identities,
             Metrics metrics, AccessApiProperties properties) {
@@ -61,9 +64,14 @@ public final class AccessEvaluationService {
                 Arrays.stream(Outcome.values()).map(Enum::name));
         this.inverseEvaluations = timer(metrics, "identivyr_access_inverse_evaluation_seconds",
                 "Questions about who has an access, by how they ended.", Stream.of(ENUMERABLE, NOT_ENUMERABLE, WORK_LIMIT));
+        this.reachEvaluations = timer(metrics, "identivyr_access_reach_evaluation_seconds",
+                "Questions about what an account reaches, by how they ended.", Stream.of(COMPLETE, NOT_COMPLETE, WORK_LIMIT));
+        this.stepsEvaluations = timer(metrics, "identivyr_access_steps_evaluation_seconds",
+                "Questions about whom an identity could become, by how they ended.", Stream.of(COMPLETE, NOT_COMPLETE, WORK_LIMIT));
     }
 
     private Metrics.Timer timer(Metrics metrics, String name, String help, Stream<String> answers) {
+        // Two domains can ask about the same kind of source: they are counted together.
         return metrics.timer(name, help, new double[] {0.05, 0.25, 1, 2.5, 5, 15, 60},
                 new Label("domain", domains.stream().map(AccessDomain::connectorType).toList()),
                 new Label("result", Stream.concat(answers, Arrays.stream(Kind.values()).map(Enum::name)).toList()));
@@ -79,18 +87,18 @@ public final class AccessEvaluationService {
     }
 
     /** @throws AccessRefusal if there is no answer; never an UNKNOWN instead */
-    public Answer evaluate(AccessQuestion question, Asker asker) {
+    public ForwardAnswer evaluate(AccessQuestion question, Asker asker) {
         return evaluate(question, asker, InverseEvaluator.MAX_WORK);
     }
 
     /** @param maxWork steps of the whole question: beyond them it is refused, and nothing is said about the subject */
-    public Answer evaluate(AccessQuestion question, Asker asker, long maxWork) {
-        return timed(evaluations, question, asker, answer -> answer.result().outcome().name(), () -> {
+    public ForwardAnswer evaluate(AccessQuestion question, Asker asker, long maxWork) {
+        return timed(evaluations, question, asker, answer -> answer.outcome().name(), () -> {
             AtomicReference<CorrelationResult> people = new AtomicReference<>();
             // One snapshot for both: an association and a membership of two moments would not belong together.
             return answer(question, () -> question.aboutPerson()
-                    ? identities.withCapacity(() -> loader.load(List.of(question.source()), session -> people.set(identities.evaluate(session))))
-                    : loader.load(List.of(question.source())), loaded -> question.evaluator().answer(loaded, people.get(), maxWork));
+                    ? identities.withCapacity(() -> loader.loadOnly(List.of(question.source()), s -> question.reads(), session -> people.set(identities.evaluate(session))))
+                    : loader.loadOnly(List.of(question.source()), s -> question.reads()), loaded -> question.evaluator().answer(loaded, people.get(), maxWork));
         });
     }
 
@@ -102,7 +110,33 @@ public final class AccessEvaluationService {
     /** @param maxWork steps of the whole question: whoever is not evaluated within it is named as such, and denied nothing */
     public InverseQuestion.Answer evaluate(InverseQuestion question, Asker asker, long maxWork) {
         return timed(inverseEvaluations, question, asker, AccessEvaluationService::closed,
-                () -> answer(question, () -> loader.load(List.of(question.source())), loaded -> question.evaluator().answer(loaded, maxWork)));
+                () -> answer(question, () -> loader.loadOnly(List.of(question.source()), s -> question.reads()), loaded -> question.evaluator().answer(loaded, maxWork)));
+    }
+
+    /** @throws AccessRefusal if there is no list; never an empty or a shortened one instead */
+    public ListAnswer evaluate(ReachQuestion question, Asker asker) {
+        return evaluate(question, asker, InverseEvaluator.MAX_WORK);
+    }
+
+    /** @param maxWork steps of the whole question: what they do not suffice for is named in the answer */
+    public ListAnswer evaluate(ReachQuestion question, Asker asker, long maxWork) {
+        return timed(reachEvaluations, question, asker, AccessEvaluationService::ended,
+                () -> answer(question, () -> loader.loadOnly(List.of(question.source()), s -> question.reads()), loaded -> question.evaluator().answer(loaded, maxWork)));
+    }
+
+    /** @throws AccessRefusal if there is no list; never an empty or a shortened one instead */
+    public ListAnswer evaluate(StepsQuestion question, Asker asker) {
+        return evaluate(question, asker, InverseEvaluator.MAX_WORK);
+    }
+
+    /** @param maxWork steps of work of the whole question: if they do not suffice, the answer says that chains can be missing */
+    public ListAnswer evaluate(StepsQuestion question, Asker asker, long maxWork) {
+        return timed(stepsEvaluations, question, asker, AccessEvaluationService::ended,
+                () -> answer(question, () -> loader.loadOnly(List.of(question.source()), s -> question.reads()), loaded -> question.evaluator().answer(loaded, maxWork)));
+    }
+
+    private static String ended(ListAnswer answer) {
+        return answer.workLimit() ? WORK_LIMIT : answer.complete() ? COMPLETE : NOT_COMPLETE;
     }
 
     private static String closed(InverseQuestion.Answer answer) {
@@ -128,6 +162,11 @@ public final class AccessEvaluationService {
     /** Runs {@code work} in the only place, or refuses at once if it is taken: this never waits. */
     public <T> T withPlace(Supplier<T> work) {
         return inPlace(turns.tryEnter(), work);
+    }
+
+    /** Runs {@code work} in the only place, now or when the turn of who asks comes, like a question. */
+    <T> T inTurn(Asker asker, Supplier<T> work) {
+        return inPlace(turns.enter(asker), work);
     }
 
     /** Refuses every question that waits: the core is stopping. */
@@ -169,7 +208,11 @@ public final class AccessEvaluationService {
                 }
             };
         } catch (EvaluationRefusedException e) {
-            throw new AccessRefusal(Kind.BOUND, e.bound(), "the evaluation would exceed its bound", true);
+            throw new AccessRefusal(Kind.BOUND, e.bound(), switch (e.bound()) {
+                case "reach-max-lines", "reach-max-values" -> question.domain().longerThanOneAnswer();
+                case "steps-max-lines" -> "the list is longer than one answer may be, and there is no narrower question";
+                default -> "the evaluation would exceed its bound";
+            }, true);
         } catch (Work.ExhaustedException e) {
             throw new AccessRefusal(Kind.BOUND, "work-limit", "the evaluation would take more work than one question may", true);
         } catch (io.identivyr.identity.EvaluationRefusedException e) {

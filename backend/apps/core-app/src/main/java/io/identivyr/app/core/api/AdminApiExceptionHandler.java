@@ -1,6 +1,7 @@
 package io.identivyr.app.core.api;
 
 import io.identivyr.app.core.governance.GovernanceReader;
+import io.identivyr.app.core.identity.IdentityHistoryReader;
 import io.identivyr.app.core.identity.IdentityService;
 import io.identivyr.app.core.observation.JdbcObservationStore;
 import io.identivyr.app.core.projection.JdbcCurrentStateProjection;
@@ -66,6 +67,12 @@ class AdminApiExceptionHandler {
 
     @ExceptionHandler(IdentityController.IdentityConfigurationMismatchException.class)
     ResponseEntity<Void> identityConfigurationMismatch(IdentityController.IdentityConfigurationMismatchException e) {
+        LOG.warn("Admin API request failed closed: {}", e.getMessage());
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build();
+    }
+
+    @ExceptionHandler(IdentityHistoryReader.HistoryUnavailableException.class)
+    ResponseEntity<Void> identityHistoryUnavailable(IdentityHistoryReader.HistoryUnavailableException e) {
         LOG.warn("Admin API request failed closed: {}", e.getMessage());
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build();
     }

@@ -1,0 +1,282 @@
+<h2 #heading tabindex="-1" data-focus="title">Relations</h2>
+<p class="notice" data-testid="not-an-access">
+  These are relations that the sources reported. <strong>A path here is not an access.</strong> To know who can do what, ask on the
+  <a [routerLink]="['/access']">Access</a> page.
+</p>
+@if (empty()) {
+  <section class="panel" data-testid="no-start">
+    <h3>Where to start</h3>
+    <p>
+      Choose one of the <a [routerLink]="['/identities']">identities</a> or of the <a [routerLink]="['/principals']">principals</a>, open its page and follow
+      <strong>Relations</strong>. Roles, bindings, tables and units are reached from there, one step at a time.
+    </p>
+  </section>
+} @else if (steps() === null) {
+  <div class="alert" role="alert" data-testid="invalid-address">
+    <strong>Invalid address</strong>
+    <p>The address does not say where to start and what to open, or it opens more than this page allows. No request was sent.</p>
+  </div>
+} @else if (store.refusal()) {
+  <idv-api-error [error]="store.refusal()" (retry)="retry()" />
+} @else {
+  @let v = view();
+  <p>
+    <button type="button" data-testid="again" (click)="again()">Read again</button>
+  </p>
+  @for (source of v.mixed; track source) {
+    <p class="notice" data-testid="mixed">
+      Parts of this view come from two states of the source <strong>{{ source }}</strong>: it was read again while they were opened. Choose <strong>Read again</strong>.
+    </p>
+  }
+  @if (notRedone(); as missing) {
+    @if (missing.length > 0) {
+      <div class="notice" data-testid="not-redone">
+        @for (m of missing; track m.key) {
+          <p>{{ m.text }}</p>
+        }
+        <p>Close something, or start from another object.</p>
+      </div>
+    }
+  }
+  <div class="graph">
+    <section class="panel graph-picture" aria-labelledby="drawing-heading">
+      <h3 id="drawing-heading">Drawing</h3>
+      <idv-graph-drawing [view]="v" (chosen)="goTo($event)" />
+      <p class="hint">
+        The numbers are those of the list. An arrow goes from what has the relation to what it is with. A dashed line is not certain, a thick one is derived; the words under an
+        object say which. Choose an object to go to it in the list.
+      </p>
+    </section>
+    <section class="graph-list" aria-labelledby="list-heading">
+      <h3 id="list-heading" tabindex="-1" data-focus="list">List</h3>
+      @for (s of v.sections; track s.node.key) {
+        @let doc = neighbours(s);
+        <section class="panel" data-testid="section" [attr.aria-label]="'Opened: ' + s.node.number">
+          <h4 tabindex="-1" data-testid="section-heading" [attr.data-focus]="'section:' + s.node.key"><idv-graph-name [node]="s.node" /></h4>
+          @if (s.node.ref; as ref) {
+            <p class="hint">In the source {{ ref.source }}. <idv-graph-page-link [node]="s.node" /></p>
+          } @else {
+            <p class="hint"><idv-graph-page-link [node]="s.node" /></p>
+          }
+          @if (!s.linked) {
+            <p data-testid="unlinked">No relation shown here leads to this object.</p>
+          }
+          <p class="graph-commands">
+            @if (!s.start) {
+              <button type="button" data-testid="close" (click)="close(s)">Close<span class="visually-hidden"> {{ s.node.number }}</span></button>
+              <button type="button" data-testid="start-from" (click)="startFrom(s)">Start from here<span class="visually-hidden">: {{ s.node.number }}</span></button>
+            }
+            @if (doc && s.node.ref && correlated(s.node.ref.type) && s.node.observed && !s.associated) {
+              <button type="button" data-testid="look-for" (click)="lookFor(s)">Look for the identity<span class="visually-hidden"> of {{ s.node.number }}</span></button>
+            }
+            @if (s.node.ref && s.node.identityId; as id) {
+              <button type="button" data-testid="open-identity" (click)="openIdentity(id)">Open the identity<span class="visually-hidden"> of {{ s.node.number }}</span></button>
+            }
+          </p>
+          @switch (s.reading.state) {
+            @case ('waiting') {
+              <p data-testid="waiting">{{ store.halted() ? 'Not read, because a reading before it failed.' : 'Waiting for the readings before it…' }}</p>
+            }
+            @case ('loading') {
+              <p data-testid="loading">Reading…</p>
+            }
+            @case ('no-room') {
+              <p data-testid="no-room">Not read: the view already holds {{ maxNodes }} objects.</p>
+            }
+            @case ('inconsistent') {
+              <div class="alert" role="alert" data-testid="inconsistent">
+                <strong>This answer does not agree with itself</strong>
+                <p>Nothing of it is shown.</p>
+                <button type="button" data-testid="retry" (click)="retry()">Retry</button>
+              </div>
+            }
+            @case ('failed') {
+              @let error = s.reading.error;
+              @if (notFound(error) && s.node.ref) {
+                <p class="notice" data-testid="never-observed">
+                  This core has never observed this object in {{ s.node.ref.source }}, and no relation names it. It does not mean that it does not exist.
+                </p>
+              } @else {
+                <idv-api-error [error]="error" (retry)="retry()" />
+              }
+            }
+          }
+          @if (s.reading.state === 'ready') {
+            <p class="evaluation-line">Read at {{ evaluatedAt(s) }}</p>
+          }
+          @if (doc) {
+            @if (s.node.observed === false) {
+              <p class="notice" data-testid="own-never">Relations name this object, and it was never observed itself.</p>
+            } @else if (s.node.applicability && s.node.applicability !== 'CONTEMPORARY') {
+              <p class="notice" data-testid="own-certainty">The object itself: {{ certainty(s.node.applicability) }}.</p>
+            }
+            @if (doc.matching === 0) {
+              @if (doc.reading.complete) {
+                <p data-testid="none">
+                  No relation observed in the parts of {{ doc.source }} that this core is configured to read, for these types:
+                  @for (t of types(doc, true); track t.relationshipType) {<span class="code">{{ shown(t.relationshipType) }}</span>{{ $last ? '.' : ', ' }}}
+                </p>
+              } @else if (doc.reading.types.length === 0) {
+                <p class="notice" data-testid="no-types">No type of relation is read from {{ doc.source }}, so nothing is known here.</p>
+              } @else {
+                <p class="notice" data-testid="unknown">No relation is known here in {{ doc.source }}, and it cannot be said that there is none.</p>
+              }
+            } @else {
+              @if (notObserved(doc)) {
+                <p class="notice" data-testid="all-gone">
+                  {{ doc.matching }} {{ doc.matching === 1 ? 'relation' : 'relations' }}, none seen by the latest complete reading. This is not proof that they were deleted.
+                </p>
+              }
+              @if (!doc.reading.complete) {
+                <p class="notice" data-testid="maybe-others">There may be others. <strong>What was read</strong> says why.</p>
+              }
+            }
+            <details data-testid="reading">
+              <summary>What was read in {{ doc.source }}</summary>
+              @if (doc.reading.reasons.length > 0) {
+                <ul data-testid="source-reasons">
+                  @for (code of doc.reading.reasons; track code) {
+                    <li>{{ reasonOf(code) }}</li>
+                  }
+                </ul>
+              }
+              <p data-testid="scope">Whole means in the parts of the source that this core is configured to read. Of the others it knows nothing.</p>
+              <dl class="facts">
+                <dt>Types read whole</dt>
+                <dd data-testid="types-whole">
+                  @for (t of types(doc, true); track t.relationshipType) {
+                    <span class="code">{{ shown(t.relationshipType) }}</span>&ngsp;
+                  } @empty {
+                    None
+                  }
+                </dd>
+                <dt>Types not read whole</dt>
+                <dd data-testid="types-partial">
+                  @for (t of types(doc, false); track t.relationshipType) {
+                    <p><span class="code">{{ shown(t.relationshipType) }}</span> {{ reasons(t.reasons) }}</p>
+                  } @empty {
+                    None
+                  }
+                </dd>
+                <dt>Limits of this source</dt>
+                <dd><idv-codes [codes]="doc.limitations" empty="None reported" /></dd>
+              </dl>
+            </details>
+            @for (g of s.groups; track g.key) {
+              <div data-testid="group">
+                <h5 tabindex="-1" [attr.data-focus]="'group:' + s.node.key + ':' + g.key">{{ group(g.group) }}: {{ totals(g) }}</h5>
+                @if (!g.open) {
+                  <button type="button" data-testid="open-group" [attr.data-focus]="'open-group:' + s.node.key + ':' + g.key" (click)="openGroup(s, g)">
+                    Show {{ g.count.total > page ? 'the first ' + page : 'them' }}<span class="visually-hidden">: {{ group(g.group) }} of {{ s.node.number }}</span>
+                  </button>
+                } @else {
+                  @if (g.items.length > 0) {
+                    <idv-graph-items [items]="g.items" (open)="openNode($event)" (go)="goTo($event.key)" />
+                  }
+                  @if (g.reading; as r) {
+                    @switch (r.state) {
+                      @case ('ready') {
+                        @let its = r.answer;
+                        @if (r.restarted) {
+                          <p class="notice" data-testid="restarted">The list began again from its first page: the source changed, or the page before was too old.</p>
+                        }
+                        <p class="graph-commands">
+                          <span data-testid="range">{{ range(its) }}</span>
+                          @if (its.next !== null) {
+                            <button type="button" data-testid="next" (click)="turn(g.step!, 'next', 'group:' + s.node.key + ':' + g.key)">
+                              Next {{ page }}<span class="visually-hidden">: {{ group(g.group) }} of {{ s.node.number }}</span>
+                            </button>
+                          }
+                          @if (its.before > 0) {
+                            <button type="button" data-testid="first" (click)="turn(g.step!, 'first', 'group:' + s.node.key + ':' + g.key)">
+                              Back to the first {{ page }}<span class="visually-hidden">: {{ group(g.group) }} of {{ s.node.number }}</span>
+                            </button>
+                            <span class="hint" data-testid="not-in-address">The address of this page brings back the first ones.</span>
+                          }
+                        </p>
+                      }
+                      @case ('no-room') {
+                        <p data-testid="no-room">Not read: the view already holds {{ maxNodes }} objects.</p>
+                      }
+                      @case ('inconsistent') {
+                        <div class="alert" role="alert" data-testid="inconsistent">
+                          <strong>This answer does not agree with itself</strong>
+                          <p>Nothing of it is shown.</p>
+                          <button type="button" data-testid="retry" (click)="retry()">Retry</button>
+                        </div>
+                      }
+                      @case ('failed') {
+                        <idv-api-error [error]="r.error" (retry)="retry()" />
+                      }
+                      @case ('waiting') {
+                        <p data-testid="waiting">{{ store.halted() ? 'Not read, because a reading before it failed.' : 'Waiting for the readings before it…' }}</p>
+                      }
+                      @default {
+                        <p data-testid="loading">Reading…</p>
+                      }
+                    }
+                  }
+                  @if (g.step && !s.whole) {
+                    <button type="button" data-testid="close-group" (click)="closeGroup(s, g)">
+                      Hide them<span class="visually-hidden">: {{ group(g.group) }} of {{ s.node.number }}</span>
+                    </button>
+                  }
+                }
+              </div>
+            }
+            @if (s.whole && (doc.next !== null || doc.before > 0)) {
+              <p class="graph-commands">
+                <span data-testid="range">{{ range(doc) }}: the view has no place for more</span>
+                @if (doc.next !== null) {
+                  <button type="button" data-testid="next" (click)="turn(s.step, 'next', 'section:' + s.node.key)">Show the next ones<span class="visually-hidden"> of {{ s.node.number }}</span></button>
+                }
+                @if (doc.before > 0) {
+                  <button type="button" data-testid="first" (click)="turn(s.step, 'first', 'section:' + s.node.key)">Back to the first ones<span class="visually-hidden"> of {{ s.node.number }}</span></button>
+                }
+              </p>
+            }
+          }
+          @if (s.step.kind === 'identity' && s.reading.state === 'ready') {
+            <h5>Its HR record and the principals associated with it</h5>
+            <ng-container [ngTemplateOutlet]="derived" [ngTemplateOutletContext]="{ $implicit: s }" />
+          }
+          @if (s.associated; as a) {
+            <h5 tabindex="-1" [attr.data-focus]="'derived:' + s.node.key">Its identity</h5>
+            @switch (a.state) {
+              @case ('ready') {
+                @let association = a.answer.principal.association;
+                <p>
+                  <span class="tag">Derived, not observed</span>
+                  <idv-outcome [outcome]="association.outcome" [currency]="association.currency" />
+                </p>
+                <ng-container [ngTemplateOutlet]="derived" [ngTemplateOutletContext]="{ $implicit: s }" />
+              }
+              @case ('inconsistent') {
+                <div class="alert" role="alert" data-testid="inconsistent">
+                  <strong>This answer does not agree with itself</strong>
+                  <p>Nothing of it is shown.</p>
+                  <button type="button" data-testid="retry" (click)="retry()">Retry</button>
+                </div>
+              }
+              @case ('failed') {
+                <idv-api-error [error]="a.error" (retry)="retry()" />
+              }
+              @default {
+                <p data-testid="loading">Reading…</p>
+              }
+            }
+          }
+        </section>
+      }
+    </section>
+  </div>
+  <p class="graph-status" role="status" data-testid="status">{{ v.nodes.length }} of {{ maxNodes }} objects shown. {{ message() }}</p>
+}
+<ng-template #derived let-s>
+  @if (s.derived.length > 0) {
+    <idv-graph-items [items]="s.derived" (open)="openNode($event)" (go)="goTo($event.key)" />
+  }
+  @if (s.derived.length < s.derivedTotal) {
+    <p class="notice" data-testid="derived-more">{{ s.derived.length }} of {{ s.derivedTotal }} shown. All of them are on the page of the {{ s.step.kind === 'identity' ? 'identity' : 'principal' }}.</p>
+  }
+</ng-template>

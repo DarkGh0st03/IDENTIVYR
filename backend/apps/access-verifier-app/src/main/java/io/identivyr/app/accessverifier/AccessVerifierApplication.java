@@ -1,6 +1,8 @@
 package io.identivyr.app.accessverifier;
 
 import io.identivyr.platform.security.ServiceTls;
+import io.identivyr.platform.security.commands.CommandEvent;
+import io.identivyr.platform.security.commands.CommandEvent.WhenStopped;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.security.GeneralSecurityException;
@@ -8,6 +10,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.function.ToIntFunction;
 
 /**
  * Asks a cluster, after a remediation, whether the access is really gone (M4-C, ADR-054). One short run that opens no port;
@@ -27,13 +30,24 @@ public final class AccessVerifierApplication {
 
     public static void main(String[] args) {
         if (args.length > 0) {
-            System.err.println("verify-access: takes no argument");
-            System.exit(CONFIGURATION_ERROR);
+            System.exit(record(System.err, event -> {
+                System.err.println("verify-access: takes no argument");
+                event.reason("unexpected-argument");
+                return CONFIGURATION_ERROR;
+            }));
         }
         System.exit(run(System.getenv(), System.out, System.err));
     }
 
     static int run(Map<String, String> environment, PrintStream out, PrintStream err) {
+        return record(err, event -> run(environment, out, err, event));
+    }
+
+    private static int record(PrintStream err, ToIntFunction<CommandEvent> body) {
+        return CommandEvent.record(AccessVerifierApplication.class, "identivyr-access-verifier", "verify-access", WhenStopped.SAY_SO, err, body);
+    }
+
+    private static int run(Map<String, String> environment, PrintStream out, PrintStream err, CommandEvent event) {
         AccessVerifier verifier;
         try {
             VerifierConfiguration c = VerifierConfiguration.load(environment);
@@ -49,14 +63,17 @@ public final class AccessVerifierApplication {
                     line -> out.println("verify-access: " + line));
         } catch (IllegalArgumentException | IOException | GeneralSecurityException e) {
             err.println("verify-access: configuration error: " + e.getMessage());
+            event.failed(e).reason("configuration-error");
             return CONFIGURATION_ERROR;
         }
         try {
             AccessVerifier.Result result = verifier.pass();
+            event.count("answered", result.answered()).count("left", result.left());
             out.println("verify-access: " + result.answered() + " answered, " + result.left() + " left");
             return result.left() == 0 ? 0 : LEFT;
         } catch (IOException e) {
             err.println("verify-access: the core gave no usable answer (" + e.getMessage() + ")");
+            event.failed(e).reason("core-unavailable");
             return CORE_UNAVAILABLE;
         }
     }

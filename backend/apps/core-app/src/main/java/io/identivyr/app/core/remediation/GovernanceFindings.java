@@ -18,7 +18,8 @@ public final class GovernanceFindings implements RemediableFindings {
 
     private static final String SQL = """
             WITH shown AS (SELECT f.document::jsonb AS document FROM identivyr.governance_finding f
-                            WHERE f.finding_key = ? AND f.rule = 'G03' AND f.change IN ('OPENED', 'UNCHANGED', 'CHANGED')
+                            WHERE f.finding_key = ? AND f.rule = 'G03' AND f.object_type = 'k8s.role-binding'
+                              AND f.change IN ('OPENED', 'UNCHANGED', 'CHANGED')
                               AND f.evaluation_sequence = (SELECT max(e.evaluation_sequence) FROM identivyr.governance_evaluation e))
             SELECT document #>> '{detail,problem}', document #>> '{detail,observed,source}', document #>> '{detail,observed,uid}',
                    ARRAY(SELECT concat_ws('/', s ->> 'kind', coalesce(s ->> 'namespace', ''), s ->> 'name')

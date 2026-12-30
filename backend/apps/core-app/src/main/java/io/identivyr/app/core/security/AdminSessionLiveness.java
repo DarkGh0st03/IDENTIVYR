@@ -1,10 +1,14 @@
 package io.identivyr.app.core.security;
 
+import io.identivyr.platform.security.IdentityProviderChannel;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.EnumSet;
+import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -20,7 +24,7 @@ import tools.jackson.databind.json.JsonMapper;
  * the account is disabled, after the role is removed. For a mutation that is not enough. This calls
  * the IdP's userinfo endpoint with the caller's own token (no credential of the core is involved):
  * Keycloak answers {@code 401} once the session is gone or the account disabled, and returns the
- * current client roles otherwise. The answer must name the token's subject and still grant the role.
+ * current client roles otherwise. The answer must name the token's subject, and its roles must still permit a mutation.
  *
  * <p>Fails closed: an unreachable IdP, a timeout, a redirect, an unexpected status, an oversized or
  * malformed answer all refuse the mutation. Nothing of the answer is logged or stored.
@@ -37,32 +41,31 @@ public final class AdminSessionLiveness {
         ACTIVE,
         /** The IdP no longer accepts the token: session ended or account disabled. */
         SESSION_NOT_ACTIVE,
-        /** The session is active but the role is no longer granted. */
+        /** The session is active but its roles no longer permit a mutation. */
         ROLE_NOT_GRANTED,
+        /** The session is active and has a role that acts, but by now the one that checks the ledger too (ADR-062). */
+        ROLES_NOT_SEPARATED,
         /** The IdP could not be asked, or its answer is not usable. */
         UNAVAILABLE
     }
 
     private final URI userinfo;
-    private final int timeoutMillis;
+    private final Duration timeout;
+    private final IdentityProviderChannel channel;
     private final String audience;
-    private final String role;
 
-    public AdminSessionLiveness(AdminStepUpProperties stepUp, AdminOidcProperties oidc, String role) {
+    public AdminSessionLiveness(AdminStepUpProperties stepUp, AdminOidcProperties oidc, IdentityProviderChannel channel) {
+        channel.require("identivyr.security.admin-step-up.userinfo-uri", stepUp.userinfoUri(), oidc.issuerUri());
         this.userinfo = stepUp.userinfoUri();
-        this.timeoutMillis = (int) Math.max(1, stepUp.timeout().toMillis());
+        this.timeout = stepUp.timeout();
+        this.channel = channel;
         this.audience = oidc.audience();
-        this.role = role;
     }
 
     public Result check(Jwt token) {
         HttpURLConnection connection = null;
         try {
-            connection = (HttpURLConnection) userinfo.toURL().openConnection();
-            connection.setInstanceFollowRedirects(false);
-            connection.setConnectTimeout(timeoutMillis);
-            connection.setReadTimeout(timeoutMillis);
-            connection.setUseCaches(false);
+            connection = channel.connection(userinfo, timeout);
             connection.setRequestProperty("Authorization", "Bearer " + token.getTokenValue());
             connection.setRequestProperty("Accept", "application/json");
             int status = connection.getResponseCode();
@@ -86,16 +89,17 @@ public final class AdminSessionLiveness {
                 LOG.warn("Admin session liveness check failed closed: the answer does not name the token's subject");
                 return Result.UNAVAILABLE;
             }
-            JsonNode roles = info.path("resource_access").path(audience).path("roles");
-            if (roles.isArray()) {
-                for (JsonNode granted : roles) {
-                    if (role.equals(text(granted))) {
-                        return Result.ACTIVE;
-                    }
-                }
+            Set<AdminRole> roles = EnumSet.noneOf(AdminRole.class);
+            JsonNode granted = info.path("resource_access").path(audience).path("roles");
+            if (granted.isArray()) {
+                granted.forEach(name -> AdminRole.ofToken(text(name)).ifPresent(roles::add));
             }
-            return Result.ROLE_NOT_GRANTED;
+            if (AdminRole.mayAct(roles)) {
+                return Result.ACTIVE;
+            }
+            return AdminRole.anyActs(roles) ? Result.ROLES_NOT_SEPARATED : Result.ROLE_NOT_GRANTED;
         } catch (IOException | RuntimeException e) {
+            channel.failed(e);
             LOG.warn("Admin session liveness check failed closed: {}", e.getClass().getSimpleName());
             return Result.UNAVAILABLE;
         } finally {

@@ -11,9 +11,14 @@ export type StepKind = 'DECLARATION' | 'MEMBERSHIP' | 'IDENTITY_SWITCH' | 'RULE'
 /** What can be asked now. `actions` and `subjects` are described by each domain in its own way. */
 export interface AccessDomain {
   domain: string;
-  evaluator: string;
-  evaluatorVersion: string;
-  layer: AccessLayer;
+  /** This and the next two are absent from a domain whose answers have several layers: it has `evaluators`. */
+  evaluator?: string;
+  evaluatorVersion?: string;
+  layer?: AccessLayer;
+  /** The format of this domain's answers, if it is not the general one. */
+  evaluationFormat?: string;
+  layers?: AccessLayer[];
+  evaluators?: { layer: AccessLayer; evaluator: string; evaluatorVersion: string }[];
   questions: string[];
   outcomes: AccessOutcome[];
   /** The steps the forward question looks for. This and the next three are absent from a core without potential access. */
@@ -25,10 +30,22 @@ export interface AccessDomain {
   subjects: { kinds: string[]; person: string; accountTypes?: string[] };
   actions: { [kind: string]: string[] | string };
   hypotheses: string[];
+  /** The values a hypothesis can have, by its name. */
+  hypothesisValues?: Record<string, string[]>;
   assumptions: Record<string, string>;
   unmodelledPaths: string[];
   limits: string[];
   sources: string[];
+}
+
+export interface ListCapability {
+  questionFormat: string;
+  evaluationFormat: string;
+  domains: string[];
+  maxLines: number;
+  maxValues?: number;
+  /** How many steps a chain has at most. */
+  maxLength?: number;
 }
 
 export interface AccessCapabilities {
@@ -42,6 +59,12 @@ export interface AccessCapabilities {
   maxInverseWork?: number;
   /** Of a question about one subject. */
   maxWork?: number;
+  /** "What does this account reach?" Absent from a core without it. */
+  reach?: { questionFormat: string; evaluationFormat: string; domains: string[]; maxLines: number; maxValues: number; maxNotEvaluated: number };
+  /** The same question about a PostgreSQL role and about a principal of a directory, and "whom could this identity become?". Absent from a core without them. */
+  roleReach?: ListCapability;
+  membershipReach?: ListCapability;
+  steps?: ListCapability;
   concurrentEvaluations: number;
   maxQuestionBytes: number;
   domains: AccessDomain[];
@@ -158,6 +181,44 @@ export interface AccessEvaluation {
   limits: string[];
 }
 
+/** What one evaluator says of its part of a question about rows. The fields are those of a single answer. */
+export interface RowPart {
+  layer: AccessLayer;
+  outcome: AccessOutcome;
+  currency: AccessCurrency | null;
+  definitive: boolean;
+  conditionalOn: string[];
+  reasons: CodedDetail[];
+  path?: PathStep[];
+  coverage?: CoverageEntry[];
+  residualConditions?: CodedDetail[];
+  provenance: AccessProvenance;
+  digests: { semantic: string; content: string; context: string };
+}
+
+/** One of the three privileges a statement needs, and what it is on. */
+export interface RowPrivilege extends RowPart {
+  privilege: string;
+  on: EntityRef;
+}
+
+/** "Can this role, logged in as itself, do this to the rows of this relation?" (M2-7, ADR-049 §10). */
+export interface RowAccessEvaluation {
+  format: 'row-access-evaluation/1';
+  question: AccessQuestion;
+  /** Never more than the weakest layer. */
+  outcome: AccessOutcome;
+  currency: AccessCurrency | null;
+  definitive: boolean;
+  conditionalOn: string[];
+  /** Why it is DENIED. Empty otherwise. */
+  causes: CodedDetail[];
+  layers: { privileges: RowPart; rowSecurity: RowPart; login: RowPart };
+  privileges: RowPrivilege[];
+  digests: { question: string };
+  limits: string[];
+}
+
 /** One subject of an inverse answer. There is no path: the forward question about the subject gives it. */
 export interface InverseLine {
   subject: EntityRef;
@@ -187,6 +248,72 @@ export interface InverseAccessEvaluation {
   unknown: InverseLine[];
   /** The work of one question ran out before them: nothing is known, not even that nobody can tell. */
   notEvaluated: EntityRef[];
+  provenance: AccessProvenance;
+  digests: { question: string };
+  limits: string[];
+}
+
+/** What does this account reach? The domains that answer it are in the capabilities. */
+export interface ReachQuestion {
+  format: 'access-reach-question/1';
+  domain: string;
+  source: string;
+  subject: { kind: 'user'; name: string };
+  /** One namespace, besides the whole cluster. null: every namespace that is read. */
+  within: string | null;
+}
+
+/** Every one of these verbs, on every one of these resources or URLs, for every one of these names; no name: whatever the name. */
+export interface RulePart {
+  reason: string;
+  verbs: string[];
+  resources: { apiGroup: string; resource: string }[];
+  names: string[];
+  urls: string[];
+}
+
+/** One rule through one binding, as it is written. */
+export interface ReachLine {
+  outcome: 'CONFIRMED' | 'UNKNOWN';
+  /** null for an UNKNOWN only. */
+  currency: AccessCurrency | null;
+  reasons: CodedDetail[];
+  /** Where the rule holds; null: in the whole cluster. */
+  namespace: string | null;
+  binding: EntityRef;
+  ways: { kind: string; name: string; subject: EntityRef; usable: boolean }[];
+  role: EntityRef;
+  roleName: string;
+  rule: EntityRef;
+  verbs: string[];
+  apiGroups: string[];
+  resources: string[];
+  /** Empty: whatever the name. The empty text is a name that a rule can have. */
+  names: string[];
+  urls: string[];
+  /** What of the rule the account does not get through this binding. */
+  notGranted: RulePart[];
+  /** What nobody can tell: neither given nor denied. */
+  undecided: RulePart[];
+  /** What is given, but rests on something that nobody observed. */
+  uncertain: RulePart[];
+}
+
+export interface ReachEvaluation {
+  format: 'access-reach-evaluation/1';
+  question: ReachQuestion;
+  layer: AccessLayer;
+  subjectObserved: boolean;
+  /** Whether no direct grant is missing within what was asked about. */
+  complete: boolean;
+  why: CodedDetail[];
+  /** Lines by outcome, rules that give nothing where they are bound, bindings not examined. */
+  counts: { CONFIRMED: number; UNKNOWN: number; WITHOUT_EFFECT: number; NOT_EVALUATED: number };
+  /** A rule can have several reasons. */
+  withoutEffectReasons: Record<string, number>;
+  /** `onlyCounted`: more than an answer names. */
+  notEvaluated: { onlyCounted: boolean; bindings: EntityRef[]; count: { namespace: string | null; bindings: number }[] };
+  lines: ReachLine[];
   provenance: AccessProvenance;
   digests: { question: string };
   limits: string[];

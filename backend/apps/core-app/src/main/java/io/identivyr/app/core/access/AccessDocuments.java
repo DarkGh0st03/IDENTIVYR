@@ -5,15 +5,20 @@ import io.identivyr.access.AccessResult.Confirmed;
 import io.identivyr.access.AccessResult.Denied;
 import io.identivyr.access.AccessResult.Potential;
 import io.identivyr.access.AccessResult.Unknown;
+import io.identivyr.access.CompositeResult;
 import io.identivyr.access.Condition;
 import io.identivyr.access.DependencySet;
 import io.identivyr.access.EntityRef;
 import io.identivyr.access.EvaluationProvenance;
 import io.identivyr.access.Reason;
 import io.identivyr.access.Witness;
+import io.identivyr.access.directory.DirectoryReach;
 import io.identivyr.access.inverse.InverseAnswer;
 import io.identivyr.access.inverse.InverseAnswer.Line;
 import io.identivyr.access.inverse.InverseEvaluator;
+import io.identivyr.access.kubernetes.KubernetesReach;
+import io.identivyr.access.kubernetes.KubernetesStepChains;
+import io.identivyr.access.postgresql.PostgresqlReach;
 import io.identivyr.app.core.access.AccessQuestion.Answer;
 import io.identivyr.app.core.access.AccessQuestion.PersonAccount;
 import io.identivyr.identity.IdentityReason;
@@ -23,6 +28,8 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
+import java.util.function.Predicate;
 
 /**
  * The JSON documents of the access API (M2-11, ADR-056 §3), described by {@code schemas/access-evaluation-1.schema.json}.
@@ -32,7 +39,9 @@ import java.util.Map;
 public final class AccessDocuments {
 
     static final String EVALUATION = "access-evaluation/1";
+    static final String ROW_EVALUATION = "row-access-evaluation/1";
     static final String INVERSE_EVALUATION = "inverse-access-evaluation/1";
+    static final String REACH_EVALUATION = "access-reach-evaluation/1";
     static final String CAPABILITIES = "access-capabilities/1";
     static final String REFUSAL = "access-refusal/1";
 
@@ -50,24 +59,75 @@ public final class AccessDocuments {
         out.put("layer", r.layer().name());
         out.put("outcome", r.outcome().name());
         standing(out, r);
+        basis(out, r);
+        if (r instanceof Potential) {
+            out.put("directAccess", direct(answer.direct()));
+        }
+        out.put("provenance", provenance(r.provenance()));
+        Map<String, Object> digests = new LinkedHashMap<>();
+        digests.put("question", question.digest());
+        digests.putAll(digests(r));
+        out.put("digests", digests);
+        out.put("limits", question.domain().limits());
+        return out;
+    }
+
+    /** What an outcome rests on, or what is open. */
+    private static void basis(Map<String, Object> out, AccessResult r) {
         switch (r) {
             case Confirmed c -> out.put("path", path(c.witness()));
             case Potential p -> {
                 out.put("path", path(p.enabling()));
                 out.put("residualConditions", conditions(p.openPreconditions()));
-                out.put("directAccess", direct(answer.direct()));
             }
             case Denied d -> out.put("coverage", d.coverage().entries().stream().map(AccessDocuments::entry).toList());
             case Unknown u -> out.put("residualConditions", conditions(u.residual()));
         }
-        out.put("provenance", provenance(r.provenance()));
-        Map<String, Object> digests = new LinkedHashMap<>();
-        digests.put("question", question.digest());
-        digests.put("semantic", r.semanticDigest());
-        digests.put("content", r.contentDigest());
-        digests.put("context", r.contextDigest());
-        out.put("digests", digests);
+    }
+
+    private static Map<String, Object> digests(AccessResult r) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("semantic", r.semanticDigest());
+        out.put("content", r.contentDigest());
+        out.put("context", r.contextDigest());
+        return out;
+    }
+
+    /** What a role can do with the rows of a relation: the whole, its three layers, and the three privileges of the first ({@code schemas/row-access-evaluation-1.schema.json}). */
+    static Map<String, Object> rows(AccessQuestion question, RowAnswer answer) {
+        CompositeResult all = answer.rows().layers();
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("format", ROW_EVALUATION);
+        out.put("question", question.normalised());
+        out.put("outcome", all.outcome().name());
+        out.put("currency", all.currency().map(Enum::name).orElse(null));
+        out.put("definitive", all.definitive());
+        out.put("conditionalOn", List.copyOf(all.conditionalOn()));
+        out.put("causes", answer.causes().stream().map(AccessDocuments::reason).toList());
+        Map<String, Object> layers = new LinkedHashMap<>();
+        layers.put("privileges", finding(new LinkedHashMap<>(), all.l1()));
+        layers.put("rowSecurity", finding(new LinkedHashMap<>(), all.l2()));
+        layers.put("login", finding(new LinkedHashMap<>(), all.l3()));
+        out.put("layers", layers);
+        out.put("privileges", answer.rows().privileges().stream().map(p -> {
+            Map<String, Object> one = new LinkedHashMap<>();
+            one.put("privilege", p.query().action().name());
+            one.put("on", ref(p.query().resource().ref()));
+            return finding(one, p);
+        }).toList());
+        out.put("digests", Map.of("question", question.digest()));
         out.put("limits", question.domain().limits());
+        return out;
+    }
+
+    /** One result that is a part of an answer. */
+    private static Map<String, Object> finding(Map<String, Object> out, AccessResult r) {
+        out.put("layer", r.layer().name());
+        out.put("outcome", r.outcome().name());
+        standing(out, r);
+        basis(out, r);
+        out.put("provenance", provenance(r.provenance()));
+        out.put("digests", digests(r));
         return out;
     }
 
@@ -110,6 +170,91 @@ public final class AccessDocuments {
         out.put("provenance", provenance(answer.provenance()));
         out.put("digests", Map.of("question", question.digest()));
         out.put("limits", question.domain().inverseLimits());
+        return out;
+    }
+
+    /** What an account reaches. Whether something can be missing comes before the lines. */
+    public static Map<String, Object> reach(AskedQuestion question, ReachQuestion.Answer answer) {
+        KubernetesReach.Answer a = answer.reach();
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("format", REACH_EVALUATION);
+        out.put("question", question.normalised());
+        out.put("layer", AccessResult.Layer.L1.name());
+        out.put("subjectObserved", a.accountObserved());
+        out.put("complete", a.complete());
+        out.put("why", a.why().stream().map(AccessDocuments::reason).toList());
+        Map<String, Object> counts = new LinkedHashMap<>();
+        long confirmed = a.lines().stream().filter(KubernetesReach.Line::confirmed).count();
+        counts.put("CONFIRMED", confirmed);
+        counts.put("UNKNOWN", a.lines().size() - confirmed);
+        counts.put("WITHOUT_EFFECT", a.withoutEffect().rules());
+        counts.put("NOT_EVALUATED", a.notEvaluated().count().values().stream().mapToInt(Integer::intValue).sum());
+        out.put("counts", counts);
+        out.put("withoutEffectReasons", a.withoutEffect().reasons());
+        Map<String, Object> left = new LinkedHashMap<>();
+        left.put("onlyCounted", a.notEvaluated().onlyCounted());
+        left.put("bindings", a.notEvaluated().bindings().stream().map(AccessDocuments::ref).toList());
+        left.put("count", a.notEvaluated().count().entrySet().stream().map(e -> {
+            Map<String, Object> of = new LinkedHashMap<>();
+            of.put("namespace", e.getKey().isEmpty() ? null : e.getKey());
+            of.put("bindings", e.getValue());
+            return of;
+        }).toList());
+        out.put("notEvaluated", left);
+        out.put("lines", a.lines().stream().map(AccessDocuments::line).toList());
+        out.put("provenance", provenance(answer.provenance()));
+        out.put("digests", Map.of("question", question.digest()));
+        out.put("limits", question.domain().reachLimits());
+        return out;
+    }
+
+    /** One rule through one binding, as it is written. */
+    private static Map<String, Object> line(KubernetesReach.Line l) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        listed(out, l.confirmed(), l.currency(), l.reasons());
+        out.put("namespace", l.namespace());
+        out.put("binding", ref(l.binding()));
+        out.put("ways", l.ways().stream().map(w -> {
+            Map<String, Object> way = new LinkedHashMap<>();
+            way.put("kind", w.kind());
+            way.put("name", w.name());
+            way.put("subject", ref(w.subject()));
+            way.put("usable", w.usable());
+            return way;
+        }).toList());
+        out.put("role", ref(l.role()));
+        out.put("roleName", l.roleName());
+        out.put("rule", ref(l.rule()));
+        out.put("verbs", l.written().verbs());
+        out.put("apiGroups", l.written().apiGroups());
+        out.put("resources", l.written().resources());
+        out.put("names", l.written().names());
+        out.put("urls", l.written().urls());
+        out.put("notGranted", l.notGranted().stream().map(AccessDocuments::part).toList());
+        out.put("undecided", l.undecided().stream().map(AccessDocuments::part).toList());
+        out.put("uncertain", l.uncertain().stream().map(AccessDocuments::part).toList());
+        return out;
+    }
+
+    /** What is known of something that a list of what a subject reaches names. */
+    static void listed(Map<String, Object> out, boolean confirmed, AccessResult.Currency currency, Collection<Reason> reasons) {
+        out.put("outcome", confirmed ? "CONFIRMED" : "UNKNOWN");
+        out.put("currency", currency == null ? null : currency.name());
+        out.put("reasons", reasons(reasons));
+    }
+
+    private static Map<String, Object> part(KubernetesReach.Part p) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("reason", p.reason());
+        out.put("verbs", p.verbs());
+        out.put("resources", p.resources().stream().map(t -> {
+            Map<String, Object> target = new LinkedHashMap<>();
+            target.put("apiGroup", t.apiGroup());
+            target.put("resource", t.resource());
+            return target;
+        }).toList());
+        out.put("names", p.names());
+        out.put("urls", p.urls());
         return out;
     }
 
@@ -157,9 +302,33 @@ public final class AccessDocuments {
         out.put("maxInverseCandidates", InverseEvaluator.MAX_CANDIDATES);
         out.put("maxInverseWork", InverseEvaluator.MAX_WORK);
         out.put("maxWork", InverseEvaluator.MAX_WORK);
+        Map<String, Object> reach = new LinkedHashMap<>();
+        reach.put("questionFormat", QuestionReader.REACH_FORMAT);
+        reach.put("evaluationFormat", REACH_EVALUATION);
+        reach.put("domains", service.domains().stream().filter(d -> !d.reachLimits().isEmpty()).map(AccessDomain::name).toList());
+        reach.put("maxLines", KubernetesReach.MAX_LINES);
+        reach.put("maxValues", KubernetesReach.MAX_VALUES);
+        reach.put("maxNotEvaluated", KubernetesReach.MAX_NOT_EVALUATED);
+        out.put("reach", reach);
+        out.put("roleReach", list(service, AccessDomain::answersRoleReach, QuestionReader.REACH_FORMAT, RoleReachAnswer.FORMAT,
+                Map.of("maxLines", PostgresqlReach.MAX_LINES, "maxValues", PostgresqlReach.MAX_VALUES)));
+        out.put("membershipReach", list(service, AccessDomain::answersMembershipReach, QuestionReader.REACH_FORMAT, MembershipReachAnswer.FORMAT,
+                Map.of("maxLines", DirectoryReach.MAX_LINES, "maxValues", DirectoryReach.MAX_VALUES)));
+        out.put("steps", list(service, AccessDomain::answersSteps, QuestionReader.STEPS_FORMAT, StepChainsAnswer.FORMAT,
+                Map.of("maxLines", KubernetesStepChains.MAX_LINES, "maxLength", KubernetesStepChains.MAX_LENGTH)));
         out.put("concurrentEvaluations", 1);
         out.put("maxQuestionBytes", QuestionReader.MAX_BYTES);
         out.put("domains", domains);
+        return out;
+    }
+
+    private static Map<String, Object> list(AccessEvaluationService service, Predicate<AccessDomain> answers, String question, String evaluation,
+            Map<String, Integer> bounds) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("questionFormat", question);
+        out.put("evaluationFormat", evaluation);
+        out.put("domains", service.domains().stream().filter(answers).map(AccessDomain::name).toList());
+        out.putAll(new TreeMap<>(bounds));
         return out;
     }
 
@@ -189,18 +358,26 @@ public final class AccessDocuments {
         return witness.steps().stream().map(AccessDocuments::step).toList();
     }
 
-    private static List<Map<String, Object>> conditions(Collection<Condition> conditions) {
+    static List<Map<String, Object>> reasons(Collection<Reason> reasons) {
+        return reasons.stream().map(AccessDocuments::reason).toList();
+    }
+
+    static boolean workLimit(Collection<Reason> why) {
+        return why.contains(Reason.of("work-limit-reached"));
+    }
+
+    static List<Map<String, Object>> conditions(Collection<Condition> conditions) {
         return conditions.stream().map(c -> reason(c.about())).toList();
     }
 
-    private static Map<String, Object> reason(Reason r) {
+    static Map<String, Object> reason(Reason r) {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("code", r.code());
         out.put("detail", r.detail());
         return out;
     }
 
-    private static Map<String, Object> ref(EntityRef e) {
+    static Map<String, Object> ref(EntityRef e) {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("source", e.source());
         out.put("type", e.type());
@@ -208,7 +385,7 @@ public final class AccessDocuments {
         return out;
     }
 
-    private static Map<String, Object> step(Witness.Step s) {
+    static Map<String, Object> step(Witness.Step s) {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("kind", s.kind().name());
         out.put("name", s.name());
@@ -232,7 +409,7 @@ public final class AccessDocuments {
         return out;
     }
 
-    private static Map<String, Object> provenance(EvaluationProvenance p) {
+    static Map<String, Object> provenance(EvaluationProvenance p) {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("evaluatedAt", p.evaluatedAt().toString());
         out.put("configurationDigest", p.configurationDigest());

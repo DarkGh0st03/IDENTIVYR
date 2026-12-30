@@ -1,5 +1,6 @@
 package io.identivyr.app.core.observation;
 
+import io.identivyr.app.core.audit.CorrelationIdFilter;
 import io.identivyr.app.core.observation.JdbcObservationStore.Completed;
 import io.identivyr.app.core.observation.JdbcObservationStore.ObservationStoreUnavailableException;
 import io.identivyr.app.core.observation.JdbcObservationStore.Stored;
@@ -162,8 +163,10 @@ public class ObservationIngestController {
     }
 
     @ExceptionHandler(ObservationStoreUnavailableException.class)
-    ResponseEntity<String> unavailable(ObservationStoreUnavailableException e) {
-        LOG.warn("Observation delivery failed: {}", e.getMessage());
-        return error(503, "store-unavailable");
+    ResponseEntity<String> unavailable(ObservationStoreUnavailableException e, HttpServletRequest request) {
+        String id = CorrelationIdFilter.of(request);
+        LOG.warn("Observation delivery failed: {}, correlation id {}", e.getMessage(), id);
+        return ResponseEntity.status(503).header(CorrelationIdFilter.HEADER, id).contentType(MediaType.APPLICATION_JSON)
+                .body("{\"error\":\"store-unavailable\"}");
     }
 }

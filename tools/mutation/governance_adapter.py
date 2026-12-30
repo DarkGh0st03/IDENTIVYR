@@ -4,17 +4,22 @@ Run: mutate_module.py apps/core-app governance_adapter.py   # it starts one Post
 """
 
 P = "io.identivyr.app.core."
-FAST = [P + "governance.DeclarationsFileTest", P + "projection.DirectoryMembersIT", P + "projection.GovernanceEvaluatorIT"]
-SLOW = [P + "projection.GovernanceHistoryIT", P + "projection.GovernanceEvaluateIT"]
+FAST = [P + "access.DeclarationsFileTest", P + "projection.DirectoryMembersIT", P + "projection.GovernanceEvaluatorIT", P + "projection.LoginRolesIT",
+        P + "access.SourceLoaderTest"]
+SLOW = [P + "projection.GovernanceHistoryIT", P + "projection.GovernanceEvaluateIT", P + "projection.DesiredClustersIT", P + "projection.ObservedChangesIT",
+        P + "projection.SourceBoundsIT", P + "remediation.RemediationApiIT"]
 
-F, G, E, H, D, C, L, V, M = ("ObservedFacts.java", "DirectoryMembers.java", "GovernanceEvaluator.java", "GovernanceHistory.java", "GovernanceDocuments.java",
-                       "GovernanceEvaluate.java", "DeclarationsFile.java", "V9__governance_findings.sql", "DirectoryMemberships.java")
+F, G, E, H, D, C, L, V, M, S, J, K, N = ("ObservedFacts.java", "DirectoryMembers.java", "GovernanceEvaluator.java", "GovernanceHistory.java", "GovernanceDocuments.java",
+                       "GovernanceEvaluate.java", "DeclarationsFile.java", "V9__governance_findings.sql", "DirectoryMemberships.java", "SourceLoader.java",
+                       "GovernanceReader.java", "GovernanceFindings.java", "ObservedChanges.java")
 T = "killed"
 
-# Six faults are expected to survive. Two are about G04: without a configured subtree the objects are already out of scope,
+# Eight faults are expected to survive. Two are about G04: without a configured subtree the objects are already out of scope,
 # so the evaluator is a second barrier; and one run reads member lists and primary groups, so either blinds the control.
 # One: coverage that was never recorded is blocked already by its result, which is not a complete one.
-# The other three: The projection already calls old evidence UNCERTAIN, so each of the two checks on
+# One reads other objects as roles, but only roles are loaded.
+# One takes away one of the two checks that keep a correction to RoleBindings; without both it is detected.
+# The other three: the projection already calls old evidence UNCERTAIN, so each of the two checks on
 # age is a second barrier; and an account that no rule looked at does not carry the reason of a missing number.
 FAULTS = [
     # The declarations file
@@ -64,8 +69,8 @@ FAULTS = [
     ("facts: a person that is not definitive is named", F, "if (a.definitiveCurrent()) {", "if (a.anchor() != null) {", T),
     ("facts: no person is ever definitive", F, "if (a.definitiveCurrent()) {", "if (false) {", T),
     ("facts: every unresolved account has no number", F, " && a.reasons().contains(IdentityReason.NO_IDENTIFIER)", "", T),
-    ("facts: a missing number is unsettled", F, "return new Association(noNumber ? Link.NO_IDENTIFIER : Link.UNSETTLED,",
-     "return new Association(Link.UNSETTLED,", T),
+    ("facts: a missing number is unsettled", F, "return noNumber ? new Association(Link.NO_IDENTIFIER, Optional.empty(), why)\n                : new",
+     "return new", T),
     ("facts: a missing number even if none was looked for", F, "a.outcome() == CorrelationOutcome.UNRESOLVED && a.reasons()", "a.reasons()", "survives"),
 
     # RoleBindings and coverage
@@ -75,9 +80,9 @@ FAULTS = [
      "int count = links.getOrDefault(o.nativeId(), List.of()).size();", T),
     ("facts: the subjects of a binding are lost", F, "subjects(links.getOrDefault(o.nativeId(), List.of()), subjects)", "List.of()", T),
     ("facts: occurrences are ignored", F, 'values(o).containsKey("occurrences") ? item.count("occurrences") : 1;', "1;", T),
-    ("facts: a subject without a kind is a subject", F, 'new Subject(item.text("kind"),', 'new Subject(values(o).getOrDefault("kind", "ServiceAccount"),', T),
+    ("facts: a subject without a kind is a subject", F, 'String kind = item.text("kind");', 'String kind = values(o).getOrDefault("kind", "ServiceAccount");', T),
     ("facts: a service account without a namespace is a subject", F, 'kind.equals("ServiceAccount") ? item.text("namespace") : ', "", T),
-    ("facts: the coverage is not translated", F, "loaded.sources().values().forEach(this::coverage);", "", T),
+    ("facts: the coverage is not translated", F, "loaded.sources().values().forEach(s -> coverage(s.state(), s.coverage(), Set.of()));", "", T),
     ("facts: a coverage has no obstacle", F, "Set<Reason> blocking = new TreeSet<>(one.blocking());", "Set<Reason> blocking = new TreeSet<>();", T),
     ("facts: an old coverage has no reservation", F, "e.freshness() == null ? Set.of() : one.qualifying();", "Set.of();", T),
 
@@ -89,20 +94,20 @@ FAULTS = [
     ("members: no nested group", G, "found.add(member) && member.type().equals(Declarations.GROUP)", "found.add(member) && false", T),
 
     # G04 on the evaluator of M2-8
-    ("G04: no evaluator", E, "Optional.of(new DirectoryMemberships(loaded, membershipSteps))", "Optional.empty()", T),
+    ("G04: no evaluator", E, "Optional.of(memberships)", "Optional.empty()", T),
     ("G04: members that nobody observed are not named", M, "return directory(group).members().of(group);", "return Set.of();", T),
-    ("G04: a directory without subtrees denies", M, 'new AccessResult.Unknown(query, AccessResult.Layer.L1, Set.of(Reason.of("no-configured-subtree")), Set.of(), d.provenance())',
+    ("G04: a directory without subtrees denies", M, 'unknown(query, d, Reason.of("no-configured-subtree"))',
      'new DirectoryMembershipEvaluator(java.util.List.of("other")).evaluate(query, d.facts(), d.provenance())', "survives"),
     ("G04: an old connector does not blind the control", F, "DirectoryMembershipEvaluator.superseded(e).ifPresent(blocking::add);", "", T),
     ("G04: only primary groups are guarded", F, 'Set.of("ad.member-of", "ad.primary-group")', 'Set.of("ad.primary-group")', "survives"),
-    ("G04: a stop at the bound is a failure", E, 'throw new RefusedException("bound:" + e.bound());', "throw e;", T),
+    ("G04: a stop at the bound is a failure", M, "unanswered.put(group, e.bound());", "throw e;", T),
 
     # The evaluation
     ("evaluator: any people source", E, "if (!identity.authoritativeSource().equals(Optional.of(declared.people())))", "if (false)", T),
     ("evaluator: the kind of a source is not checked", E, "if (!connectorType.equals(state.get().connectorType()))", "if (false)", T),
     ("evaluator: the kind of a directory is not checked", E, '        declared.directories().forEach(d -> check(session, d, "active-directory"));\n', "", T),
     ("evaluator: the kind of a cluster is not checked", E, '        declared.clusters().forEach(c -> check(session, c, "kubernetes"));\n', "", T),
-    ("evaluator: the sources are read in another session", E, "new SourceLoader(same(session), bounds)", "new SourceLoader(projection, bounds)", T),
+    ("evaluator: the sources are read in another session", E, "new SourceLoader(same(session), bounds).loadWhatFits(selections", "new SourceLoader(projection, bounds).loadWhatFits(selections", T),
     ("evaluator: runs on their way are not reported", E, "filter(s -> s.openRun() != null)", "filter(s -> false)", T),
     ("evaluator: every run is COMPLETING", E, "s.openRun().run().status()))", '"COMPLETING"))', T),
 
@@ -130,7 +135,7 @@ FAULTS = [
     ("history: the open count counts everything", H, "(int) events.stream().filter(Event::open).count();", "events.size();", T),
 
     # The documents
-    ("documents: compliant objects are listed as not evaluable", D, ".filter(a -> a.outcome() == Outcome.NOT_EVALUABLE)", "", T),
+    ("documents: compliant objects are listed as not evaluable", D, "if (a.outcome() == Outcome.NOT_EVALUABLE) {", "if (true) {", T),
     ("documents: the uid of a binding is its name", D, '"uid", b.ref().nativeId()', '"uid", b.name()+"?"', T),
     ("documents: the subjects of a binding are lost", D, "b.subjects().stream().map(l ->", "b.subjects().stream().limit(1).map(l ->", T),
     ("documents: the proof of a closure is lost", D, 'reasons(a.reasons()), "evidence", evidence(a.evidence()), "coverage", coverage(a.coverage())',
@@ -141,8 +146,8 @@ FAULTS = [
 
     # The command
     ("command: a refusal is a failure", C, "        return 3;", "        return 1;", T),
-    ("command: a failure is a success", C, """getSimpleName());
-            return 1;""", """getSimpleName());
+    ("command: a failure is a success", C, """reason("command-failed");
+            return 1;""", """reason("command-failed");
             return 0;""", T),
     ("command: the message of a failure is printed", C, 'e.getClass().getSimpleName());', 'e.getMessage() + " password");', T),
     ("command: a received run is not mentioned", C, "if (!r.notPublished().isEmpty())", "if (false)", T),
@@ -183,4 +188,47 @@ FAULTS = [
     ("rules: a lost object gives the reason of a disabled rule", H, "notEvaluated(evaluated.declarations().enabled(Rule.valueOf(b.rule)))", "notEvaluated(false)", T),
     ("rules: the evaluation does not say that a rule is disabled", D, "if (a.outcome() == Outcome.NOT_APPLICABLE) {", "if (false) {", T),
     ("rules: every control is written as disabled", D, "if (a.outcome() == Outcome.NOT_APPLICABLE) {", "if (true) {", T),
+    # The login roles of PostgreSQL (FR-029)
+    ("roles: they are not read", F, "        declared.databaseServers().forEach(d -> loaded(d).ifPresent(s -> databaseServer(s, declared.desiredDatabaseServers().contains(d))));\n", "", T),
+    ("roles: a missing login attribute is no login", F, 'item.bool("can_login")', '"true".equals(values(o).get("can_login"))', T),
+    ("roles: a missing name is an empty name", F, """                String name = item.text("name");
+                boolean canLogin""", """                String name = values(o).getOrDefault("name", "");
+                boolean canLogin""", T),
+    ("roles: the built-in range is left out", F, "if (o.type().equals(Declarations.DATABASE_ROLE)) {", 'if (o.type().equals(Declarations.DATABASE_ROLE) && !"true".equals(values(o).get("predefined"))) {', T),
+    ("roles: other objects are roles", F, "if (o.type().equals(Declarations.DATABASE_ROLE)) {", "if (true) {", "survives"),
+    ("roles: a server of another kind", E, '        declared.databaseServers().forEach(s -> check(session, s, "postgresql"));\n', "", T),
+    ("roles: the whole server is loaded", E, "Selection.only(Set.of(Declarations.DATABASE_ROLE), Set.of())", "Selection.EVERYTHING", T),
+    ("roles: another type is loaded", E, "Selection.only(Set.of(Declarations.DATABASE_ROLE), Set.of())", 'Selection.only(Set.of("pg.database"), Set.of())', T),
+    ("roles: a run of a server on its way is not reported", E, "filter(s -> s.openRun() != null)",
+     'filter(s -> s.openRun() != null && !"postgresql".equals(s.connectorType()))', T),
+    ("load: the last type is not the end", S, "            if (kept.size() < next.size()) {\n                return count;\n            }\n", "", T),
+    ("load: the start is after the first item", S, 'new ObjectKey(t, "")', 'new ObjectKey(t, "1")', T),
+    ("load: relationships are read too", S, "types(only.map(ItemTypes::relationships))", "types(Optional.<SortedSet<String>>empty())", T),
+    ("load: what is not kept counts", S, "count += kept.size();", "count += next.size();", T),
+    # All the bindings of a cluster (FR-094)
+    ("desired: the ClusterRoleBindings are not read", F, "declared.desiredClusters().contains(c))", "false)", T),
+    ("desired: they are read for every cluster", F, "declared.desiredClusters().contains(c))", "true)", T),
+    ("desired: their subjects are not read", F, "binding(r.from().type(), wide)", "binding(r.from().type(), false)", T),
+    ("desired: a RoleBinding without its namespace", F, 'o.type().equals(Declarations.ROLE_BINDING) ? item.text("namespace") : ""', '""', T),
+    ("desired: a ClusterRoleBinding lacks a namespace", F, 'o.type().equals(Declarations.ROLE_BINDING) ? item.text("namespace") : ""', 'item.text("namespace")', T),
+    ("desired: one kind for both bindings", D, '? "cluster-binding-divergence" : "binding-divergence"', '? "binding-divergence" : "binding-divergence"', T),
+    ("desired: the kinds are swapped", D, '? "cluster-binding-divergence" : "binding-divergence"', '? "binding-divergence" : "cluster-binding-divergence"', T),
+    ("desired: a withdrawn approval is not looked for", H, "before.stream().map(e -> new OpenFinding(new FindingKey(e.key), e.object)).toList()", "List.of()", T),
+    ("desired: the document is written without the withdrawal", H, "new Evaluated(judged.declarations(), now, judged", "new Evaluated(judged.declarations(), judged.evaluation(), judged", T),
+    ("desired: a missing binding has no name in the list", J, 'detail.has("expected") ? "expected" : "observed"', '"observed"', T),
+    ("desired: only the kind of the detail stops a correction", K, " AND f.object_type = 'k8s.role-binding'", "", "survives"),
+    ("desired: a correction for any finding of G03", K, """ AND f.object_type = 'k8s.role-binding'
+                              AND f.change IN ('OPENED', 'UNCHANGED', 'CHANGED')
+                              AND f.evaluation_sequence = (SELECT max(e.evaluation_sequence) FROM identivyr.governance_evaluation e))
+            SELECT document #>> '{detail,problem}', document #>> '{detail,observed,source}', document #>> '{detail,observed,uid}',
+                   ARRAY(SELECT concat_ws('/', s ->> 'kind', coalesce(s ->> 'namespace', ''), s ->> 'name')
+                           FROM jsonb_array_elements(document #> '{detail,observed,subjects}') s)
+              FROM shown WHERE document #>> '{detail,kind}' = 'binding-divergence' AND """, """
+                              AND f.change IN ('OPENED', 'UNCHANGED', 'CHANGED')
+                              AND f.evaluation_sequence = (SELECT max(e.evaluation_sequence) FROM identivyr.governance_evaluation e))
+            SELECT document #>> '{detail,problem}', document #>> '{detail,observed,source}', document #>> '{detail,observed,uid}',
+                   ARRAY(SELECT concat_ws('/', s ->> 'kind', coalesce(s ->> 'namespace', ''), s ->> 'name')
+                           FROM jsonb_array_elements(document #> '{detail,observed,subjects}') s)
+              FROM shown WHERE """, T),
+    ("desired: what changed shows the other findings of G03", N, " AND e.object_type = 'k8s.role-binding'", "", T),
 ]

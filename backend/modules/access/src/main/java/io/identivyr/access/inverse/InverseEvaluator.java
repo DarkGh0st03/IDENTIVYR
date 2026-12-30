@@ -34,7 +34,7 @@ import java.util.TreeSet;
 public final class InverseEvaluator<F> {
 
     /** OD-14 (ADR-055 part A). */
-    public static final int MAX_CANDIDATES = 1_000;
+    public static final int MAX_CANDIDATES = 25_000;
     static final String TOO_MANY = "inverse-max-candidates";
     /** Steps of all candidates together (ADR-055 A5). A laboratory value: about three seconds. */
     public static final long MAX_WORK = 20_000_000;
@@ -74,6 +74,7 @@ public final class InverseEvaluator<F> {
         Set<Reason> notEnumerable = notEnumerable(action, resource, facts, work);
         List<EntityRef> notEvaluated = new ArrayList<>();
         Map<Outcome, List<Line>> lines = new EnumMap<>(Outcome.class);
+        int denied = 0;
         Map<String, Integer> deniedReasons = new TreeMap<>();
         for (Candidate c : candidates.values()) {
             AccessResult r;
@@ -84,14 +85,17 @@ public final class InverseEvaluator<F> {
                 notEnumerable.add(Reason.of(WORK_LIMIT));
                 continue;
             }
-            lines.computeIfAbsent(r.outcome(), k -> new ArrayList<>()).add(new Line(c.subject(), c.notes(), r));
-            if (r.outcome() == Outcome.DENIED) {
+            if (r.outcome() != Outcome.DENIED) {
+                lines.computeIfAbsent(r.outcome(), k -> new ArrayList<>()).add(new Line(c.subject(), c.notes(), r));
+            } else {
+                // Only counted: of a large source these are nearly all.
+                denied++;
                 r.reasons().stream().map(Reason::code).distinct().forEach(code -> deniedReasons.merge(code, 1, Integer::sum));
             }
         }
         return new InverseAnswer(action, resource, evaluator.layer(), lines.getOrDefault(Outcome.CONFIRMED, List.of()),
                 lines.getOrDefault(Outcome.POTENTIAL, List.of()), lines.getOrDefault(Outcome.UNKNOWN, List.of()),
-                lines.getOrDefault(Outcome.DENIED, List.of()).size(), deniedReasons, notEvaluated, notEnumerable);
+                denied, deniedReasons, notEvaluated, notEnumerable);
     }
 
     /** Only a DENIED on current evidence for every kind of unlisted subject, and a complete list of the others, leave nobody out. */

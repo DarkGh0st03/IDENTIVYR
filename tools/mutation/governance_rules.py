@@ -1,7 +1,7 @@
 """Faults for the governance rules (M3-A; ADR-051). Run: mutate_module.py governance governance_rules.py"""
 
 P = "io.identivyr.governance."
-FAST = [P + "GovernanceRulesTest", P + "ComparisonTest", P + "DeclarationsTest"]
+FAST = [P + "GovernanceRulesTest", P + "LoginRolesTest", P + "ComparisonTest", P + "DeclarationsTest", P + "DesiredClustersTest"]
 SLOW = [P + "GovernancePropertyTest", P + "SyntheticOrganizationTest"]
 
 A, R, D, X, C, F, O, S, K = ("Assessment.java", "GovernanceRules.java", "Declarations.java", "DeclarationDecoder.java", "Comparison.java", "Facts.java",
@@ -33,8 +33,8 @@ FAULTS = [
         return false;""", T),
     # What closes a finding carries its proof
     ("proof: an assessment that closes has none", A, "&& evidence.isEmpty() && coverage.isEmpty()", "&& false", T),
-    ("proof: a compliant object without its coverage", R, "Set.of(Reason.of(code)), evidence, coverage());", "Set.of(Reason.of(code)), evidence, List.of());", T),
-    ("proof: a compliant object without its observation", R, "Set.of(Reason.of(code)), evidence, coverage());", "Set.of(Reason.of(code)), List.of(), coverage());", T),
+    ("proof: a compliant object without its coverage", R, "compliant(code, evidence, coverage());", "compliant(code, evidence, List.of());", T),
+    ("proof: a compliant object without its observation", R, "compliant(code, evidence, coverage());", "compliant(code, List.of(), coverage());", T),
     ("proof: an absence without the reading", R, "o, Map.of())), reading);", "o, Map.of())), List.of());", T),
     ("proof: an absence without what was last seen", R, 'List.of(Evidence.of("last-seen", ref, o, Map.of())), reading', "List.of(), reading", T),
     # G01
@@ -63,7 +63,7 @@ FAULTS = [
             s.compliant("x", List.of(own));
             return;
         }
-        if (n == null) {
+        if (own == null) {
             s.violation(''', T),
     ("G02: an old HR record is used", R, '''if (p == null || !p.observed().current()) {
             // Also''', '''if (p == null) {
@@ -116,8 +116,8 @@ FAULTS = [
     ("G04: the admitted name is compared by case", D, "String folded = fold(member.source(), name);", "String folded = name;", T),
     ("G04: an uncertain answer counts", R, "if (!answer.definitive()) {", "if (answer.outcome() != AccessResult.Outcome.DENIED && answer.outcome() != AccessResult.Outcome.CONFIRMED) {", T),
     ("G04: a denial is a violation", R, "answer.outcome() == AccessResult.Outcome.DENIED", "false", T),
-    ("G04: another subject is accepted in the answer", R, "!answer.query().subject().ref().equals(p.ref()) || ", "", T),
-    ("G04: another group is accepted in the answer", R, " || !answer.query().resource().ref().equals(g.ref())", "", T),
+    ("G04: another subject is accepted in the answer", R, "!answer.query().subject().ref().equals(principal) || ", "", T),
+    ("G04: another group is accepted in the answer", R, " || !answer.query().resource().ref().equals(group)", "", T),
     ("G04: the condition of a member is not severe", R, "s.violation(Severity.HIGH, new Finding.MemberNotAdmitted", "s.violation(Severity.LOW, new Finding.MemberNotAdmitted", T),
     ("G04: an answer to another action is accepted", R, "|| !answer.query().action().equals(Memberships.MEMBER) ", "", T),
     ("G04: an answer at another layer is accepted", R, " || answer.layer() != AccessResult.Layer.L1", "", T),
@@ -126,8 +126,8 @@ FAULTS = [
     ("G04: an answer under another configuration is accepted", R, " || !from.configurationDigest().equals(facts.projectionConfigurationDigest())", "", T),
     ("G04: an answer from another epoch is accepted", R, "\n                || !facts.epochs().entrySet().containsAll(from.epochs().entrySet())", "", T),
     ("G04: a member that nobody observed leaves no trace", R, "unseen.forEach(m -> new Case(", "unseen.stream().limit(0).forEach(m -> new Case(", T),
-    ("G04: a named member that left the subtree is absent", R, "p != null && p.observed().standing() != Standing.NOT_OBSERVED", "p != null", T),
-    ("G04: a doubt about a named member loses its reasons", R, "p != null && p.observed().standing() != Standing.NOT_OBSERVED", "p != null && p.observed().current()", T),
+    ("G04: a named member that left the subtree is absent", R, ": p != null && p.observed().standing() != Standing.NOT_OBSERVED;", ": p != null;", T),
+    ("G04: a doubt about a named member loses its reasons", R, ": p != null && p.observed().standing() != Standing.NOT_OBSERVED;", ": p != null && p.observed().current();", T),
     ("G04: a nested group that is not current is seen", R, "x.ref().equals(m) && x.observed().current()", "x.ref().equals(m)", T),
     ("G04: any group stands for the nested one", R, "x.ref().equals(m) && x.observed().current()", "x.observed().current()", T),
     ("G04: a nested group is looked for among the accounts", R, "m.type().equals(Declarations.GROUP)", "false", T),
@@ -137,10 +137,10 @@ FAULTS = [
     ("G04: the name is enough beside the identifier", D, "id != null ? id.equals(ref.nativeId()) : name.equals(loginName)", "id != null && id.equals(ref.nativeId()) || name.equals(loginName)", T),
     ("G04: an admission holds for another type", D, "type.equals(ref.type()) && (", "(", T),
     # G05 and coverage
-    ("G05: G04 is healthy without an evaluator", R, "if (rule == Rule.G04 && memberships.isEmpty()) {", "if (false) {", T),
-    ("G05: every control misses the evaluator", R, "if (rule == Rule.G04 && memberships.isEmpty()) {", "if (memberships.isEmpty()) {", T),
-    ("G05: member lists are not a premise of G04", R, ', "ad.member-of", "ad.primary-group");', ', "ad.primary-group");', T),
-    ("G05: primary groups are not a premise of G04", R, ', "ad.member-of", "ad.primary-group");', ', "ad.member-of");', T),
+    ("G05: G04 is healthy without an evaluator", R, "if ((rule == Rule.G04 || rule", "if ((false || rule", T),
+    ("G05: every control misses the evaluator", R, "if ((rule == Rule.G04 || rule == Rule.G07 && !source.equals(declared.people())\n                || rule == Rule.G09 && declared.directories().contains(source)) && memberships.isEmpty()) {", "if (memberships.isEmpty()) {", T),
+    ("G05: member lists are not a premise of G04", R, 'Declarations.COMPUTER, "ad.member-of", "ad.primary-group");', 'Declarations.COMPUTER, "ad.primary-group");', T),
+    ("G05: primary groups are not a premise of G04", R, 'Declarations.COMPUTER, "ad.member-of", "ad.primary-group");', 'Declarations.COMPUTER, "ad.member-of");', T),
     ("G05: a source never read is clean", R, "if (relevant.isEmpty()) {", "if (false) {", T),
     ("G05: blocking coverage is not reported", R, "problems.addAll(c.blocking());", "", T),
     ("G05: qualifying coverage is not reported", R, "problems.addAll(c.qualifying());", "", T),
@@ -165,7 +165,7 @@ FAULTS = [
     ("facts: people of another source", R, "facts.people().forEach(x -> expect(", "facts.people().stream().limit(0).forEach(x -> expect(", T),
     ("facts: accounts of another source", R, "facts.accounts().forEach(x -> expect(", "facts.accounts().stream().limit(0).forEach(x -> expect(", T),
     ("facts: groups of another source", R, "facts.groups().forEach(x -> expect(", "facts.groups().stream().limit(0).forEach(x -> expect(", T),
-    ("facts: bindings of another source", R, "facts.bindings().forEach(x -> expect(", "facts.bindings().stream().limit(0).forEach(x -> expect(", T),
+    ("facts: bindings of another source", R, "                expect(x.ref(), clusters, Declarations.ROLE_BINDING);\n", "", T),
     ("facts: any source", R, "!sources.contains(ref.source()) || ", "", T),
     ("facts: any type", R, " || !List.of(types).contains(ref.type())", "", T),
     ("facts: a fact given twice", F, "if (!seen.add(key.apply(item))) {", "if (false && !seen.add(key.apply(item))) {", T),
@@ -186,7 +186,7 @@ FAULTS = [
     ("declarations: HR is also a directory", X, "directories.contains(people) || ", "", T),
     ("declarations: HR is also a cluster", X, "clusters.contains(people) || ", "", T),
     ("declarations: a directory is also a cluster", X, " || directories.stream().anyMatch(clusters::contains)", "", T),
-    ("declarations: an owner outside the perimeter", X, "if (!cluster && !directory) {", "if (false) {", T),
+    ("declarations: an owner outside the perimeter", X, "if (!cluster && !directory && !database) {", "if (false) {", T),
     ("declarations: an owner for any type of a cluster", X, "clusters.contains(source) && type.equals(Declarations.SERVICE_ACCOUNT)", "clusters.contains(source)", T),
     ("declarations: an unknown source of a binding or group", X, "if (!sources.contains(source)) {", "if (false) {", T),
     ("declarations: a duplicate is accepted", X, "if (previous != null) {", "if (false) {", T),
@@ -231,8 +231,8 @@ FAULTS = [
     ("rules: the control of a disabled rule is judged", R, "if (!declared.enabled(rule)) {", "if (false) {", T),
     ("rules: the chosen severity is ignored", R, "severity == Severity.LOW ? severity : declared.severity(rule, severity)", "severity", T),
     ("rules: what grants less is raised too", R, "severity == Severity.LOW ? severity : declared.severity(rule, severity)", "declared.severity(rule, severity)", T),
-    ("rules: a rule that is not named is disabled", D, "setting == null || setting.enabled()", "setting != null && setting.enabled()", T),
-    ("rules: enabled is not read", D, "setting == null || setting.enabled()", "true", T),
+    ("rules: a rule that is not named is disabled", D, "        return setting == null || setting.enabled();", "        return setting != null && setting.enabled();", T),
+    ("rules: enabled is not read", D, "        return setting == null || setting.enabled();", "        return true;", T),
     ("rules: a missing severity is the lowest", D, "setting.severity().orElse(own)", "setting.severity().orElse(Severity.LOW)", T),
     ("rules: G05 can be disabled", X, "if (!enabled && rule == Rule.G05) {", "if (false) {", T),
     ("rules: a severity without effect is accepted", X, "if (!enabled && chosen) {", "if (false) {", T),
@@ -246,4 +246,107 @@ FAULTS = [
                 Optional""", """                text(o, "reason", at);
                 Optional""", T),
     ("rules: the key is required", X, 'given.containsKey("rules")', "true", T),
+    # The login roles of PostgreSQL (FR-029)
+    ("roles: nobody looks at them", R, "            facts.loginRoles().forEach(this::answeredRole);\n", "", T),
+    ("roles: an observation of any quality is judged", R, "if (!present(s, r.ref(), r.observed())) {", "if (false) {", T),
+    ("roles: a role without login is judged", R, "if (!r.canLogin()) {", "if (false) {", T),
+    ("roles: no login is not applicable, and closes nothing", R, 's.compliant("login-not-allowed", List.of(own));', 's.notApplicable("login-not-allowed");', T),
+    ("roles: a person's role is not applicable, and closes nothing", R, 's.compliant("declared-personal", List.of(own))', 's.notApplicable("declared-personal")', T),
+    ("roles: the two answers without an owner are confused", R, 's.compliant("declared-personal"', 's.compliant("login-not-allowed"', T),
+    ("roles: a person's role is asked for an owner", R, "declared.personal(r.ref(), r.name())", "false", T),
+    ("roles: every role is a person's", R, "declared.personal(r.ref(), r.name())", "true", T),
+    ("roles: the owner is not looked up", R, 'owned(s, own, declared.owner(r.ref(), "", r.name()));', "owned(s, own, null);", T),
+    ("roles: the evidence does not show the login", R, 'Map.of("can_login", Boolean.toString(r.canLogin()))', "Map.of()", T),
+    ("roles: the evidence calls the role non-human", R, 'Evidence.of("role", r.ref()', 'Evidence.of("non-human", r.ref()', T),
+    ("roles: names lose their case", R, "declared.personal(r.ref(), r.name())", "declared.personal(r.ref(), r.name().toLowerCase(Locale.ROOT))", T),
+    ("roles: no control says that a server was not read", R, "            control(Rule.G02, s, Declarations.DATABASE_ROLE);\n", "", T),
+    ("roles: the control looks at something else", R, "control(Rule.G02, s, Declarations.DATABASE_ROLE);", 'control(Rule.G02, s, "pg.database");', T),
+    ("roles: a role of any source or type", R, "        facts.loginRoles().forEach(x -> expect(x.ref(), declared.databaseServers(), Declarations.DATABASE_ROLE));\n", "", T),
+    ("roles: a role given twice", F, "        loginRoles = sorted(loginRoles, LoginRole::ref);\n", "", T),
+    ("roles: a role without the epoch of its source", F, "        loginRoles.forEach(x -> used.add(x.ref().source()));\n", "", T),
+    ("roles: the personal roles of another server", D, "databaseServers.get(role.source()).containsKey(name)", "databaseServers.values().stream().anyMatch(r -> r.containsKey(name))", T),
+    ("declarations: a misspelt list of servers", X, 'keys.add("databaseServers");', 'keys.add("databaseServers");\n        }\n        if (((Map<?, ?>) tree).containsKey("databaseServer")) {\n            keys.add("databaseServer");', T),
+    ("declarations: a server with another role", X, "if (source.equals(people) || directories.contains(source) || clusters.contains(source)) {", "if (false) {", T),
+    ("declarations: the HR source is also a server", X, "source.equals(people) || directories.contains(source) ||", "directories.contains(source) ||", T),
+    ("declarations: a directory is also a server", X, "source.equals(people) || directories.contains(source) ||", "source.equals(people) ||", T),
+    ("declarations: a cluster is also a server", X, "directories.contains(source) || clusters.contains(source)) {\n                    throw", "directories.contains(source)) {\n                    throw", T),
+    ("declarations: a server listed twice", X, "once(servers.put(source, Map.copyOf(personal)), at);", "servers.put(source, Map.copyOf(personal));", T),
+    ("declarations: a personal role listed twice", X, """                    once(personal.put(name, named == null ? Optional.empty()
+                            : Optional.of(new EntityRef(people, Declarations.PERSON, text(named, "person", where)))), where);""", """                    personal.put(name, named == null ? Optional.empty()
+                            : Optional.of(new EntityRef(people, Declarations.PERSON, text(named, "person", where))));""", T),
+    ("declarations: a person's role with an owner", X, "if (database && servers.get(source).containsKey(name.name())) {", "if (false) {", T),
+    ("declarations: an owner of any type on a server", X, "servers.containsKey(source) && type.equals(Declarations.DATABASE_ROLE)", "servers.containsKey(source)", T),
+    ("declarations: an owner on a server that is not listed", X, "servers.containsKey(source) && type.equals(Declarations.DATABASE_ROLE)", "type.equals(Declarations.DATABASE_ROLE)", T),
+    # All the bindings of a cluster (FR-094)
+    ("desired: ClusterRoleBindings of a cluster that is not listed", R, "expect(x.ref(), declared.desiredClusters(), Declarations.CLUSTER_ROLE_BINDING);", "expect(x.ref(), clusters, Declarations.CLUSTER_ROLE_BINDING);", T),
+    ("desired: a missing binding is never looked for", R, "            approvals();\n", "", T),
+    ("desired: missing bindings of a cluster that is not listed", R, "            if (declared.desiredClusters().contains(name.source())) {", "            if (true) {", T),
+    ("desired: the part is ignored if another cluster has it", R, "if (declared.desiredClusters().isEmpty()) {", "if (declared.desiredClusters().size() != 1) {", T),
+    ("desired: a binding by its name only", R, "if (!b.name().isEmpty() && b.namespace().isEmpty() == wide) {", "if (!b.name().isEmpty()) {", T),
+    ("desired: a binding without a name is no doubt", R, "                nameless.add(b);\n", "", T),
+    ("desired: a nameless binding that is gone is a doubt", R, "} else if (b.observed().standing() != Standing.NOT_OBSERVED) {", "} else {", T),
+    ("desired: a nameless binding of another cluster is a doubt", R, "b.ref().source().equals(name.source()) && b.ref().type().equals(type)", "b.ref().type().equals(type)", T),
+    ("desired: a nameless binding of another type is a doubt", R, "b.ref().source().equals(name.source()) && b.ref().type().equals(type)", "b.ref().source().equals(name.source())", T),
+    ("desired: a nameless binding of another partition is a doubt", R, "&& (b.observed().partition() == null || b.observed().partition().equals(partition))", "", T),
+    ("desired: a nameless binding of no known partition is no doubt", R, "(b.observed().partition() == null || b.observed().partition().equals(partition))", "partition.equals(b.observed().partition())", T),
+    ("desired: the reading of another cluster", R, "facts.coverage().stream().filter(c -> c.source().equals(name.source())\n                && ", "facts.coverage().stream().filter(c -> ", T),
+    ("desired: the reading of another partition", R, "&& c.partition().equals(partition) && c.type().equals(type)).toList()", "&& c.type().equals(type)).toList()", T),
+    ("desired: the reading of another type", R, "&& c.partition().equals(partition) && c.type().equals(type)).toList()", "&& c.partition().equals(partition)).toList()", T),
+    ("desired: an old binding with the name is there", R, "named.stream().filter(b -> b.observed().standing() != Standing.NOT_OBSERVED).toList()", "named", T),
+    ("desired: a binding in doubt is not there", R, "named.stream().filter(b -> b.observed().standing() != Standing.NOT_OBSERVED).toList()", "named.stream().filter(b -> b.observed().current()).toList()", T),
+    ("desired: one compliant binding is enough", R, "said.stream().allMatch(a -> a.outcome() == Outcome.COMPLIANT)", "said.stream().anyMatch(a -> a.outcome() == Outcome.COMPLIANT)", T),
+    ("desired: a binding that differs is as approved", R, 's.notApplicable("judged-as-observed");', 's.compliant("as-approved", said.stream().flatMap(a -> a.evidence().stream()).toList());', T),
+    ("desired: one doubt hides the binding that differs", R, "said.stream().anyMatch(a -> a.outcome() == Outcome.VIOLATION)", "said.stream().allMatch(a -> a.outcome() == Outcome.VIOLATION)", T),
+    ("desired: the reasons of the binding are lost", R, "s.notEvaluable(said.stream().flatMap(a -> a.reasons().stream()).collect(Collectors.toSet()));", 's.notEvaluable("binding-not-evaluated");', T),
+    ("desired: nobody read, so it is not there", R, """        if (reading.isEmpty()) {
+            s.notEvaluable(Set.of(new Reason("coverage-not-reported", name""", """        if (false) {
+            s.notEvaluable(Set.of(new Reason("coverage-not-reported", name""", T),
+    ("desired: any reading is enough", R, "        if (!reading.stream().allMatch(Coverage::clean)) {", "        if (false) {", T),
+    ("desired: the problems of the reading are lost", R, """            reading.forEach(c -> {
+                why.addAll(c.blocking());
+                why.addAll(c.qualifying());
+            });
+            s.notEvaluable(why);
+            return;
+""", """            s.notEvaluable(why);
+            return;
+""", T),
+    ("desired: a missing binding is HIGH", R, "s.violation(Severity.LOW, new Finding.ApprovedBindingMissing", "s.violation(Severity.HIGH, new Finding.ApprovedBindingMissing", T),
+    ("desired: the configured severity raises a missing binding", R, "s.violation(Severity.LOW, new Finding.ApprovedBindingMissing", "s.violation(declared.severity(Rule.G03, Severity.LOW), new Finding.ApprovedBindingMissing", T),
+    ("desired: the condition without the subjects", R, "        approved.subjects().forEach(x -> condition.addAll(List.of(x.kind(), x.namespace(), x.name())));\n        List<Evidence> seen", "        List<Evidence> seen", T),
+    ("desired: the condition without the role", R, 'List.of("MISSING", approved.roleRef().kind(), approved.roleRef().name())', 'List.of("MISSING", approved.roleRef().kind())', T),
+    ("desired: the last observation is not shown", R, "new Finding.ApprovedBindingMissing(type, name.namespace(), name.name(), approved), condition, seen, Set.of())", "new Finding.ApprovedBindingMissing(type, name.namespace(), name.name(), approved), condition, List.of(), Set.of())", T),
+    ("desired: the oldest observation is shown", R, "named.stream().max(Comparator.comparing((Binding b)", "named.stream().min(Comparator.comparing((Binding b)", T),
+    ("desired: one key for the approvals of all namespaces", R, 'new EntityRef(source, APPROVED_ROLE_BINDING, namespace + "/" + name)', "new EntityRef(source, APPROVED_ROLE_BINDING, name)", T),
+    ("desired: one type for both approvals", R, "namespace.isEmpty() ? new EntityRef(source, APPROVED_CLUSTER_ROLE_BINDING, name)", "namespace.isEmpty() ? new EntityRef(source, APPROVED_ROLE_BINDING, name)", T),
+    ("desired: the control without the ClusterRoleBindings", R, "declared.desiredClusters().contains(c) ? List.of(bindings, wide) : List.of(bindings)", "List.of(bindings)", T),
+    ("desired: the control always wants the ClusterRoleBindings", R, "declared.desiredClusters().contains(c) ? List.of(bindings, wide) : List.of(bindings)", "List.of(bindings, wide)", T),
+    ("desired: the control without the subjects of the ClusterRoleBindings", R, 'List.of(Declarations.CLUSTER_ROLE_BINDING, "k8s.binding-subject", "k8s.has-subject")', "List.of(Declarations.CLUSTER_ROLE_BINDING)", T),
+    ("withdrawn: a disabled rule is a withdrawal", R, "if (approval && declared.enabled(Rule.G03) && ", "if (approval && ", T),
+    ("withdrawn: a cluster that is no longer listed is a withdrawal", R, " && declared.desiredClusters().contains(f.object().source()) && judged.add", " && judged.add", T),
+    ("withdrawn: what was judged is withdrawn too", R, " && declared.desiredClusters().contains(f.object().source()) && judged.add(f.key())) {",
+     " && declared.desiredClusters().contains(f.object().source())) {", T),
+    ("withdrawn: any object of G03", R, "                    && Set.of(APPROVED_ROLE_BINDING, APPROVED_CLUSTER_ROLE_BINDING).contains(f.object().type());", ";", T),
+    ("withdrawn: a finding of another rule", R, "f.key().rule() == Rule.G03\n                    && Set.of", "Set.of", T),
+    ("withdrawn: only ClusterRoleBindings", R, "Set.of(APPROVED_ROLE_BINDING, APPROVED_CLUSTER_ROLE_BINDING)", "Set.of(APPROVED_CLUSTER_ROLE_BINDING)", T),
+    ("withdrawn: only RoleBindings", R, "Set.of(APPROVED_ROLE_BINDING, APPROVED_CLUSTER_ROLE_BINDING)", "Set.of(APPROVED_ROLE_BINDING)", T),
+    ("withdrawn: the other findings are lost", R, "evaluation.epochs(), evaluation.findings(), assessments);", "evaluation.epochs(), List.of(), assessments);", T),
+    ("desired: a RoleBinding approves the ClusterRoleBinding with its name", R, "declared.approved(b.ref().source(), b.namespace(), b.name())", 'java.util.Optional.ofNullable(declared.approved(b.ref().source(), b.namespace(), b.name())).orElse(declared.approved(b.ref().source(), "a", b.name()))', T),
+    ("desired: the proof of the first binding only", R, "said.stream().flatMap(a -> a.evidence().stream()).toList()", "said.getFirst().evidence()", T),
+    ("missing: one clean reading among several is a proof", S, "!coverage.stream().allMatch(Facts.Coverage::clean)", "coverage.stream().noneMatch(Facts.Coverage::clean)", T),
+    ("withdrawn: the assessments are not in order", R, "        assessments.sort(Comparator.comparing(Assessment::key));\n        return new Evaluation(evaluation", "        return new Evaluation(evaluation", T),
+    ("withdrawn: any absence needs no proof", A, "boolean withdrawn = outcome == Outcome.ABSENT && (reasons.equals(Set.of(Reason.of(GovernanceRules.WITHDRAWN)))\n                || reasons.equals(Set.of(Reason.of(GovernanceRules.PAIR_WITHDRAWN)))\n                || reasons.equals(Set.of(Reason.of(GovernanceRules.ENTRUSTMENT_WITHDRAWN))));", "boolean withdrawn = outcome == Outcome.ABSENT;", T),
+    ("withdrawn: compliance needs no proof", A, "boolean withdrawn = outcome == Outcome.ABSENT && ", "boolean withdrawn = ", T),
+    ("missing: no reading is a proof", S, "if (coverage.isEmpty() || !coverage", "if (!coverage", T),
+    ("missing: any reading is a proof", S, "coverage.isEmpty() || !coverage.stream().allMatch(Facts.Coverage::clean)", "coverage.isEmpty()", T),
+    ("missing: every finding goes without evidence", S, "if (detail instanceof ApprovedBindingMissing || detail instanceof ApprovedMemberMissing\n                || detail instanceof ApprovedDatabaseMembershipMissing || detail instanceof ApprovedDatabaseGrantMissing) {", "if (!(detail instanceof ControlNotEvaluable)) {", T),
+    ("declarations: a misspelt list of clusters", X, 'keys.add("desiredClusters");', 'keys.add("desiredClusters");\n        }\n        if (((Map<?, ?>) tree).containsKey("desiredCluster")) {\n            keys.add("desiredCluster");', T),
+    ("declarations: a cluster listed twice", X, "once(desiredClusters.add(source) ? null : source, at);", "desiredClusters.add(source);", T),
+    ("declarations: a cluster that is not declared", X, 'Map<String, Object> o = object(item, at, "source", "clusterRoleBindings");\n                String source = member(o, clusters, at);', 'Map<String, Object> o = object(item, at, "source", "clusterRoleBindings");\n                String source = text(o, "source", at);', T),
+    ("declarations: a ClusterRoleBinding approved twice", X, 'once(bindings.put(new BindingName(source, "", segment(b, "name", where)), approved(b, where, Set.of("ClusterRole"))), where);', 'bindings.put(new BindingName(source, "", segment(b, "name", where)), approved(b, where, Set.of("ClusterRole")));', T),
+    ("declarations: a ClusterRoleBinding with a Role", X, 'approved(b, where, Set.of("ClusterRole"))', 'approved(b, where, Set.of("Role", "ClusterRole"))', T),
+    ("declarations: a slash in the name of a ClusterRoleBinding", X, 'segment(b, "name", where)', 'text(b, "name", where)', T),
+    ("declarations: a slash in a namespace", X, 'segment(o, "namespace", at)', 'text(o, "namespace", at)', T),
+    ("declarations: a slash in the name of a RoleBinding", X, 'segment(o, "namespace", at), segment(o, "name", at)', 'segment(o, "namespace", at), text(o, "name", at)', T),
+    ("declarations: the documents of today are refused for a slash", X, "BindingName name = desiredClusters.contains(source)", "BindingName name = clusters.contains(source)", T),
 ]

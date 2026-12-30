@@ -10,8 +10,9 @@ import org.springframework.context.annotation.Configuration;
  *
  * <p>The runtime connects as {@code identivyr_app} (see {@code application.yml}). At startup it
  * validates the schema with Flyway and never migrates: pending, missing or modified migrations stop
- * the startup, so the core never runs against a schema it was not built for. Migrations are applied
- * beforehand by the separate {@code migrate} command ({@link PlatformDatabaseMigration}).
+ * the startup, and so do those of a later version. Only the startup is checked: not the commands, nor
+ * a core that is already running when its database is migrated. Migrations are applied beforehand by
+ * the separate {@code migrate} command ({@link PlatformDatabaseMigration}).
  */
 @Configuration(proxyBeanMethods = false)
 class PersistenceConfiguration {

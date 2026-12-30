@@ -2,6 +2,7 @@
  * "Who has this access?" on the access page (M2-12), through the real router, interceptor and HTTP testing backend, on
  * answers of the core (src/testing/inverse-access-documents.ts).
  */
+import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { REAL_CAPABILITIES, REAL_CONFIRMED } from '../../testing/access-documents';
 import { ACCESS_CAPABILITIES, INVERSE_EVALUATION, INVERSE_QUESTION, violations } from '../../testing/contract-schema';
@@ -16,6 +17,7 @@ import {
 import { all, carriesOverride, open, overridden, q, settle } from '../../testing/page-harness';
 import { ACCESS_CAPABILITIES_URL, ACCESS_EVALUATIONS_URL, INVERSE_EVALUATIONS_URL } from './access-api';
 import { AccessCapabilities, InverseAccessEvaluation } from './access.models';
+import { RowParts } from './row-parts';
 
 const EVERY: ReadonlyArray<[string, InverseAccessEvaluation]> = [
   ['Kubernetes', REAL_WHO_KUBERNETES],
@@ -468,5 +470,126 @@ describe('The whole text of who has an access, so that nothing can go missing un
       ...Object.entries(p.domain).map(([k, v]) => [`Taken as given: ${k}`, v]),
     ]);
     expect(facts(el, 'provenance')).toEqual(expect.arrayContaining([...Object.entries(p.epochs).map(([k, v]) => [`Epoch of ${k}`, v]), ['Projection configuration', p.configurationDigest]]));
+  });
+});
+
+describe('A long list of subjects', () => {
+  type List = 'confirmed' | 'unknown' | 'potential' | 'notEvaluated';
+  const COUNT = { confirmed: 'CONFIRMED', unknown: 'UNKNOWN', potential: 'POTENTIAL', notEvaluated: 'NOT_EVALUATED' } as const;
+  const PART: Record<List, string> = { confirmed: 'confirmed', unknown: 'unknown', potential: 'potential', notEvaluated: 'not-evaluated' };
+  const OTHERS = 'The others are in this answer too: search, or show more.';
+
+  /** So many subjects in one list, called s-0, S-1, s-2 and so on. */
+  const many = (n: number, list: List = 'confirmed') =>
+    vary(REAL_WHO_KUBERNETES, (d) => {
+      const line = d.confirmed[0];
+      const ref = (i: number) => ({ ...line.subject, nativeId: `${i % 2 ? 'S' : 's'}-${i}` });
+      d.confirmed = [];
+      if (list === 'notEvaluated') {
+        d.notEvaluated = Array.from({ length: n }, (_, i) => ref(i));
+      } else {
+        d[list] = Array.from({ length: n }, (_, i) => ({ ...line, ...(list === 'unknown' ? { currency: null, definitive: false } : {}), subject: ref(i) }));
+      }
+      d.counts = { candidates: n, CONFIRMED: 0, POTENTIAL: 0, UNKNOWN: 0, DENIED: 0, NOT_EVALUATED: 0, [COUNT[list]]: n };
+    });
+  const rows = (el: HTMLElement) => all(el, '[data-testid="inverse-answer"] ul.path > li');
+  const names = (el: HTMLElement) => rows(el).map((r) => /s-\d+/i.exec(r.textContent!)![0]);
+
+  it('is written whole, with nothing added, up to 200 subjects', async () => {
+    const { el } = await answered(many(200));
+    expect(rows(el)).toHaveLength(200);
+    for (const id of ['part-search', 'part-shown', 'part-more']) expect(q(el, id)).toBeNull();
+  });
+
+  it('is written in part from 201 on, and says so', async () => {
+    const page = await answered(many(201));
+    expect(rows(page.el)).toHaveLength(200);
+    expect(page.el.textContent).toContain('Have the access (201)');
+    expect(text(page.el, 'part-shown')).toBe(`Shown: the first 200 of 201. ${OTHERS}`);
+    expect(q(page.el, 'part-shown')!.getAttribute('role')).toBe('status');
+    expect(text(page.el, 'part-more')).toBe('Show 1 more');
+    click(page.el, 'part-more');
+    page.render();
+    expect(rows(page.el)).toHaveLength(201);
+    expect(text(page.el, 'part-shown')).toBe('Shown: all 201.');
+    expect(q(page.el, 'part-more')).toBeNull();
+    expect(document.activeElement).toBe(rows(page.el)[200]); // the first of the new ones
+  });
+
+  it('keeps the order of the core, and leads to every subject of the longest answer', async () => {
+    const page = await answered(many(20_400));
+    expect(names(page.el).slice(0, 3)).toEqual(['s-0', 'S-1', 's-2']);
+    expect(text(page.el, 'part-shown')).toBe(`Shown: the first 200 of 20400. ${OTHERS}`);
+    click(page.el, 'part-more');
+    page.render();
+    expect(names(page.el).slice(199, 202)).toEqual(['S-199', 's-200', 'S-201']);
+    expect(rows(page.el)).toHaveLength(400);
+    expect(text(page.el, 'part-shown')).toBe(`Shown: the first 400 of 20400. ${OTHERS}`);
+    type(page.el, 'part-search', ' s-20399 ');
+    page.render();
+    expect(names(page.el)).toEqual(['S-20399']);
+    expect(text(page.el, 'part-shown')).toBe('Shown: the 1 that matches, out of 20400.');
+    type(page.el, 'part-search', 's-2039');
+    page.render();
+    expect(text(page.el, 'part-shown')).toBe('Shown: the 11 that match, out of 20400.');
+    type(page.el, 'part-search', 's-20');
+    page.render();
+    expect(rows(page.el)).toHaveLength(200);
+    expect(text(page.el, 'part-shown')).toBe(`Shown: the first 200 of the 511 that match, out of 20400. ${OTHERS}`);
+    page.http.verify(); // nothing is asked of the core
+  });
+
+  it.each([
+    ['confirmed', 'Have the access'],
+    ['unknown', 'Not determinable'],
+    ['potential', 'Potential'],
+    ['notEvaluated', 'Not evaluated'],
+  ] as const)('does not let a search without a match look like no access: %s', async (list, name) => {
+    const page = await answered(many(201, list));
+    const part = q(page.el, PART[list]) as HTMLElement;
+    expect(part.querySelectorAll('ul.path > li')).toHaveLength(200);
+    expect(q(part, 'part-search')!.getAttribute('aria-label')).toBe(`Identifier contains, in the list ${name}`);
+    type(part, 'part-search', 'nobody');
+    page.render();
+    expect(rows(page.el)).toHaveLength(0);
+    expect(text(part, 'part-shown')).toBe(
+      `No identifier in the list "${name}" contains this. That does not say that the subject is without the access: it can be in another list of this ` +
+        'answer, among the denied, who are only counted, or not known to the core.',
+    );
+    expect(q(part, 'part-more')).toBeNull();
+  });
+
+  it('calls the list of a group Members in its search too', async () => {
+    const page = await answered(vary(REAL_WHO_DIRECTORY, (d) => {
+      d.confirmed = Array.from({ length: 201 }, () => structuredClone(d.confirmed[0]));
+      d.counts = { ...d.counts, candidates: d.counts.candidates - d.counts.CONFIRMED + 201, CONFIRMED: 201 };
+    }));
+    expect(q(page.el, 'part-search')!.getAttribute('aria-label')).toBe('Identifier contains, in the list Members');
+  });
+
+  it('starts again with another answer', async () => {
+    const page = await answered(many(1_000));
+    click(page.el, 'part-more');
+    page.render();
+    type(page.el, 'part-search', 's-7');
+    page.render();
+    click(page.el, 'ask');
+    page.render();
+    page.http.expectOne({ url: INVERSE_EVALUATIONS_URL, method: 'POST' }).flush(many(900));
+    await settle(page.harness);
+    expect((q(page.el, 'part-search') as HTMLInputElement).value).toBe('');
+    expect(rows(page.el)).toHaveLength(200);
+    expect(text(page.el, 'part-shown')).toBe(`Shown: the first 200 of 900. ${OTHERS}`);
+  });
+
+  it('starts again with another list, where the page keeps the old one in its place', () => {
+    const list = signal(Array.from({ length: 1_000 }, (_, i) => `s-${i}`));
+    const parts = new RowParts(list, (name) => name);
+    parts.wanted.set('s-7');
+    parts.more();
+    expect(parts.shown()).toHaveLength(111);
+    list.set(Array.from({ length: 900 }, (_, i) => `t-${i}`));
+    expect(parts.wanted()).toBe('');
+    expect(parts.shown()).toHaveLength(200);
   });
 });

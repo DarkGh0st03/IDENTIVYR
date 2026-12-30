@@ -52,6 +52,7 @@ import java.sql.Statement;
 import java.time.Duration;
 import io.identivyr.app.core.projection.JdbcCurrentStateProjection;
 import io.identivyr.app.core.projection.ProjectionDocuments;
+import io.identivyr.testsupport.api.ShowsApi;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -102,6 +103,7 @@ import org.springframework.context.ConfigurableApplicationContext;
  * the real connector. Requirement and test identifiers: docs/08-engineering/m1.2-traceability.md
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+@ShowsApi(also = {"PUT /service/v1/observation-runs/{run}/*403", "POST /api/v1/admin/observation-runs/* 4*"}, except = "* 429") // RequestLimitsIT
 class ConnectorAuthorizationIT {
 
     static final String CORE = "spiffe://identivyr.lab/core";
@@ -765,6 +767,14 @@ class ConnectorAuthorizationIT {
             assertThat(abandonAsAdmin(baseline, RunId.random().toString(), ISSUER.adminToken(), Map.of()).statusCode()).isEqualTo(404);
             assertThat(abandonAsAdmin(baseline, "not-a-run", ISSUER.adminToken(), Map.of()).statusCode()).isEqualTo(400);
             run(source).observe(ALPHA, "a1").observe(BETA, "b1").deliver(baseline, CLIENT, 200, "PUBLISHED");
+
+            // Who accepts no JSON gets no answer, and the run is abandoned all the same.
+            Run unread = run(source).observe(ALPHA, "a1");
+            unread.openAndSend(baseline, CLIENT);
+            var none = abandonAsAdmin(baseline, unread.id.toString(), ISSUER.adminToken(), Map.of("Accept", "application/xml"));
+            assertThat(none.statusCode()).isEqualTo(406);
+            assertThat(none.body()).isEmpty();
+            assertThat(sql("SELECT status FROM identivyr.observation_run WHERE run_id = '" + unread.id + "'")).isEqualTo("ABANDONED");
         }
 
         @Test
@@ -836,8 +846,24 @@ class ConnectorAuthorizationIT {
             assertThat(sql("SELECT string_agg(coalesce(payload::json ->> 'reason', 'none'), ',' ORDER BY sequence)"
                     + " FROM identivyr.ledger_event WHERE sequence > " + beforeSession + " AND event_type = 'admin.access.denied'"))
                     .isEqualTo("session-not-active,none,session-unverifiable");
-            // A recent step-up (30 s ago) is enough.
-            var recent = abandonAsAdmin(baseline, id, ISSUER.token(c -> c.claim("auth_time", now - 30)), Map.of());
+            // SR-006: whoever checks the ledger does not act, in the token or, since then, at the IdP.
+            long beforeRoles = ledgerHead();
+            for (String acting : List.of("platform-operator", "platform-admin")) {
+                assertThat(abandonAsAdmin(baseline, id, ISSUER.tokenWithRoles(acting, "platform-auditor"), Map.of()).statusCode()).isEqualTo(403);
+                ISSUER.changeRoles(ADMIN, acting, "platform-auditor");
+                try {
+                    assertThat(abandonAsAdmin(baseline, id, ISSUER.tokenWithRoles(acting), Map.of()).statusCode()).isEqualTo(403);
+                } finally {
+                    ISSUER.restore(ADMIN);
+                }
+            }
+            assertThat(row(open)).isEqualTo(before);
+            assertThat(sql("SELECT string_agg(coalesce(payload::json ->> 'reason', 'none'), ',' ORDER BY sequence)"
+                    + " FROM identivyr.ledger_event WHERE sequence > " + beforeRoles + " AND event_type = 'admin.access.denied'"))
+                    .isEqualTo("roles-not-separated,roles-not-separated,roles-not-separated,roles-not-separated");
+            // A recent step-up (30 s ago) is enough, and so is the role that operates.
+            var recent = abandonAsAdmin(baseline, id, ISSUER.token(c -> c.claim("auth_time", now - 30)
+                    .claim("resource_access", Map.of(LocalIssuer.AUDIENCE, Map.of("roles", List.of("platform-operator"))))), Map.of());
             assertThat(recent.statusCode()).as(recent.body()).isEqualTo(200);
             assertThat(rejection(open)).isEqualTo("ABANDONED:EXPLICIT:none:none:none");
         }
@@ -1597,6 +1623,7 @@ class ConnectorAuthorizationIT {
             }
             client++;
         }
+        p.put("identivyr.viewed-objects.keys-file", PlatformTestDatabase.VIEWED_OBJECT_KEYS.toString());
         p.putAll(extra);
         // As command-line arguments: they override application.yml (builder properties would only be defaults).
         String[] args = p.entrySet().stream().map(e -> "--" + e.getKey() + "=" + e.getValue()).toArray(String[]::new);

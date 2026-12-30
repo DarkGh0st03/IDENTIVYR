@@ -1,0 +1,82 @@
+DENIED after the login, and another role by SET ROLE finds none	36010
+UNKNOWN for a role to begin as, which by SET ROLE finds none	732
+UNKNOWN for a role to begin as, which by SET ROLE finds rows	3264
+UNKNOWN: a materialized-view	92
+UNKNOWN: a policy applies	638
+UNKNOWN: a run that could not read everything proves no absence	15550
+UNKNOWN: a session could begin as another role	2090
+UNKNOWN: a view	465
+UNKNOWN: granted on columns	346
+UNKNOWN: no statement does this	1780
+UNKNOWN: nothing is supposed about the login	1249
+UNKNOWN: outside the discovery	4327
+a cause: no-policy-lets-a-row-through	26483
+a cause: password-expired	2663
+a cause: privilege-not-held CONNECT	4830
+a cause: privilege-not-held DELETE	10134
+a cause: privilege-not-held INSERT	8858
+a cause: privilege-not-held SELECT	9485
+a cause: privilege-not-held UPDATE	9411
+a cause: privilege-not-held USAGE	2562
+a cause: role-cannot-log-in	6558
+a cause: role-connection-limit-is-zero	2223
+decided, DELETE_ROWS: CONFIRMED	2766
+decided, DELETE_ROWS: DENIED	10848
+decided, DELETE_ROWS: UNKNOWN	6080
+decided, INSERT_ROWS: CONFIRMED	2941
+decided, INSERT_ROWS: DENIED	10590
+decided, INSERT_ROWS: UNKNOWN	6219
+decided, READ_ROWS: CONFIRMED	2606
+decided, READ_ROWS: DENIED	11422
+decided, READ_ROWS: UNKNOWN	8176
+decided, UPDATE_ROWS: CONFIRMED	2739
+decided, UPDATE_ROWS: DENIED	10846
+decided, UPDATE_ROWS: UNKNOWN	6062
+decided, admitted-with-password: CONFIRMED	5299
+decided, admitted-with-password: DENIED	20065
+decided, admitted-with-password: UNKNOWN	11491
+decided, admitted-without-password: CONFIRMED	5753
+decided, admitted-without-password: DENIED	19071
+decided, admitted-without-password: UNKNOWN	10716
+decided, nothing supposed: DENIED	4570
+decided, nothing supposed: UNKNOWN	4330
+not compared: foreign-table DELETE_ROWS	249
+not compared: foreign-table INSERT_ROWS	522
+not compared: foreign-table READ_ROWS	461
+not compared: foreign-table UPDATE_ROWS	217
+not compared: materialized-view DELETE_ROWS	93
+not compared: materialized-view INSERT_ROWS	165
+not compared: materialized-view UPDATE_ROWS	143
+not compared: sequence DELETE_ROWS	33
+not compared: sequence INSERT_ROWS	477
+not compared: sequence UPDATE_ROWS	262
+questions	100058
+samples	188
+with settings of the role, which every answer declares as not observed: CONFIRMED and wrong	632
+with settings, UNKNOWN: a foreign-table	158
+with settings, UNKNOWN: a materialized-view	22
+with settings, UNKNOWN: a policy applies	331
+with settings, UNKNOWN: a run that could not read everything proves no absence	2411
+with settings, UNKNOWN: a session could begin as another role	1846
+with settings, UNKNOWN: a view	87
+with settings, UNKNOWN: granted on columns	668
+with settings, UNKNOWN: no statement does this	523
+with settings, UNKNOWN: nothing is supposed about the login	229
+with settings, UNKNOWN: outside the discovery	858
+with settings: CONFIRMED	2334
+with settings: CONFIRMED and wrong, idv_diff_r0 DELETE_ROWS, the server other 25006	34
+with settings: CONFIRMED and wrong, idv_diff_r0 INSERT_ROWS, the server other 25006	34
+with settings: CONFIRMED and wrong, idv_diff_r0 UPDATE_ROWS, the server other 25006	34
+with settings: CONFIRMED and wrong, starting DELETE_ROWS, the server privilege	118
+with settings: CONFIRMED and wrong, starting DELETE_ROWS, the server rows 0	28
+with settings: CONFIRMED and wrong, starting INSERT_ROWS, the server policy	54
+with settings: CONFIRMED and wrong, starting INSERT_ROWS, the server privilege	78
+with settings: CONFIRMED and wrong, starting READ_ROWS, the server privilege	74
+with settings: CONFIRMED and wrong, starting READ_ROWS, the server rows 0	40
+with settings: CONFIRMED and wrong, starting UPDATE_ROWS, the server policy	4
+with settings: CONFIRMED and wrong, starting UPDATE_ROWS, the server privilege	84
+with settings: CONFIRMED and wrong, starting UPDATE_ROWS, the server rows 0	50
+with settings: DENIED	6674
+with settings: UNKNOWN	7133
+digest of the questions	ff2475f38bc74fe346abcef59fa2be64d0f10b913e92036d8dee6b172107c3e7
+digest of the answers	54f28841cc3ac2a8be3b5690255c420835f43fdae87a67def7a1420df53c160c

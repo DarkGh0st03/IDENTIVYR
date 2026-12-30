@@ -1,0 +1,857 @@
+{
+  "openapi": "3.1.1",
+  "info": {
+    "title": "IDENTIVYR approval authority",
+    "version": "1",
+    "description": "The service port of the approval authority, and the list of its pages. The pages are for people: only their addresses, forms and statuses are here, not their content, and no program should call them. The tests compare this file with the code and with every answer that they get. Fields marked nullable are always present. A later version may add fields, so a client ignores what it does not know. Every service request can be repeated. The authority does not serve this file."
+  },
+  "servers": [{"url": "http://approval.localhost:8083", "description": "The pages, on loopback by default."}],
+  "x-sign-in-first": {"addresses": "/approval(/.*)?", "location": "/approval/sign-in/authority\\?to=/approval.*"},
+  "tags": [
+    {"name": "core", "description": "For the core, with its client certificate"},
+    {"name": "executor", "description": "For the executors, each with its own client certificate"},
+    {"name": "pages", "description": "For people, in a browser. They are not an API"}
+  ],
+  "paths": {
+    "/service/v1/operations/{id}": {
+      "servers": [{"url": "https://127.0.0.1:8444", "description": "Service port. Off by default."}],
+      "put": {
+        "operationId": "submit",
+        "tags": ["core"],
+        "summary": "Submits an operation",
+        "security": [{"serviceCertificate": []}],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Identifier of the operation, chosen by the core.",
+            "required": true,
+            "schema": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"}
+          }
+        ],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Submission"}}}},
+        "responses": {
+          "200": {"description": "The same operation was already submitted. No body."},
+          "201": {"description": "Submitted. A person decides on the pages. No body."},
+          "400": {"$ref": "#/components/responses/Invalid"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "409": {
+            "description": "The state does not allow it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {"error": {"type": "string", "enum": ["conflict", "checkpoint_rewound", "too_many_open", "not_covered", "expired"]}},
+                  "required": ["error"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      },
+      "get": {
+        "operationId": "status",
+        "tags": ["core"],
+        "summary": "State and attempts of one operation",
+        "security": [{"serviceCertificate": []}],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Identifier of the operation, chosen by the core.",
+            "required": true,
+            "schema": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"}
+          }
+        ],
+        "responses": {
+          "200": {"description": "The operation.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OperationStatus"}}}},
+          "400": {"$ref": "#/components/responses/Invalid"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/service/v1/checkpoints/{sequence}": {
+      "servers": [{"url": "https://127.0.0.1:8444", "description": "Service port. Off by default."}],
+      "put": {
+        "operationId": "recordCheckpoint",
+        "tags": ["core"],
+        "summary": "Records a position of the core's ledger",
+        "security": [{"serviceCertificate": []}],
+        "parameters": [
+          {
+            "name": "sequence",
+            "in": "path",
+            "description": "The position.",
+            "required": true,
+            "schema": {"type": "integer", "minimum": 1, "maximum": 9007199254740991}
+          }
+        ],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Checkpoint"}}}},
+        "responses": {
+          "204": {"description": "Recorded. No body."},
+          "400": {"$ref": "#/components/responses/Invalid"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "409": {
+            "description": "The state does not allow it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {"error": {"type": "string", "enum": ["checkpoint_rewound"]}},
+                  "required": ["error"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/service/v1/work": {
+      "servers": [{"url": "https://127.0.0.1:8444", "description": "Service port. Off by default."}],
+      "get": {
+        "operationId": "work",
+        "tags": ["executor"],
+        "summary": "The operations that this executor may carry out",
+        "security": [{"serviceCertificate": []}],
+        "responses": {
+          "200": {"description": "All of them.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Work"}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/service/v1/operations/{id}/attempts/{grantId}": {
+      "servers": [{"url": "https://127.0.0.1:8444", "description": "Service port. Off by default."}],
+      "put": {
+        "operationId": "claim",
+        "tags": ["executor"],
+        "summary": "Asks for a grant",
+        "description": "No body.",
+        "security": [{"serviceCertificate": []}],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Identifier of the operation, chosen by the core.",
+            "required": true,
+            "schema": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"}
+          },
+          {
+            "name": "grantId",
+            "in": "path",
+            "description": "Identifier of the attempt, chosen by the executor.",
+            "required": true,
+            "schema": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"}
+          }
+        ],
+        "responses": {
+          "200": {"description": "The same grant again.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Grant"}}}},
+          "201": {"description": "A new grant.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Grant"}}}},
+          "400": {"$ref": "#/components/responses/Invalid"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {
+            "description": "The state does not allow it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "wrong_state",
+                        "expired",
+                        "halted",
+                        "attempt_open",
+                        "attempts_exhausted",
+                        "grant_ended",
+                        "not_covered",
+                        "undeclared_account",
+                        "self_approval",
+                        "digest_mismatch",
+                        "conflict"
+                      ]
+                    }
+                  },
+                  "required": ["error"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/service/v1/operations/{id}/attempts/{grantId}/outcome": {
+      "servers": [{"url": "https://127.0.0.1:8444", "description": "Service port. Off by default."}],
+      "put": {
+        "operationId": "report",
+        "tags": ["executor"],
+        "summary": "Reports how the attempt ended",
+        "security": [{"serviceCertificate": []}],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Identifier of the operation, chosen by the core.",
+            "required": true,
+            "schema": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"}
+          },
+          {
+            "name": "grantId",
+            "in": "path",
+            "description": "Identifier of the attempt, chosen by the executor.",
+            "required": true,
+            "schema": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"}
+          }
+        ],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Report"}}}},
+        "responses": {
+          "204": {"description": "Recorded. The same outcome again is accepted. No body."},
+          "400": {"$ref": "#/components/responses/Invalid"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {
+            "description": "The state does not allow it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {"error": {"type": "string", "enum": ["outcome_final"]}},
+                  "required": ["error"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/approval": {
+      "get": {
+        "operationId": "listPage",
+        "tags": ["pages"],
+        "summary": "The operations, and the halt",
+        "security": [{"session": []}],
+        "responses": {
+          "200": {"description": "The page.", "content": {"text/html": {"schema": {"type": "string"}}}},
+          "302": {
+            "description": "Nobody is signed in.",
+            "headers": {
+              "Location": {
+                "description": "Where to go.",
+                "required": true,
+                "schema": {"type": "string", "pattern": "^/approval/sign-in/authority\\?to=/approval"}
+              }
+            }
+          },
+          "401": {
+            "description": "The address is asked under another host name.",
+            "content": {"text/html": {"schema": {"type": "string"}}},
+            "x-body-may-be-absent": true
+          },
+          "403": {"description": "This person has no role here.", "content": {"text/html": {"schema": {"type": "string"}}}},
+          "429": {"$ref": "#/components/responses/TooManyPages"},
+          "503": {
+            "description": "The database or the identity provider is not available. Nothing was done.",
+            "content": {"text/html": {"schema": {"type": "string"}}}
+          }
+        }
+      }
+    },
+    "/approval/ledger": {
+      "get": {
+        "operationId": "ledgerPage",
+        "tags": ["pages"],
+        "summary": "The records of the authority's own ledger, 50 at a time, newest first",
+        "security": [{"session": []}],
+        "parameters": [
+          {
+            "name": "before",
+            "in": "query",
+            "description": "Only records with a lower number. At most 2^53 - 1.",
+            "schema": {"type": "string", "pattern": "^[1-9][0-9]{0,15}$"}
+          }
+        ],
+        "responses": {
+          "200": {"description": "The page. Refused decisions, refused positions of the core's ledger, and who halted or resumed, are only for people who approve.", "content": {"text/html": {"schema": {"type": "string"}}}},
+          "302": {
+            "description": "Nobody is signed in.",
+            "headers": {
+              "Location": {
+                "description": "Where to go. What followed the address is lost.",
+                "required": true,
+                "schema": {"type": "string", "pattern": "^/approval/sign-in/authority\\?to=/approval"}
+              }
+            }
+          },
+          "400": {"description": "A parameter is malformed. Nothing was read.", "content": {"text/html": {"schema": {"type": "string"}}}},
+          "401": {
+            "description": "The address is asked under another host name.",
+            "content": {"text/html": {"schema": {"type": "string"}}},
+            "x-body-may-be-absent": true
+          },
+          "403": {"description": "This person has no role here.", "content": {"text/html": {"schema": {"type": "string"}}}},
+          "429": {"$ref": "#/components/responses/TooManyPages"},
+          "503": {
+            "description": "The database is not available, or a record cannot be read as it is stored.",
+            "content": {"text/html": {"schema": {"type": "string"}}}
+          }
+        }
+      }
+    },
+    "/approval/ledger/verification": {
+      "get": {
+        "operationId": "ledgerVerificationPage",
+        "tags": ["pages"],
+        "summary": "Reads the whole ledger and verifies its hash chain",
+        "security": [{"session": []}],
+        "parameters": [
+          {
+            "name": "sequence",
+            "in": "query",
+            "description": "Number of a position written down earlier. Only with `hash`; both may be empty.",
+            "schema": {"type": "string", "pattern": "^([1-9][0-9]{0,15})?$"}
+          },
+          {
+            "name": "hash",
+            "in": "query",
+            "description": "SHA-256 of that position.",
+            "schema": {"type": "string", "pattern": "^([0-9a-f]{64})?$"}
+          }
+        ],
+        "responses": {
+          "200": {"description": "The outcome, intact or not.", "content": {"text/html": {"schema": {"type": "string"}}}},
+          "302": {
+            "description": "Nobody is signed in.",
+            "headers": {
+              "Location": {
+                "description": "Where to go. What followed the address is lost.",
+                "required": true,
+                "schema": {"type": "string", "pattern": "^/approval/sign-in/authority\\?to=/approval"}
+              }
+            }
+          },
+          "400": {"description": "A parameter is malformed. Nothing was read.", "content": {"text/html": {"schema": {"type": "string"}}}},
+          "401": {
+            "description": "The address is asked under another host name.",
+            "content": {"text/html": {"schema": {"type": "string"}}},
+            "x-body-may-be-absent": true
+          },
+          "403": {"description": "This person has no role here.", "content": {"text/html": {"schema": {"type": "string"}}}},
+          "429": {"$ref": "#/components/responses/TooManyPages"},
+          "503": {
+            "description": "The database is not available, or another verification is running.",
+            "content": {"text/html": {"schema": {"type": "string"}}}
+          }
+        }
+      }
+    },
+    "/approval/operations/{id}": {
+      "get": {
+        "operationId": "operationPage",
+        "tags": ["pages"],
+        "summary": "One operation, with the decisions that this person can take",
+        "security": [{"session": []}],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Identifier of the operation, chosen by the core.",
+            "required": true,
+            "schema": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"}
+          }
+        ],
+        "responses": {
+          "200": {"description": "The page.", "content": {"text/html": {"schema": {"type": "string"}}}},
+          "302": {
+            "description": "Nobody is signed in.",
+            "headers": {
+              "Location": {
+                "description": "Where to go.",
+                "required": true,
+                "schema": {"type": "string", "pattern": "^/approval/sign-in/authority\\?to=/approval"}
+              }
+            }
+          },
+          "401": {
+            "description": "The address is asked under another host name.",
+            "content": {"text/html": {"schema": {"type": "string"}}},
+            "x-body-may-be-absent": true
+          },
+          "403": {"description": "This person has no role here.", "content": {"text/html": {"schema": {"type": "string"}}}},
+          "404": {"description": "There is no such operation.", "content": {"text/html": {"schema": {"type": "string"}}}},
+          "429": {"$ref": "#/components/responses/TooManyPages"},
+          "503": {
+            "description": "The database or the identity provider is not available. Nothing was done.",
+            "content": {"text/html": {"schema": {"type": "string"}}}
+          }
+        }
+      }
+    },
+    "/approval/operations/{id}/{decision}": {
+      "post": {
+        "operationId": "decide",
+        "tags": ["pages"],
+        "summary": "A decision",
+        "description": "`digest` is that of the document that the page showed.",
+        "security": [{"session": []}],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Identifier of the operation, chosen by the core.",
+            "required": true,
+            "schema": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"}
+          },
+          {
+            "name": "decision",
+            "in": "path",
+            "description": "The decision.",
+            "required": true,
+            "schema": {"type": "string", "enum": ["confirm", "withdraw", "approve", "reject", "revoke"]}
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "properties": {"_csrf": {"type": "string", "description": "The token of the page."}, "digest": {"$ref": "#/components/schemas/Digest"}},
+                "required": ["_csrf", "digest"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "302": {
+            "description": "Nobody is signed in.",
+            "headers": {
+              "Location": {
+                "description": "Where to go.",
+                "required": true,
+                "schema": {"type": "string", "pattern": "^/approval/sign-in/authority\\?to=/approval"}
+              }
+            }
+          },
+          "303": {
+            "description": "Done.",
+            "headers": {"Location": {"description": "Where to go.", "required": true, "schema": {"type": "string", "pattern": "^/approval"}}}
+          },
+          "401": {
+            "description": "The address is asked under another host name.",
+            "content": {"text/html": {"schema": {"type": "string"}}},
+            "x-body-may-be-absent": true
+          },
+          "403": {
+            "description": "This person may not do it, or the request does not come from the page.",
+            "content": {"text/html": {"schema": {"type": "string"}}},
+            "x-body-may-be-absent": true
+          },
+          "404": {"description": "There is no such operation.", "content": {"text/html": {"schema": {"type": "string"}}}},
+          "409": {
+            "description": "The state does not allow it, or the content is not what the person saw.",
+            "content": {"text/html": {"schema": {"type": "string"}}}
+          },
+          "429": {"$ref": "#/components/responses/TooManyPages"},
+          "503": {
+            "description": "The database or the identity provider is not available. Nothing was done.",
+            "content": {"text/html": {"schema": {"type": "string"}}}
+          }
+        }
+      }
+    },
+    "/approval/halt": {
+      "post": {
+        "operationId": "halt",
+        "tags": ["pages"],
+        "summary": "Stops every new grant",
+        "security": [{"session": []}],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "properties": {"_csrf": {"type": "string", "description": "The token of the page."}},
+                "required": ["_csrf"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "302": {
+            "description": "Nobody is signed in.",
+            "headers": {
+              "Location": {
+                "description": "Where to go.",
+                "required": true,
+                "schema": {"type": "string", "pattern": "^/approval/sign-in/authority\\?to=/approval"}
+              }
+            }
+          },
+          "303": {
+            "description": "Done.",
+            "headers": {"Location": {"description": "Where to go.", "required": true, "schema": {"type": "string", "pattern": "^/approval"}}}
+          },
+          "401": {
+            "description": "The address is asked under another host name.",
+            "content": {"text/html": {"schema": {"type": "string"}}},
+            "x-body-may-be-absent": true
+          },
+          "403": {
+            "description": "This person may not do it, or the request does not come from the page.",
+            "content": {"text/html": {"schema": {"type": "string"}}},
+            "x-body-may-be-absent": true
+          },
+          "429": {"$ref": "#/components/responses/TooManyPages"},
+          "503": {
+            "description": "The database or the identity provider is not available. Nothing was done.",
+            "content": {"text/html": {"schema": {"type": "string"}}}
+          }
+        }
+      }
+    },
+    "/approval/resume": {
+      "post": {
+        "operationId": "resume",
+        "tags": ["pages"],
+        "summary": "Lifts the halt. Only for an approver",
+        "security": [{"session": []}],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "properties": {"_csrf": {"type": "string", "description": "The token of the page."}},
+                "required": ["_csrf"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "302": {
+            "description": "Nobody is signed in.",
+            "headers": {
+              "Location": {
+                "description": "Where to go.",
+                "required": true,
+                "schema": {"type": "string", "pattern": "^/approval/sign-in/authority\\?to=/approval"}
+              }
+            }
+          },
+          "303": {
+            "description": "Done.",
+            "headers": {"Location": {"description": "Where to go.", "required": true, "schema": {"type": "string", "pattern": "^/approval"}}}
+          },
+          "401": {
+            "description": "The address is asked under another host name.",
+            "content": {"text/html": {"schema": {"type": "string"}}},
+            "x-body-may-be-absent": true
+          },
+          "403": {
+            "description": "This person may not do it, or the request does not come from the page.",
+            "content": {"text/html": {"schema": {"type": "string"}}},
+            "x-body-may-be-absent": true
+          },
+          "429": {"$ref": "#/components/responses/TooManyPages"},
+          "503": {
+            "description": "The database or the identity provider is not available. Nothing was done.",
+            "content": {"text/html": {"schema": {"type": "string"}}}
+          }
+        }
+      }
+    },
+    "/approval/sign-out": {
+      "post": {
+        "operationId": "signOut",
+        "tags": ["pages"],
+        "summary": "Ends the session here and at the identity provider",
+        "security": [{"session": []}],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "properties": {"_csrf": {"type": "string", "description": "The token of the page."}},
+                "required": ["_csrf"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {"description": "Signed out.", "content": {"text/html": {"schema": {"type": "string"}}}},
+          "302": {
+            "description": "Nobody is signed in.",
+            "headers": {
+              "Location": {
+                "description": "Where to go.",
+                "required": true,
+                "schema": {"type": "string", "pattern": "^/approval/sign-in/authority\\?to=/approval"}
+              }
+            }
+          },
+          "401": {
+            "description": "The address is asked under another host name.",
+            "content": {"text/html": {"schema": {"type": "string"}}},
+            "x-body-may-be-absent": true
+          },
+          "403": {
+            "description": "This person may not do it, or the request does not come from the page.",
+            "content": {"text/html": {"schema": {"type": "string"}}},
+            "x-body-may-be-absent": true
+          },
+          "429": {"$ref": "#/components/responses/TooManyPages"}
+        }
+      }
+    },
+    "/approval/style.css": {
+      "get": {
+        "operationId": "style",
+        "tags": ["pages"],
+        "summary": "The style of the pages",
+        "security": [],
+        "responses": {
+          "200": {"description": "The style.", "content": {"text/css": {"schema": {"type": "string"}}}},
+          "401": {
+            "description": "The address is asked under another host name.",
+            "content": {"text/html": {"schema": {"type": "string"}}},
+            "x-body-may-be-absent": true
+          }
+        }
+      }
+    },
+    "/approval/sign-in/authority": {
+      "get": {
+        "operationId": "signIn",
+        "tags": ["pages"],
+        "summary": "Starts a sign-in at the identity provider",
+        "security": [],
+        "parameters": [{"name": "to", "in": "query", "description": "The page to come back to.", "required": false, "schema": {"type": "string"}}],
+        "responses": {
+          "302": {
+            "description": "To the identity provider.",
+            "headers": {"Location": {"description": "Where to go.", "required": true, "schema": {"type": "string", "pattern": "^https?://"}}}
+          },
+          "401": {
+            "description": "The address is asked under another host name.",
+            "content": {"text/html": {"schema": {"type": "string"}}},
+            "x-body-may-be-absent": true
+          }
+        }
+      }
+    },
+    "/approval/callback": {
+      "get": {
+        "operationId": "callback",
+        "tags": ["pages"],
+        "summary": "End of the sign-in, called by the identity provider",
+        "security": [],
+        "parameters": [
+          {"name": "code", "in": "query", "description": "From the identity provider.", "required": false, "schema": {"type": "string"}},
+          {"name": "state", "in": "query", "description": "From the identity provider.", "required": false, "schema": {"type": "string"}}
+        ],
+        "responses": {
+          "200": {"description": "Signed in: the page leads back.", "content": {"text/html": {"schema": {"type": "string"}}}},
+          "401": {"description": "The sign-in was not accepted.", "content": {"text/html": {"schema": {"type": "string"}}}, "x-body-may-be-absent": true},
+          "429": {"$ref": "#/components/responses/TooManyPages"}
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "serviceCertificate": {"type": "mutualTLS", "description": "Client certificate of a configured service identity."},
+      "session": {"type": "apiKey", "in": "cookie", "name": "__Host-idv-approval", "description": "Session of a person, after the sign-in."}
+    },
+    "responses": {
+      "TooManyPages": {
+        "description": "This session, or an address without a sign-in, sent too many requests; or too many sign-ins end at the same time; or this session already halts or revokes, and one more waits. Nothing was done.",
+        "headers": {"Retry-After": {"description": "Seconds.", "required": true, "schema": {"type": "integer", "minimum": 1}}},
+        "content": {"text/html": {"schema": {"type": "string"}}}
+      },
+      "Unauthorized": {"description": "The caller presented no accepted client certificate. No body."},
+      "Forbidden": {"description": "The certificate is of another service. No body."},
+      "Invalid": {
+        "description": "The request is not as described, or its body has more than 16 KiB.",
+        "content": {
+          "application/json": {
+            "schema": {"type": "object", "properties": {"error": {"type": "string", "enum": ["invalid"]}}, "required": ["error"], "additionalProperties": false}
+          }
+        }
+      },
+      "NotFound": {
+        "description": "There is no such operation for this caller.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {"error": {"type": "string", "enum": ["not_found"]}},
+              "required": ["error"],
+              "additionalProperties": false
+            }
+          }
+        }
+      },
+      "Unavailable": {
+        "description": "The database is not available. Nothing was done.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {"error": {"type": "string", "enum": ["unavailable"]}},
+              "required": ["error"],
+              "additionalProperties": false
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "OperationState": {
+        "type": "string",
+        "enum": [
+          "AWAITING_REQUESTER",
+          "PENDING_APPROVAL",
+          "APPROVED",
+          "REJECTED",
+          "WITHDRAWN",
+          "REVOKED",
+          "CONCLUDED",
+          "EXECUTING",
+          "EXPIRED",
+          "ATTEMPTS_EXHAUSTED"
+        ],
+        "description": "EXECUTING: a grant was issued and the outcome of its attempt is not known."
+      },
+      "AttemptOutcome": {
+        "type": "string",
+        "enum": ["APPLIED", "FOUND_ABSENT", "PRECONDITION_CHANGED", "REFUSED", "NOT_APPLIED", "UNKNOWN"],
+        "description": "What the executor reports."
+      },
+      "Digest": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "SHA-256, in hexadecimal."},
+      "Document": {"type": "string", "description": "The exact text of the operation: canonical JSON. Its digest is about these bytes."},
+      "Submission": {
+        "type": "object",
+        "properties": {
+          "document": {"$ref": "#/components/schemas/Document"},
+          "impact": {
+            "type": "string",
+            "pattern": "^[ -~\\n]*$",
+            "maxLength": 4000,
+            "description": "Analysis by the core, shown apart. Printable ASCII and line ends."
+          },
+          "ledger": {
+            "type": "object",
+            "description": "A position of the core's ledger.",
+            "properties": {"sequence": {"type": "integer", "minimum": 1, "maximum": 9007199254740991}, "hash": {"$ref": "#/components/schemas/Digest"}},
+            "required": ["sequence", "hash"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["document", "impact", "ledger"],
+        "additionalProperties": false
+      },
+      "OperationStatus": {
+        "type": "object",
+        "properties": {
+          "operationId": {"type": "string", "format": "uuid"},
+          "digest": {"$ref": "#/components/schemas/Digest"},
+          "state": {"$ref": "#/components/schemas/OperationState"},
+          "attempts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "number": {"type": "integer", "minimum": 1},
+                "grantId": {"type": "string", "format": "uuid"},
+                "outcome": {"anyOf": [{"$ref": "#/components/schemas/AttemptOutcome"}, {"type": "null"}]},
+                "reportedAt": {
+                  "type": ["string", "null"],
+                  "format": "date-time",
+                  "description": "Only an observation that starts later can say whether the outcome holds."
+                }
+              },
+              "required": ["number", "grantId", "outcome", "reportedAt"],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": ["operationId", "digest", "state", "attempts"],
+        "additionalProperties": false
+      },
+      "Checkpoint": {"type": "object", "properties": {"hash": {"$ref": "#/components/schemas/Digest"}}, "required": ["hash"], "additionalProperties": false},
+      "Work": {
+        "type": "object",
+        "properties": {
+          "operations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "operationId": {"type": "string", "format": "uuid"},
+                "digest": {"$ref": "#/components/schemas/Digest"},
+                "document": {"$ref": "#/components/schemas/Document"},
+                "open": {
+                  "type": ["object", "null"],
+                  "description": "The attempt whose outcome must be reported first. Null when a grant can be asked.",
+                  "properties": {
+                    "grantId": {"type": "string", "format": "uuid"},
+                    "outcome": {"anyOf": [{"$ref": "#/components/schemas/AttemptOutcome"}, {"type": "null"}]}
+                  },
+                  "required": ["grantId", "outcome"],
+                  "additionalProperties": false
+                }
+              },
+              "required": ["operationId", "digest", "document", "open"],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": ["operations"],
+        "additionalProperties": false
+      },
+      "Grant": {
+        "type": "object",
+        "properties": {
+          "grant": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$",
+            "description": "Compact JWS, signed with Ed25519. Valid for at most 60 seconds."
+          },
+          "document": {"$ref": "#/components/schemas/Document"}
+        },
+        "required": ["grant", "document"],
+        "additionalProperties": false
+      },
+      "Report": {
+        "type": "object",
+        "properties": {"outcome": {"$ref": "#/components/schemas/AttemptOutcome"}},
+        "required": ["outcome"],
+        "additionalProperties": false
+      }
+    }
+  }
+}

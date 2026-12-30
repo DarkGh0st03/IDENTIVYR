@@ -13,18 +13,23 @@ QUESTION = C + 'access/AccessQuestion.java'
 A = 'modules/access/src/main/java/io/identivyr/access/'
 K_STEPS, P_STEPS = A + 'kubernetes/potential/KubernetesPotentialEvaluator.java', A + 'postgresql/potential/PostgresqlPotentialEvaluator.java'
 SECURITY = C + 'security/AdminApiSecurityConfiguration.java'
-ROLE = ('HttpMethod.POST, AccessController.EVALUATIONS_PATH,\n                                '
-        'AccessController.INVERSE_EVALUATIONS_PATH)\n                                '
-        '.hasRole(AdminAuthoritiesConverter.PLATFORM_ADMIN)')
+ROUTES = C + 'security/AdminRoutes.java'
+# The rule of every route is made in one loop from AdminRoutes (ADR-062).
+RULE = "if (route.need() == AdminRoutes.Need.ACT) {"
+
+
+def anyone(path, rule="authenticated"):
+    return f'if (route.path().equals("/api/v1/admin{path}")) {{ requests.{rule}(); }} else ' + RULE
+
 
 M = [(n, f, a, b, 'killed') for n, f, a, b in [
     # Who may ask
-    ('role-not-required', SECURITY, ROLE, ROLE.replace('.hasRole(AdminAuthoritiesConverter.PLATFORM_ADMIN)', '.authenticated()')),
-    ('capabilities-without-role', SECURITY, 'AccessController.CAPABILITIES_PATH)\n                                .hasRole(AdminAuthoritiesConverter.PLATFORM_ADMIN)',
-     'AccessController.CAPABILITIES_PATH)\n                                .authenticated()'),
-    ('any-method', SECURITY, 'HttpMethod.POST, AccessController.EVALUATIONS_PATH', 'AccessController.EVALUATIONS_PATH'),
+    ('role-not-required', SECURITY, RULE, anyone('/access/evaluations')),
+    ('capabilities-without-role', SECURITY, RULE, anyone('/access/capabilities')),
+    ('any-method', SECURITY, 'auth.requestMatchers(route.method(), route.path())',
+     'route.path().endsWith("/access/evaluations") ? auth.requestMatchers(route.path()) : auth.requestMatchers(route.method(), route.path())'),
     # Potential access: the API with it, each step, and what must not change
-    ('direct-outcome-left-out', DOCUMENTS, '                out.put("directAccess", direct(answer.direct()));\n', ''),
+    ('direct-outcome-left-out', DOCUMENTS, '            out.put("directAccess", direct(answer.direct()));\n', ''),
     ('direct-outcome-always-denied', DOCUMENTS, 'out.put("outcome", r.outcome().name());\n        standing(out, r);\n        out.put("evaluator"',
      'out.put("outcome", "DENIED");\n        standing(out, r);\n        out.put("evaluator"'),
     ('direct-reasons-of-the-step', DOCUMENTS, 'direct(answer.direct())', 'direct(new AccessResult.Unknown(r.query(), r.layer(), r.reasons(), java.util.Set.of(), r.provenance()))'),
@@ -32,8 +37,8 @@ M = [(n, f, a, b, 'killed') for n, f, a, b in [
     ('direct-may-be-confirmed', QUESTION, 'direct.outcome() != Outcome.DENIED && direct.outcome() != Outcome.UNKNOWN || ', ''),
     ('k8s-no-steps', KUBERNETES, '                    evaluator, KubernetesPotentialEvaluator.provenance(loaded.context(), source, groups),\n',
      '                    direct, KubernetesRbacEvaluator.provenance(loaded.context(), source, groups),\n'),
-    ('pg-no-steps', POSTGRESQL, '                    evaluator, PostgresqlPotentialEvaluator.provenance(loaded.context(), source),\n',
-     '                    direct, PostgresqlEvaluator.provenance(loaded.context(), source),\n'),
+    ('pg-no-steps', POSTGRESQL, '                evaluator, PostgresqlPotentialEvaluator.provenance(loaded.context(), source),\n',
+     '                direct, PostgresqlEvaluator.provenance(loaded.context(), source),\n'),
     ('k8s-inverse-limits-of-forward', KUBERNETES, 'AccessDomain.withoutSteps(AccessReport.LIMITS)', 'AccessDomain.withoutSteps(LIMITS)'),
     ('pg-steps-misnamed', POSTGRESQL, 'List.of("set-role", "admin-self-grant")', 'List.of("set-role")'),
     ('step-create-pod-as', K_STEPS, '                step(CREATE_POD_AS, pods, account, access);\n', ''),
@@ -54,8 +59,8 @@ M = [(n, f, a, b, 'killed') for n, f, a, b in [
     ('pg-inverse-silent-about-steps', POSTGRESQL, 'return AccessDomain.withoutSteps(DIRECT_LIMITS);',
      'return Stream.concat(INVERSE_LIMITS.stream(), DIRECT_LIMITS.stream()).toList();'),
     ('work-not-bounded', QUESTION, 'evaluator.apply(loaded, Work.atMost(maxWork))', 'evaluator.apply(loaded, Work.unlimited())'),
-    ('work-of-the-service-not-bounded', SERVICE, 'public Answer evaluate(AccessQuestion question, Asker asker) {\n        return evaluate(question, asker, InverseEvaluator.MAX_WORK);',
-     'public Answer evaluate(AccessQuestion question, Asker asker) {\n        return evaluate(question, asker, Long.MAX_VALUE);'),
+    ('work-of-the-service-not-bounded', SERVICE, 'public ForwardAnswer evaluate(AccessQuestion question, Asker asker) {\n        return evaluate(question, asker, InverseEvaluator.MAX_WORK);',
+     'public ForwardAnswer evaluate(AccessQuestion question, Asker asker) {\n        return evaluate(question, asker, Long.MAX_VALUE);'),
     ('work-of-each-evaluation', QUESTION, 'direct.evaluate(query, facts, ofDirect, work)', 'direct.evaluate(query, facts, ofDirect)'),
     ('work-spent-is-a-defect', SERVICE, 'catch (Work.ExhaustedException e)', 'catch (java.util.concurrent.CompletionException e)'),
     # One at a time
@@ -83,7 +88,7 @@ M = [(n, f, a, b, 'killed') for n, f, a, b in [
     ('currency-lost', DOCUMENTS, 'r.currency().map(Enum::name).orElse(null)', '"CONTEMPORARY"'),
     ('definitive-from-outcome', DOCUMENTS, 'out.put("definitive", r.definitive());', 'out.put("definitive", r instanceof Confirmed || r instanceof Denied);'),
     ('reasons-lost', DOCUMENTS, 'out.put("reasons", r.reasons().stream()', 'out.put("reasons", r.reasons().stream().limit(0)'),
-    ('digests-swapped', DOCUMENTS, 'digests.put("semantic", r.semanticDigest());', 'digests.put("semantic", r.contentDigest());'),
+    ('digests-swapped', DOCUMENTS, 'out.put("semantic", r.semanticDigest());', 'out.put("semantic", r.contentDigest());'),
     # PostgreSQL
     ('pg-request-checked-late', POSTGRESQL, '            PostgresqlRequest.of(query);\n', ''),
     ('pg-hypotheses-ignored', POSTGRESQL, 'if (hypotheses != null && !hypotheses.isEmpty())', 'if (hypotheses != null && hypotheses.isNull())'),
@@ -105,7 +110,7 @@ M = [(n, f, a, b, 'killed') for n, f, a, b in [
     ('ad-any-action', DIRECTORY, '!DirectoryMembershipEvaluator.MEMBER.name().equals(QuestionReader.text(asked, "action"))', 'QuestionReader.text(asked, "action") == null'),
     ('ad-hypotheses-ignored', DIRECTORY, 'if (hypotheses != null && !hypotheses.isEmpty())', 'if (hypotheses != null && hypotheses.isNull())'),
     ('ad-not-configured-is-invalid', DIRECTORY, 'if (state.configuredBoundary().isEmpty())', 'if (state == null)'),
-    ('identity-place-ignored', SERVICE, 'identities.withCapacity(() -> loader.load(List.of(question.source()), session -> people.set(identities.evaluate(session))))', 'loader.load(List.of(question.source()), session -> people.set(identities.evaluate(session)))'),
+    ('identity-place-ignored', SERVICE, 'identities.withCapacity(() -> loader.loadOnly(List.of(question.source()), s -> question.reads(), session -> people.set(identities.evaluate(session))))', 'loader.loadOnly(List.of(question.source()), s -> question.reads(), session -> people.set(identities.evaluate(session)))'),
     ('identity-bound-is-unavailable', SERVICE, 'if (e.boundExceeded())', 'if (!e.boundExceeded())'),
     # Inverse questions
     ('inverse-set-untold', DOCUMENTS, 'set.put("enumerable", a.enumerable());', 'set.put("enumerable", true);'),
@@ -118,7 +123,7 @@ M = [(n, f, a, b, 'killed') for n, f, a, b in [
     ('work-limit-not-measured', SERVICE, '!subjects.notEvaluated().isEmpty() ? WORK_LIMIT : ', ''),
     ('inverse-with-a-subject', READER, 'INVERSE_FORMAT, Set.of("format", "domain", "source", "request")', 'INVERSE_FORMAT, Set.of("format", "domain", "source", "request", "subject", "hypotheses")'),
     ('inverse-event-of-forward', API, 'INVERSE_EVENT = "admin.access.inverse.evaluated"', 'INVERSE_EVENT = "admin.access.evaluated"'),
-    ('inverse-not-released', SECURITY, 'AccessController.EVALUATIONS_PATH,\n                                AccessController.INVERSE_EVALUATIONS_PATH)', 'AccessController.EVALUATIONS_PATH)'),
+    ('inverse-not-released', ROUTES, '            post(AccessController.INVERSE_EVALUATIONS_PATH, Need.READ),\n', ''),
     # Audit and logs
     ('outcome-in-audit', API, '.put("result", "answered")', '.put("result", "answered").put("outcome", String.valueOf(answer.body().get("outcome")))'),
     ('unknown-source-in-audit', API, 'question != null && e.sourceKnown()', 'question != null'),

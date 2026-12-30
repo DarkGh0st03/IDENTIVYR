@@ -26,6 +26,8 @@ public final class QuestionReader {
 
     static final String FORMAT = "access-question/1";
     static final String INVERSE_FORMAT = "inverse-access-question/1";
+    static final String REACH_FORMAT = "access-reach-question/1";
+    static final String STEPS_FORMAT = "access-steps-question/1";
     public static final int MAX_BYTES = 64 * 1024;
     static final int MAX_TEXT = 1024;
     private static final Pattern SOURCE = Pattern.compile("[a-z][a-z0-9-]{0,62}");
@@ -49,6 +51,16 @@ public final class QuestionReader {
     /** {@code inverse-access-question/1}: without a subject, and without hypotheses, which are about one. */
     public InverseQuestion readInverse(byte[] body) {
         return read(body, INVERSE_FORMAT, Set.of("format", "domain", "source", "request"), AccessDomain::readInverse);
+    }
+
+    /** {@code access-reach-question/1}: without a request, which is what is asked for, and without hypotheses. */
+    public ReachQuestion readReach(byte[] body) {
+        return read(body, REACH_FORMAT, Set.of("format", "domain", "source", "subject", "within"), AccessDomain::readReach);
+    }
+
+    /** {@code access-steps-question/1}: about one subject and nothing else. How long a chain may be is not asked, and is in the answer. */
+    public StepsQuestion readSteps(byte[] body) {
+        return read(body, STEPS_FORMAT, Set.of("format", "domain", "source", "subject"), AccessDomain::readSteps);
     }
 
     private interface Domain<Q> {

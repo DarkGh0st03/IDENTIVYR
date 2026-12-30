@@ -31,6 +31,7 @@ import os
 import secrets
 import shutil
 import signal
+import ssl
 import subprocess
 import sys
 import time
@@ -53,7 +54,7 @@ PORTS = {name: os.environ.get(f"IDV_LAB_{name}_PORT", default) for name, default
     ("KEYCLOAK", "8180"), ("PLATFORM_DB", "15432"), ("APPROVAL_DB", "15433"), ("EXECUTOR_DB", "15434"), ("INGEST", "18443"))}
 CORE_PORT, AUTHORITY_PORT, CHANNEL_PORT = 8080, 8083, 8444      # the console and the realm of the lab expect the first two
 CONSOLE, CONSOLE_PORT = "identivyr-admin-web", 4200                # the realm accepts the console's sign-in there only
-REALM = f"http://localhost:{PORTS['KEYCLOAK']}/realms/identivyr-admin/protocol/openid-connect"
+REALM = f"https://localhost:{PORTS['KEYCLOAK']}/realms/identivyr-admin/protocol/openid-connect"
 APPROVAL = f"http://approval.localhost:{AUTHORITY_PORT}/approval"
 CORE, AUTHORITY = "spiffe://identivyr.lab/core", "spiffe://identivyr.lab/approval-authority"
 VERIFIER = "spiffe://identivyr.lab/access-verifier"
@@ -387,6 +388,7 @@ def start() -> None:
     pki = ADMIN_SECRETS / "service-pki"
     launch("core", "core-app", CORE_PORT, {
         "IDENTIVYR_CORE_SECRETS_DIR": str(PRIVATE / "core-runtime"), "IDENTIVYR_CORE_PORT": str(CORE_PORT),
+        "IDENTIVYR_VIEWED_OBJECT_KEYS_FILE": str(ADMIN_SECRETS / "core-viewed-objects/viewed_object_keys"),
         "IDENTIVYR_PLATFORM_DB_PORT": PORTS["PLATFORM_DB"], "IDENTIVYR_INGEST_ENABLED": "true", "IDENTIVYR_INGEST_PORT": PORTS["INGEST"],
         "IDENTIVYR_INGEST_KEYSTORE": str(pki / "core.p12"), "IDENTIVYR_INGEST_TRUSTSTORE": str(pki / "core-truststore.p12"),
     }, f"--spring.config.additional-location=file:{WORK / 'core.yml'}")
@@ -395,7 +397,7 @@ def start() -> None:
         "IDENTIVYR_APPROVAL_SIGNING_KEY_FILE": str(ADMIN_SECRETS / "approval-signing/approval_signing_key.pem"),
         "IDENTIVYR_APPROVAL_SIGNING_KEY_ID": KEY_ID, "IDENTIVYR_APPROVAL_AUTHORITY_PORT": str(AUTHORITY_PORT),
         "IDENTIVYR_APPROVAL_PUBLIC_ORIGIN": APPROVAL.removesuffix("/approval"),
-        "IDENTIVYR_ADMIN_OIDC_ISSUER_URI": f"http://localhost:{PORTS['KEYCLOAK']}/realms/identivyr-admin",
+        "IDENTIVYR_ADMIN_OIDC_ISSUER_URI": f"https://localhost:{PORTS['KEYCLOAK']}/realms/identivyr-admin",
         "IDENTIVYR_APPROVAL_CHANNEL_ENABLED": "true", "IDENTIVYR_APPROVAL_CHANNEL_PORT": str(CHANNEL_PORT),
         "IDENTIVYR_APPROVAL_CHANNEL_KEYSTORE": str(PRIVATE / "authority.p12"), "IDENTIVYR_APPROVAL_CHANNEL_TRUSTSTORE": str(PRIVATE / "truststore.p12"),
     }, f"--spring.config.additional-location=file:{WORK / 'authority.yml'}")
@@ -519,8 +521,9 @@ def person_token(purpose: str) -> str:
 
 
 def call(address: str, data: bytes, headers: dict) -> tuple[int, dict]:
+    trusted = ssl.create_default_context(cafile=str(ADMIN_SECRETS / "identity-tls/ca.pem")) if address.startswith("https:") else None
     try:
-        with urllib.request.urlopen(urllib.request.Request(address, data=data, headers=headers), timeout=20) as answer:
+        with urllib.request.urlopen(urllib.request.Request(address, data=data, headers=headers), timeout=20, context=trusted) as answer:
             return answer.status, json.load(answer)
     except urllib.error.HTTPError as refused:
         raw = refused.read()

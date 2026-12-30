@@ -552,7 +552,8 @@ class Pipeline:
         self.log = open(self.directory / "core.log", "w", encoding="utf-8")
         self.p = subprocess.Popen([java, "-cp", core, "io.identivyr.app.core.access.DifferentialCore", str(self.directory), uid,
                                    *(f"{name}={','.join(spaces)}" for name, spaces in self.SOURCES.values())],
-                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.log, text=True, encoding="utf-8")
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.log, text=True, encoding="utf-8",
+                                  cwd=pathlib.Path(__file__).resolve().parents[2] / "backend/apps/core-app")  # its tests look for the description of the API from there
         if self.p.stdout.readline().strip() != "ready":
             raise RuntimeError(f"the core did not start: {self.directory / 'core.log'}")
         (self.directory / "ca.crt").write_text(cluster.ca)

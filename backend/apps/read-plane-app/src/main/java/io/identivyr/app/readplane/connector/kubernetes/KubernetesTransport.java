@@ -12,6 +12,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.GeneralSecurityException;
 import java.time.Duration;
+import java.util.Optional;
+import java.util.regex.Pattern;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLParameters;
 
@@ -25,8 +27,23 @@ interface KubernetesTransport {
     /** Largest response body accepted for one request (one page of a list). */
     int MAX_BODY_BYTES = 8 * 1024 * 1024;
 
-    /** A response: status and body, the body bounded by {@link #MAX_BODY_BYTES}. */
-    record Response(int status, byte[] body) {
+    /**
+     * A response: status and body, the body bounded by {@link #MAX_BODY_BYTES}, and how long the server asks to wait
+     * before the next request ({@code Retry-After}); zero if it does not say.
+     */
+    record Response(int status, byte[] body, Duration retryAfter) {
+
+        private static final Pattern SECONDS = Pattern.compile("[0-9]{1,9}");
+
+        Response(int status, byte[] body) {
+            this(status, body, Duration.ZERO);
+        }
+
+        /** The header in seconds, as the API server writes it; any other form is as if it were not there. */
+        static Duration retryAfter(Optional<String> header) {
+            return header.map(String::strip).filter(h -> SECONDS.matcher(h).matches())
+                    .map(h -> Duration.ofSeconds(Long.parseLong(h))).orElse(Duration.ZERO);
+        }
     }
 
     /** Sends {@code GET} for a path with query (for example {@code /api/v1/namespaces/a}). */
@@ -68,7 +85,7 @@ interface KubernetesTransport {
                 if (bytes.length > MAX_BODY_BYTES) {
                     throw new IOException("response body exceeds the limit");
                 }
-                return new Response(response.statusCode(), bytes);
+                return new Response(response.statusCode(), bytes, Response.retryAfter(response.headers().firstValue("Retry-After")));
             }
         };
     }

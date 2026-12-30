@@ -34,7 +34,7 @@ import tools.jackson.databind.json.JsonMapper;
  * <p>Cookies are kept by hand because Keycloak marks them {@code Secure}. Browsers send secure
  * cookies to {@code http://localhost} (a secure context); {@link java.net.CookieManager} does not.
  */
-final class KeycloakBrowserLogin {
+public final class KeycloakBrowserLogin {
 
     static final String REDIRECT_URI = "http://localhost:4200/";
 
@@ -52,14 +52,14 @@ final class KeycloakBrowserLogin {
             .build();
     private final Map<String, String> cookies = new LinkedHashMap<>();
 
-    KeycloakBrowserLogin(URI realm) {
+    public KeycloakBrowserLogin(URI realm) {
         this.realm = realm;
     }
 
     /** Outcome of a login attempt: either tokens, or the page where the flow stopped. */
-    record Result(Optional<JsonNode> tokens, int lastStatus, String lastLocation, String lastPage) {
+    public record Result(Optional<JsonNode> tokens, int lastStatus, String lastLocation, String lastPage) {
 
-        String accessToken() {
+        public String accessToken() {
             return tokens.orElseThrow(() -> new AssertionError("login did not complete: status " + lastStatus
                     + ", location " + lastLocation)).get("access_token").asString();
         }
@@ -75,7 +75,7 @@ final class KeycloakBrowserLogin {
      *     sent with the same browser cookies while the required actions were still pending, was
      *     redirected
      */
-    record FirstLogin(Result result, List<String> pages, String totpSecret, String silentAuthorizationDuringActions) {
+    public record FirstLogin(Result result, List<String> pages, String totpSecret, String silentAuthorizationDuringActions) {
     }
 
     /**
@@ -85,7 +85,7 @@ final class KeycloakBrowserLogin {
      * candidate was refused. The flow stops as soon as Keycloak redirects back to the client, so a
      * code issued before all required actions are done would show as missing pages.
      */
-    FirstLogin firstLogin(String clientId, String username, String temporaryPassword, Deque<String> newPasswords)
+    public FirstLogin firstLogin(String clientId, String username, String temporaryPassword, Deque<String> newPasswords)
             throws IOException, InterruptedException {
         String verifier = randomToken(32);
         String state = randomToken(16);
@@ -185,7 +185,7 @@ final class KeycloakBrowserLogin {
      * Runs the flow. {@code otp} supplies the TOTP code when Keycloak shows the OTP form; it is not
      * called otherwise.
      */
-    Result login(String clientId, String username, String password, Supplier<String> otp) throws IOException, InterruptedException {
+    public Result login(String clientId, String username, String password, Supplier<String> otp) throws IOException, InterruptedException {
         String verifier = randomToken(32);
         String state = randomToken(16);
         HttpResponse<String> page = send(HttpRequest.newBuilder(URI.create(authorizeUri(clientId, state, verifier, false))).GET());
@@ -319,7 +319,7 @@ final class KeycloakBrowserLogin {
                 .collect(Collectors.joining("&"));
     }
 
-    static String randomToken(int bytes) {
+    public static String randomToken(int bytes) {
         byte[] value = new byte[bytes];
         RANDOM.nextBytes(value);
         return Base64.getUrlEncoder().withoutPadding().encodeToString(value);

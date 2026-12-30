@@ -73,7 +73,7 @@ class FalseDatabaseTest {
         try (FalsePostgres server = new FalsePostgres(FalsePostgres.Asks.PASSWORD_IN_CLEAR, null)) {
             String address = "jdbc:postgresql://127.0.0.1:" + server.port() + "/any";
             assertThatThrownBy(() -> new SpringApplicationBuilder(ApprovalAuthorityApplication.class).run("--spring.datasource.url=" + address,
-                    "--approval_app_db_password=" + PASSWORD, "--server.port=0", "--spring.datasource.hikari.data-source-properties.sslrootcert="
+                    "--approval_app_db_password=" + PASSWORD, "--identivyr.authority.web.client-secret=any", "--server.port=0", "--spring.datasource.hikari.data-source-properties.sslrootcert="
                     + TestDatabaseCertificate.shared().file(), "--" + setting.replace("ADDRESS", address)))
                     .rootCause().isInstanceOf(IllegalArgumentException.class)
                     .message().containsAnyOf("address of a database", "database's driver", "PostgreSQL's driver", "Flyway uses");

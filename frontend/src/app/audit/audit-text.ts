@@ -2,7 +2,21 @@ import { textOf } from '../governance/governance-text';
 import { Checkpoint, LedgerVerification } from './audit.models';
 
 const OUTCOME_TEXT: Readonly<Record<string, string>> = { SUCCESS: 'Done', DENIED: 'Refused', FAILURE: 'Did not complete' };
-export const outcomeText = (outcome: string) => textOf(OUTCOME_TEXT, outcome);
+/** A check that was made to the end and found something wrong: "did not complete" would hide the news. */
+const FOUND_TEXT: Readonly<Record<string, string>> = {
+  'ledger.compared': 'Differs from what the authority keeps',
+  'idp.events_collected': 'Collected, some may be missing',
+};
+export function outcomeText(outcome: string, eventType = '', payload = ''): string {
+  if (outcome === 'FAILURE' && Object.hasOwn(FOUND_TEXT, eventType)) return FOUND_TEXT[eventType];
+  // Made to the end, but with nothing to compare: "done" would read as "the same".
+  if (outcome === 'SUCCESS' && eventType === 'ledger.compared' && payload.includes('"result":"NOTHING_TO_COMPARE"')) return 'Nothing to compare';
+  return textOf(OUTCOME_TEXT, outcome);
+}
+
+/** A step can be recorded without anything having succeeded: that an evaluation began, or that a correction did not hold. */
+const STEP_TEXT: Readonly<Record<string, string>> = { SUCCESS: 'Step recorded', DENIED: 'Refused', FAILURE: 'Did not complete' };
+export const stepText = (outcome: string) => textOf(STEP_TEXT, outcome);
 
 const ACTOR_TEXT: Readonly<Record<string, string>> = { HUMAN: 'Person', NON_HUMAN: 'Workload', SYSTEM: 'IDENTIVYR itself' };
 export const actorText = (type: string) => textOf(ACTOR_TEXT, type);
@@ -62,3 +76,20 @@ export function chainVerdict(v: LedgerVerification, asked: Checkpoint | null): C
     explanation: `The core reported status ${v.status}, checkpoint ${v.checkpoint} and ${v.totalFindings} problems. These do not fit together or with the question: conclude nothing from it.`,
   };
 }
+
+/** The fields of a search, as the form names them. */
+export const FIELD_TEXT = {
+  recordClass: 'Records',
+  eventType: 'Action',
+  outcome: 'Outcome',
+  actorId: 'By: identifier',
+  targetType: 'On: kind',
+  targetId: 'On: identifier',
+  correlationId: 'Correlation',
+  occurredFrom: 'From (UTC)',
+  occurredBefore: 'Before (UTC)',
+  objectSource: 'Looked at: source',
+  objectType: 'Looked at: type',
+  objectNativeId: 'Looked at: identifier in the source',
+  objectIdentity: 'Looked at: person',
+} as const;

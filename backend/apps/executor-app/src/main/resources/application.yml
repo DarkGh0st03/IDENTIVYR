@@ -9,7 +9,7 @@ spring:
     banner-mode: "off"
 
 server:
-  # Loopback by default; container and lab profiles must opt in to wider exposure explicitly.
+  # This computer only: the port has no TLS, and the program refuses any other address (ADR-064).
   address: ${IDENTIVYR_BIND_ADDRESS:127.0.0.1}
   port: ${IDENTIVYR_EXECUTOR_PORT:8082}
   error:

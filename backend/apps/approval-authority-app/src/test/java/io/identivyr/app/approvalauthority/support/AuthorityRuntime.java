@@ -22,13 +22,13 @@ import org.springframework.test.context.DynamicPropertySource;
         classes = {ApprovalAuthorityApplication.class, AuthorityRuntime.TestClock.class})
 public abstract class AuthorityRuntime {
 
-    protected static final MutableClock CLOCK = new MutableClock();
-    protected static final AuthorityTestDatabase DATABASE = AuthorityTestDatabase.shared();
+    public static final MutableClock CLOCK = new MutableClock();
+    public static final AuthorityTestDatabase DATABASE = AuthorityTestDatabase.shared();
     protected static final LocalIdentityProvider IDP = new LocalIdentityProvider("identivyr-approval-authority", CLOCK);
     protected static final int PORT = TestPorts.reserve();
     protected static final int METRICS_PORT = TestPorts.reserve();
     protected static final String ORIGIN = "http://localhost:" + PORT;
-    protected static final TestServicePki PKI;
+    public static final TestServicePki PKI;
 
     static {
         try {
@@ -39,7 +39,7 @@ public abstract class AuthorityRuntime {
     }
 
     @TestConfiguration(proxyBeanMethods = false)
-    static class TestClock {
+    public static class TestClock {
         @Bean
         @Primary
         Clock testClock() {
@@ -49,12 +49,17 @@ public abstract class AuthorityRuntime {
 
     @DynamicPropertySource
     static void configure(DynamicPropertyRegistry registry) throws IOException {
+        configure(registry, IDP, PORT, METRICS_PORT);
+    }
+
+    /** The settings of an authority on these ports, with this identity provider. */
+    public static void configure(DynamicPropertyRegistry registry, LocalIdentityProvider idp, int port, int metricsPort) throws IOException {
         DATABASE.register(registry);
         Path directory = Files.createTempDirectory("authority-key");
         Path key = Authority.keyFile(directory);
         var server = PKI.issue(Authority.IDENTITY, TestServicePki.Usage.SERVER);
-        registry.add("server.port", () -> PORT);
-        registry.add("identivyr.metrics.port", () -> METRICS_PORT);
+        registry.add("server.port", () -> port);
+        registry.add("identivyr.metrics.port", () -> metricsPort);
         registry.add("identivyr.authority.signing-key-id", () -> Authority.KEY_ID);
         registry.add("identivyr.authority.signing-key-file", key::toString);
         registry.add("identivyr.authority.targets[0].source", () -> Authority.SOURCE);
@@ -65,9 +70,9 @@ public abstract class AuthorityRuntime {
         registry.add("identivyr.authority.targets[1].executor", () -> Authority.OTHER_EXECUTOR);
         registry.add("identivyr.authority.people[0]", () -> Authority.REQUESTER + "," + Authority.REQUESTER_AGAIN);
         registry.add("identivyr.authority.people[1]", () -> Authority.APPROVER);
-        registry.add("identivyr.authority.web.public-origin", () -> ORIGIN);
-        registry.add("identivyr.authority.web.issuer", IDP::issuer);
-        registry.add("identivyr.authority.web.client-secret", () -> IDP.clientSecret);
+        registry.add("identivyr.authority.web.public-origin", () -> "http://localhost:" + port);
+        registry.add("identivyr.authority.web.issuer", idp::issuer);
+        registry.add("identivyr.authority.web.client-secret", () -> idp.clientSecret);
         registry.add("identivyr.authority.web.timeout", () -> "1s");
         registry.add("identivyr.authority.channel.enabled", () -> "true");
         registry.add("identivyr.authority.channel.port", () -> "0");

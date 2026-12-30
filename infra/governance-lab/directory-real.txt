@@ -1,0 +1,44 @@
+     {COMPLIANT=5, NOT_EVALUABLE=3, VIOLATION=2}, unseen members 2  MATCH
+an account outside the subtree, a member through a group outside it      {COMPLIANT=5, NOT_EVALUABLE=5}, unseen members 2  MATCH
+that group taken away                                                    {COMPLIANT=5, NOT_EVALUABLE=3, VIOLATION=2}, unseen members 1  MATCH
+round 1, 1 change(s)                                                     {COMPLIANT=5, NOT_EVALUABLE=3, VIOLATION=2}, unseen members 1  MATCH
+round 2, 2 change(s)                                                     {COMPLIANT=6, NOT_EVALUABLE=3, VIOLATION=1}, unseen members 1  MATCH
+round 3, 2 change(s)                                                     {COMPLIANT=6, NOT_EVALUABLE=3, VIOLATION=1}, unseen members 1  MATCH
+round 4, 3 change(s)                                                     {COMPLIANT=7, NOT_EVALUABLE=3}, unseen members 2  MATCH
+round 5, 0 change(s)                                                     {COMPLIANT=7, NOT_EVALUABLE=3}, unseen members 2  MATCH
+round 6, 2 change(s)                                                     {COMPLIANT=6, NOT_EVALUABLE=3, VIOLATION=1}, unseen members 2  MATCH
+round 7, 1 change(s)                                                     {COMPLIANT=6, NOT_EVALUABLE=3, VIOLATION=1}, unseen members 2  MATCH
+round 8, 3 change(s)                                                     {COMPLIANT=6, NOT_EVALUABLE=3, VIOLATION=1}, unseen members 2  MATCH
+round 9, 1 change(s)                                                     {COMPLIANT=6, NOT_EVALUABLE=3, VIOLATION=1}, unseen members 2  MATCH
+round 10, 3 change(s)                                                    {COMPLIANT=6, NOT_EVALUABLE=3, VIOLATION=1}, unseen members 2  MATCH
+round 11, 2 change(s)                                                    {COMPLIANT=4, NOT_EVALUABLE=3, VIOLATION=3}, unseen members 1  MATCH
+round 12, 2 change(s)                                                    {COMPLIANT=4, NOT_EVALUABLE=3, VIOLATION=3}, unseen members 1  MATCH
+round 13, 1 change(s)                                                    {COMPLIANT=4, NOT_EVALUABLE=3, VIOLATION=3}, unseen members 1  MATCH
+round 14, 2 change(s)                                                    {COMPLIANT=4, NOT_EVALUABLE=3, VIOLATION=3}, unseen members 1  MATCH
+round 15, 4 change(s)                                                    {COMPLIANT=4, NOT_EVALUABLE=3, VIOLATION=3}, unseen members 1  MATCH
+round 16, 2 change(s)                                                    {COMPLIANT=4, NOT_EVALUABLE=3, VIOLATION=3}, unseen members 1  MATCH
+round 17, 2 change(s)                                                    {COMPLIANT=4, NOT_EVALUABLE=3, VIOLATION=3}, unseen members 1  MATCH
+round 18, 3 change(s)                                                    {COMPLIANT=4, NOT_EVALUABLE=3, VIOLATION=3}, unseen members 1  MATCH
+round 19, 1 change(s)                                                    {COMPLIANT=3, NOT_EVALUABLE=3, VIOLATION=4}, unseen members 1  MATCH
+round 20, 2 change(s)                                                    {COMPLIANT=4, NOT_EVALUABLE=3, VIOLATION=3}, unseen members 1  MATCH
+round 21, 3 change(s)                                                    {COMPLIANT=4, NOT_EVALUABLE=3, VIOLATION=3}, unseen members 1  MATCH
+round 22, 3 change(s)                                                    {COMPLIANT=5, NOT_EVALUABLE=3, VIOLATION=2}, unseen members 1  MATCH
+round 23, 2 change(s)                                                    {COMPLIANT=5, NOT_EVALUABLE=3, VIOLATION=2}, unseen members 1  MATCH
+round 24, 2 change(s)                                                    {COMPLIANT=5, NOT_EVALUABLE=3, VIOLATION=2}, unseen members 1  MATCH
+round 25, 2 change(s)                                                    {COMPLIANT=5, NOT_EVALUABLE=3, VIOLATION=2}, unseen members 1  MATCH
+round 26, 1 change(s)                                                    {COMPLIANT=5, NOT_EVALUABLE=3, VIOLATION=2}, unseen members 1  MATCH
+round 27, 1 change(s)                                                    {COMPLIANT=5, NOT_EVALUABLE=3, VIOLATION=2}, unseen members 1  MATCH
+round 28, 2 change(s)                                                    {COMPLIANT=5, NOT_EVALUABLE=3, VIOLATION=2}, unseen members 2  MATCH
+round 29, 2 change(s)                                                    {COMPLIANT=6, NOT_EVALUABLE=3, VIOLATION=1}, unseen members 2  MATCH
+round 30, 3 change(s)                                                    {COMPLIANT=5, NOT_EVALUABLE=3, VIOLATION=2}, unseen members 2  MATCH
+round 31, 0 change(s)                                                    {COMPLIANT=5, NOT_EVALUABLE=3, VIOLATION=2}, unseen members 2  MATCH
+round 32, 3 change(s)                                                    {COMPLIANT=5, NOT_EVALUABLE=3, VIOLATION=2}, unseen members 2  MATCH
+round 33, 3 change(s)                                                    {COMPLIANT=5, NOT_EVALUABLE=3, VIOLATION=2}, unseen members 2  MATCH
+round 34, 0 change(s)                                                    {COMPLIANT=5, NOT_EVALUABLE=3, VIOLATION=2}, unseen members 2  MATCH
+round 35, 2 change(s)                                                    {COMPLIANT=5, NOT_EVALUABLE=3, VIOLATION=2}, unseen members 2  MATCH
+round 36, 4 change(s)                                                    {COMPLIANT=6, NOT_EVALUABLE=3, VIOLATION=1}, unseen members 2  MATCH
+round 37, 2 change(s)                                                    {COMPLIANT=7, NOT_EVALUABLE=3}, unseen members 2  MATCH
+round 38, 2 change(s)                                                    {COMPLIANT=7, NOT_EVALUABLE=3}, unseen members 2  MATCH
+round 39, 2 change(s)                                                    {COMPLIANT=7, NOT_EVALUABLE=3}, unseen members 2  MATCH
+round 40, 3 change(s)                                                    {COMPLIANT=6, NOT_EVALUABLE=4}, unseen members 3  MATCH
+RESULT: 53 comparisons, 99 findings, 0 difference(s)

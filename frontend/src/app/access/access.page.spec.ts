@@ -787,6 +787,19 @@ describe('Access refusal', () => {
     expect(q(el, 'answer')).toBeNull();
   });
 
+  it('says of the limit on requests what every page says, and keeps the form', async () => {
+    const { harness, el, http, request } = await asked();
+    request.flush({ error: 'request-limit' }, { status: 429, statusText: 'x', headers: { 'Retry-After': '12' } });
+    await settle(harness);
+    expect(q(el, 'access-refusal')).toBeNull();
+    expect(q(el, 'api-error')?.getAttribute('data-problem')).toBe('too-many-requests');
+    expect(text(el, 'retry-after')).toBe('Wait at least 12 seconds before you retry.');
+    expect(q(el, 'question-form')).not.toBeNull();
+    (q(el, 'retry') as HTMLButtonElement).click();
+    render(harness);
+    expect(http.expectOne(ACCESS_EVALUATIONS_URL).request.body).toEqual(request.request.body);
+  });
+
   it('asks again only when told to, with the same question', async () => {
     const { harness, el, http, request } = await asked();
     const busy = REAL_REFUSALS.find((r) => r.status === 429)!;

@@ -1,0 +1,78 @@
+identivyr reach-lab	directory-reach.sh on a Samba domain controller, 2026-12-26
+generated	seed 28, 120 accounts, 60 groups, besides the fixtures of the laboratory
+state	everything readable
+compared with the stored memberships	54271
+compared with tokenGroups	31741
+lists	386
+lists with a doubt: member-list-not-observed	386
+memberships in a group that discovery was not told to read	222
+memberships on a line: DIRECT	944
+memberships on a line: NESTED	1065
+memberships on a line: PRIMARY_GROUP	246
+memberships through a distribution group, in no token	224
+not told	526
+not told, and it is a member	15
+differences	0
+control: one line of every list taken away, differences	565
+ok: the discovery identity may not read the members of m28-hidden
+state	the members of one group are not readable
+compared with the stored memberships	2254
+compared with tokenGroups	1700
+lists	386
+lists with a doubt: coverage-complete-not-eligible	386
+lists with a doubt: coverage-partial	386
+lists with a doubt: member-list-not-observed	386
+memberships in a group that discovery was not told to read	222
+memberships on a line: DIRECT	943
+memberships on a line: NESTED	1065
+memberships on a line: PRIMARY_GROUP	246
+memberships through a distribution group, in no token	224
+not told	52542
+not told, and it is a member	16
+differences	0
+ok: the discovery identity may read the members of m28-hidden again
+ok: m28-foreign contains Authenticated Users and a contact that looks like m28-karl
+state	a foreign principal and a contact in a group
+compared with the stored memberships	53885
+compared with tokenGroups	31495
+lists	386
+lists with a doubt: member-list-not-observed	386
+memberships in a group that discovery was not told to read	222
+memberships on a line: DIRECT	944
+memberships on a line: NESTED	1065
+memberships on a line: PRIMARY_GROUP	246
+memberships through a distribution group, in no token	224
+not told	912
+not told, and it is a member	15
+differences	0
+ok: m28-foreign is empty again
+ok: m28-everyone contains Domain Users
+state	a group of the subtree holds one from outside it
+compared with the stored memberships	54095
+compared with tokenGroups	31705
+lists	386
+lists with a doubt: member-list-not-observed	386
+memberships in a group that discovery was not told to read	222
+memberships on a line: DIRECT	944
+memberships on a line: NESTED	1275
+memberships on a line: PRIMARY_GROUP	246
+memberships through a distribution group, in no token	224
+not told	690
+not told, and it is a member	27
+differences	0
+ok: the discovery identity may not list OU=Closed, nor read the primary group of m28-plain
+state	an organizational unit and a primary group are not readable
+compared with the stored memberships	2461
+compared with tokenGroups	1907
+lists	385
+lists with a doubt: coverage-partial	385
+lists with a doubt: member-list-not-observed	385
+lists with a doubt: primary-group-not-observed	1
+memberships in a group that discovery was not told to read	221
+memberships on a line: DIRECT	944
+memberships on a line: NESTED	1273
+memberships on a line: PRIMARY_GROUP	244
+memberships through a distribution group, in no token	224
+not told	52180
+not told, and it is a member	29
+differences	0

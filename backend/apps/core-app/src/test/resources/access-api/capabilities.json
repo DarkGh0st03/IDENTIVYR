@@ -7,6 +7,35 @@
   "maxInverseCandidates" : 1000,
   "maxInverseWork" : 20000000,
   "maxWork" : 20000000,
+  "reach" : {
+    "questionFormat" : "access-reach-question/1",
+    "evaluationFormat" : "access-reach-evaluation/1",
+    "domains" : [ "kubernetes-rbac" ],
+    "maxLines" : 1000,
+    "maxValues" : 20000,
+    "maxNotEvaluated" : 1000
+  },
+  "roleReach" : {
+    "questionFormat" : "access-reach-question/1",
+    "evaluationFormat" : "role-reach-evaluation/1",
+    "domains" : [ "postgresql-privileges" ],
+    "maxLines" : 1000,
+    "maxValues" : 20000
+  },
+  "membershipReach" : {
+    "questionFormat" : "access-reach-question/1",
+    "evaluationFormat" : "membership-reach-evaluation/1",
+    "domains" : [ "active-directory-membership" ],
+    "maxLines" : 1000,
+    "maxValues" : 20000
+  },
+  "steps" : {
+    "questionFormat" : "access-steps-question/1",
+    "evaluationFormat" : "access-steps-evaluation/1",
+    "domains" : [ "kubernetes-rbac", "postgresql-privileges" ],
+    "maxLength" : 6,
+    "maxLines" : 1000
+  },
   "concurrentEvaluations" : 1,
   "maxQuestionBytes" : 65536,
   "domains" : [ {

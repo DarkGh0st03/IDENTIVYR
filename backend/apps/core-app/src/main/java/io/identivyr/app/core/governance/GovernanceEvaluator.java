@@ -3,16 +3,21 @@ package io.identivyr.app.core.governance;
 import io.identivyr.access.directory.DirectoryMembershipEvaluator;
 import io.identivyr.app.core.access.SourceLoader;
 import io.identivyr.app.core.access.SourceLoader.Bounds;
+import io.identivyr.app.core.access.SourceLoader.Fit;
 import io.identivyr.app.core.access.SourceLoader.Fitted;
+import io.identivyr.app.core.access.SourceLoader.LeftOut;
+import io.identivyr.app.core.access.SourceLoader.Load;
 import io.identivyr.app.core.access.SourceLoader.Loaded;
 import io.identivyr.app.core.access.SourceLoader.Refused;
 import io.identivyr.app.core.access.SourceLoader.Selection;
 import io.identivyr.app.core.access.SourceLoader.SourceFacts;
 import io.identivyr.governance.Declarations;
 import io.identivyr.governance.Evaluation;
+import io.identivyr.governance.Facts;
 import io.identivyr.governance.GovernanceRules;
 import io.identivyr.identity.IdentityConfiguration;
 import io.identivyr.identity.IdentityCorrelation;
+import io.identivyr.identity.Results.CorrelationResult;
 import io.identivyr.identity.Results.PrincipalResult;
 import io.identivyr.observation.projection.CurrentStateProjection;
 import io.identivyr.observation.projection.CurrentStateProjection.ProjectionSession;
@@ -64,9 +69,10 @@ public final class GovernanceEvaluator {
      *
      * @param overBound the sources of which something was not judged because a bound was exceeded, each with the bounds. The
      *     evaluation says so itself: a control that is not evaluable, and findings that could not be verified
+     * @param owners the register of the same declarations and facts: of a source left out it has no identity, and says so
      */
     public record Evaluated(Declarations declarations, Evaluation evaluation, String identityConfigurationDigest, List<RunInProgress> inProgress,
-            SortedMap<String, SortedSet<String>> overBound) {
+            SortedMap<String, SortedSet<String>> overBound, OwnersReport.Report owners) {
         public Evaluated {
             inProgress = List.copyOf(inProgress);
             overBound = Collections.unmodifiableSortedMap(new TreeMap<>(overBound));
@@ -76,6 +82,8 @@ public final class GovernanceEvaluator {
     private final CurrentStateProjection projection;
     private final IdentityConfiguration identity;
     private final Bounds bounds;
+    private final Bounds databaseBounds;
+    private final Bounds midpointBounds;
     private final int membershipSteps;
 
     public GovernanceEvaluator(CurrentStateProjection projection, IdentityConfiguration identity, Bounds bounds) {
@@ -84,10 +92,27 @@ public final class GovernanceEvaluator {
 
     /** @param membershipSteps how many memberships one question of G04 may look at */
     public GovernanceEvaluator(CurrentStateProjection projection, IdentityConfiguration identity, Bounds bounds, int membershipSteps) {
+        this(projection, identity, bounds, bounds, bounds, membershipSteps);
+    }
+
+    /**
+     * @param databaseBounds of the second reading: the PostgreSQL servers that the declarations list in full
+     * @param midpointBounds of the third: the midPoints that groups are entrusted to
+     */
+    public GovernanceEvaluator(CurrentStateProjection projection, IdentityConfiguration identity, Bounds bounds, Bounds databaseBounds,
+            Bounds midpointBounds, int membershipSteps) {
         this.projection = Objects.requireNonNull(projection, "projection");
         this.identity = Objects.requireNonNull(identity, "identity configuration");
         this.bounds = Objects.requireNonNull(bounds, "bounds");
+        this.databaseBounds = Objects.requireNonNull(databaseBounds, "database bounds");
+        this.midpointBounds = Objects.requireNonNull(midpointBounds, "midPoint bounds");
         this.membershipSteps = membershipSteps;
+    }
+
+    /** What is concluded from every declared source and the correlation of one session. */
+    @FunctionalInterface
+    interface Judgement<T> {
+        T of(Loaded loaded, CorrelationResult correlation);
     }
 
     /** What one session said: the declared sources, and every source the correlation may ask for. */
@@ -105,24 +130,27 @@ public final class GovernanceEvaluator {
         checkPeople(declared);
         Evidence evidence = projection.read(session -> {
             checkSources(session, declared);
-            return switch (new SourceLoader(same(session), bounds).loadWhatFits(selections(declared), declared.people())) {
-                case Fitted f -> new Evidence(f, session.sources());
-                case Refused r -> throw refused(r);
-            };
+            Fitted fitted = fitted(new SourceLoader(same(session), bounds).loadWhatFits(selections(declared), declared.people()), "bound:");
+            // They have bounds of their own: they could exceed the one of the other sources, or leave them no room.
+            fitted = andWhatFits(session, fitted, declared.desiredDatabaseServers(), databaseBounds, "bound:database-servers-");
+            fitted = andWhatFits(session, fitted, declared.midpoints(), midpointBounds, "bound:midpoints-");
+            return new Evidence(fitted, session.sources());
         });
         Loaded loaded = evidence.declared().loaded();
         SortedMap<String, SortedSet<String>> overBound = new TreeMap<>();
-        evidence.declared().leftOut().forEach((source, out) -> overBound.put(source, new TreeSet<>(Set.of(ObservedFacts.limit(out.limit())))));
+        evidence.declared().leftOut().forEach((source, out) -> overBound.put(source, new TreeSet<>(Set.of(ObservedFacts.limit(declared, source, out.limit())))));
         List<PrincipalResult> correlated = new ArrayList<>();
         Map<String, String> uncorrelated = correlate(declared, evidence, correlated);
         uncorrelated.forEach((source, limit) -> overBound.computeIfAbsent(source, k -> new TreeSet<>()).add(limit));
         DirectoryMemberships memberships = new DirectoryMemberships(loaded, membershipSteps);
-        Evaluation evaluation = GovernanceRules.evaluate(declared,
-                ObservedFacts.of(declared, evidence.declared(), correlated, uncorrelated), Optional.of(memberships));
+        Facts facts = ObservedFacts.of(declared, evidence.declared(), correlated, uncorrelated);
+        Evaluation evaluation = GovernanceRules.evaluate(declared, facts, Optional.of(memberships));
         memberships.unanswered().forEach((source, limits) -> overBound.computeIfAbsent(source, k -> new TreeSet<>()).addAll(limits));
         List<SourceState> states = new ArrayList<>(loaded.sources().values().stream().map(SourceFacts::state).toList());
         evidence.declared().leftOut().values().forEach(out -> states.add(out.state()));
-        return new Evaluated(declared, evaluation, identity.digest(), inProgress(states), overBound);
+        List<RunInProgress> inProgress = inProgress(states);
+        return new Evaluated(declared, evaluation, identity.digest(), inProgress, overBound,
+                OwnersReport.report(declared, facts, evaluation, evidence.all(), inProgress));
     }
 
     /**
@@ -171,13 +199,54 @@ public final class GovernanceEvaluator {
         }
     }
 
-    /** Of a cluster, what the rules use ({@link ObservedFacts}). */
+    /** Of a cluster and of a server, what the rules use ({@link ObservedFacts}). */
     private static Map<String, Selection> selections(Declarations declared) {
         Map<String, Selection> out = new TreeMap<>(Map.of(declared.people(), Selection.EVERYTHING));
         declared.directories().forEach(d -> out.put(d, Selection.EVERYTHING));
-        declared.clusters().forEach(c -> out.put(c, Selection.only(
-                Set.of(Declarations.SERVICE_ACCOUNT, Declarations.ROLE_BINDING, ObservedFacts.BINDING_SUBJECT), Set.of(ObservedFacts.HAS_SUBJECT))));
+        declared.clusters().forEach(c -> {
+            Set<String> types = new TreeSet<>(Set.of(Declarations.SERVICE_ACCOUNT, Declarations.ROLE_BINDING, ObservedFacts.BINDING_SUBJECT));
+            if (declared.desiredClusters().contains(c)) {
+                types.add(Declarations.CLUSTER_ROLE_BINDING);
+            }
+            out.put(c, Selection.only(types, Set.of(ObservedFacts.HAS_SUBJECT)));
+        });
+        declared.databaseServers().stream().filter(s -> !declared.desiredDatabaseServers().contains(s))
+                .forEach(s -> out.put(s, Selection.only(Set.of(Declarations.DATABASE_ROLE), Set.of())));
         return out;
+    }
+
+    /** What was loaded or left out, and these sources whole, with a bound of their own. */
+    private static Fitted andWhatFits(ProjectionSession session, Fitted fitted, Set<String> sources, Bounds bounds, String bound) {
+        if (sources.isEmpty()) {
+            return fitted;
+        }
+        Map<String, Selection> whole = new TreeMap<>();
+        sources.forEach(s -> whole.put(s, Selection.EVERYTHING));
+        Fitted more = fitted(new SourceLoader(same(session), bounds).loadWhatFits(whole, ""), bound);
+        Map<String, SourceFacts> all = new TreeMap<>(fitted.loaded().sources());
+        all.putAll(more.loaded().sources());
+        Map<String, LeftOut> leftOut = new TreeMap<>(fitted.leftOut());
+        leftOut.putAll(more.leftOut());
+        return new Fitted(new Loaded(fitted.loaded().context(), all), leftOut);
+    }
+
+    /** @param bound which of the readings was refused: each has its own setting */
+    private static Fitted fitted(Fit fit, String bound) {
+        return switch (fit) {
+            case Fitted f -> f;
+            case Refused r -> throw new RefusedException(bound + ObservedFacts.limit(r.reason()));
+        };
+    }
+
+    /**
+     * Reads what the rules need, or refuses: unlike {@link #evaluate}, also when a single source exceeds a bound.
+     *
+     * @param whole whether to read also what only G08 and G09 need: of the PostgreSQL servers listed in full more than their
+     *     roles, and the midPoints
+     */
+    <T> T read(Declarations declared, boolean whole, Judgement<T> judgement) {
+        checkPeople(declared);
+        return projection.read(session -> read(session, declared, whole, judgement));
     }
 
     private void checkPeople(Declarations declared) {
@@ -190,10 +259,47 @@ public final class GovernanceEvaluator {
         check(session, declared.people(), "hr-csv");
         declared.directories().forEach(d -> check(session, d, "active-directory"));
         declared.clusters().forEach(c -> check(session, c, "kubernetes"));
+        declared.databaseServers().forEach(s -> check(session, s, "postgresql"));
+        declared.midpoints().forEach(m -> check(session, m, "midpoint"));
     }
 
-    private static RefusedException refused(Refused r) {
-        return new RefusedException("bound:" + ObservedFacts.limit(r.reason()));
+    private <T> T read(ProjectionSession session, Declarations declared, boolean all, Judgement<T> judgement) {
+        SortedSet<String> sources = new TreeSet<>(List.of(declared.people()));
+        sources.addAll(declared.directories());
+        sources.addAll(declared.clusters());
+        checkSources(session, declared);
+        // The tables and privileges of a server say nothing here unless it is listed in full. Then it has a bound of its own:
+        // it could exceed the one of the other sources, or leave them no room.
+        Set<String> whole = all ? declared.desiredDatabaseServers() : Set.of();
+        Map<String, String> roles = new TreeMap<>();
+        declared.databaseServers().stream().filter(s -> !whole.contains(s)).forEach(s -> roles.put(s, Declarations.DATABASE_ROLE));
+        CorrelationResult correlation = IdentityCorrelation.evaluate(session, identity);
+        Loaded loaded = loaded(new SourceLoader(same(session), bounds).load(sources, roles), "bound:");
+        loaded = and(session, loaded, whole, databaseBounds, "bound:database-servers-");
+        loaded = and(session, loaded, all ? declared.midpoints() : Set.of(), midpointBounds, "bound:midpoints-");
+        return judgement.of(loaded, correlation);
+    }
+
+    /** What was loaded, and these sources whole, with a bound of their own. */
+    private static Loaded and(ProjectionSession session, Loaded loaded, Set<String> sources, Bounds bounds, String bound) {
+        if (sources.isEmpty()) {
+            return loaded;
+        }
+        Map<String, SourceFacts> all = new TreeMap<>(loaded.sources());
+        all.putAll(loaded(new SourceLoader(same(session), bounds).load(new TreeSet<>(sources)), bound).sources());
+        return new Loaded(loaded.context(), all);
+    }
+
+    /** @param bound which of the readings was refused: each has its own setting */
+    private static Loaded loaded(Load load, String bound) {
+        return switch (load) {
+            case Loaded l -> l;
+            case Refused r -> throw new RefusedException(bound + ObservedFacts.limit(r.reason()));
+        };
+    }
+
+    static List<RunInProgress> inProgress(Loaded loaded) {
+        return inProgress(loaded.sources().values().stream().map(SourceFacts::state).toList());
     }
 
     private static List<RunInProgress> inProgress(List<SourceState> declared) {

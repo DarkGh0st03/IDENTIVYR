@@ -1,0 +1,17 @@
+{
+ "server": "v1.36.8",
+ "seed": 3,
+ "samples": 200,
+ "control": false,
+ "count": {
+  "lists": 1200,
+  "rules told by the server": 6680,
+  "lines": 6631,
+  "lines not known": 8,
+  "rules of the whole cluster": 6261,
+  "rules without effect": 79,
+  "lists with a missing role": 432
+ },
+ "differences": 0,
+ "first": []
+}

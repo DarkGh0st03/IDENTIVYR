@@ -80,7 +80,7 @@ class GovernanceRulesTest {
     @Test
     void aDisabledRuleJudgesNothingAndClosesNothing() {
         Evaluation before = everyRuleViolated().evaluate();
-        assertThat(before.findings()).extracting(Finding::rule).containsOnly(Rule.values());
+        assertThat(before.findings()).extracting(Finding::rule).containsOnly(Rule.G01, Rule.G02, Rule.G03, Rule.G04, Rule.G05);
         for (Rule off : List.of(Rule.G01, Rule.G02, Rule.G03, Rule.G04)) {
             World w = everyRuleViolated();
             w.rule(off, false, null);
@@ -130,7 +130,7 @@ class GovernanceRulesTest {
     @Test
     void aChosenSeverityChangesNothingElse() {
         Evaluation before = everyRuleViolated().evaluate();
-        for (Rule rule : Rule.values()) {
+        for (Rule rule : java.util.EnumSet.range(Rule.G01, Rule.G05)) {
             for (Severity severity : Severity.values()) {
                 World w = everyRuleViolated();
                 w.rule(rule, true, severity);
@@ -874,7 +874,7 @@ class GovernanceRulesTest {
         assertThatIllegalArgumentException().isThrownBy(() -> new Facts.Association(Link.DEFINITIVE, Optional.empty(), codes()));
         assertThatIllegalArgumentException().isThrownBy(() -> new Coverage("ad", "p", "t", null, codes(), codes()));
         assertThatIllegalArgumentException().isThrownBy(() -> new SubjectLink(sa("x"), 0, current("p"), current("p")));
-        assertThatIllegalArgumentException().isThrownBy(() -> new FindingKey("G09:00"));
+        assertThatIllegalArgumentException().isThrownBy(() -> new FindingKey("G00:" + "0".repeat(64)));
         // One account that is also non-human is one observation; only the doubt about what it is may differ.
         Observed seen = current("subtree:ou=x");
         World both = new World();
@@ -892,11 +892,11 @@ class GovernanceRulesTest {
         for (String missing : List.of("hr", "ad", "k8s")) {
             java.util.HashMap<String, String> epochs = new java.util.HashMap<>(Map.of("hr", "1", "ad", "1", "k8s", "1"));
             epochs.remove(missing);
-            assertThatIllegalArgumentException().isThrownBy(() -> new Facts(World.NOW, "c", epochs, w.people, w.accounts, w.nonHumans,
+            assertThatIllegalArgumentException().isThrownBy(() -> new Facts(World.NOW, "c", epochs, w.people, w.accounts, w.nonHumans, w.loginRoles,
                     w.bindings, w.groups, List.of())).withMessageContaining("epoch");
         }
         assertThatIllegalArgumentException().isThrownBy(() -> new Facts(World.NOW, "c", Map.of(), List.of(), List.of(), List.of(),
-                List.of(), List.of(), w.coverage)).withMessageContaining("epoch");
+                List.of(), List.of(), List.of(), w.coverage)).withMessageContaining("epoch");
     }
 
     // --- Helpers -----------------------------------------------------------------------------------------------

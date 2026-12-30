@@ -1,0 +1,640 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:identivyr:access-reach-evaluation:1",
+  "title": "access-reach-evaluation/1",
+  "description": "What an account reaches directly (FR-049, ADR-056 §12). Show subjectObserved, complete and why with every list. A refusal is another document, access-refusal/1.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "question",
+    "layer",
+    "subjectObserved",
+    "complete",
+    "why",
+    "counts",
+    "withoutEffectReasons",
+    "notEvaluated",
+    "lines",
+    "provenance",
+    "digests",
+    "limits"
+  ],
+  "properties": {
+    "format": {
+      "const": "access-reach-evaluation/1"
+    },
+    "question": {
+      "$ref": "#/$defs/kubernetesQuestion"
+    },
+    "layer": {
+      "const": "L1"
+    },
+    "subjectObserved": {
+      "type": "boolean",
+      "description": "Whether the account itself is known to exist. If not, show it before the lines: an empty list would read as \"reaches nothing\"."
+    },
+    "complete": {
+      "type": "boolean",
+      "description": "Whether the current evidence leaves out no direct grant within the boundary asked about. Show it, and why, with every list."
+    },
+    "why": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/reason"
+      }
+    },
+    "counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "CONFIRMED",
+        "UNKNOWN",
+        "WITHOUT_EFFECT",
+        "NOT_EVALUATED"
+      ],
+      "properties": {
+        "CONFIRMED": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "UNKNOWN": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "WITHOUT_EFFECT": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "NOT_EVALUATED": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "description": "Lines by outcome, rules that give nothing where they are bound, bindings not examined."
+    },
+    "withoutEffectReasons": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "description": "How many of the rules without effect have each reason; one can have several."
+    },
+    "notEvaluated": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "onlyCounted",
+        "bindings",
+        "count"
+      ],
+      "properties": {
+        "onlyCounted": {
+          "type": "boolean",
+          "description": "There are more than an answer names: only their number is given."
+        },
+        "bindings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/reference"
+          },
+          "maxItems": 1000
+        },
+        "count": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "namespace",
+              "bindings"
+            ],
+            "properties": {
+              "namespace": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "minLength": 1
+              },
+              "bindings": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          }
+        }
+      },
+      "description": "Bindings that the work of one question did not suffice for: nothing is known about them."
+    },
+    "lines": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/line"
+      },
+      "maxItems": 1000
+    },
+    "provenance": {
+      "$ref": "#/$defs/provenance"
+    },
+    "digests": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "question"
+      ],
+      "properties": {
+        "question": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "limits": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    }
+  },
+  "allOf": [
+    {
+      "oneOf": [
+        {
+          "properties": {
+            "complete": {
+              "const": true
+            },
+            "why": {
+              "maxItems": 0
+            },
+            "notEvaluated": {
+              "properties": {
+                "count": {
+                  "maxItems": 0
+                }
+              }
+            }
+          }
+        },
+        {
+          "properties": {
+            "complete": {
+              "const": false
+            },
+            "why": {
+              "minItems": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "oneOf": [
+        {
+          "properties": {
+            "notEvaluated": {
+              "properties": {
+                "onlyCounted": {
+                  "const": true
+                },
+                "bindings": {
+                  "maxItems": 0
+                },
+                "count": {
+                  "minItems": 1
+                }
+              }
+            }
+          }
+        },
+        {
+          "properties": {
+            "notEvaluated": {
+              "properties": {
+                "onlyCounted": {
+                  "const": false
+                },
+                "bindings": {
+                  "maxItems": 0
+                },
+                "count": {
+                  "maxItems": 0
+                }
+              }
+            }
+          }
+        },
+        {
+          "properties": {
+            "notEvaluated": {
+              "properties": {
+                "onlyCounted": {
+                  "const": false
+                },
+                "bindings": {
+                  "minItems": 1
+                },
+                "count": {
+                  "minItems": 1
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "$defs": {
+    "kubernetesQuestion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "format",
+        "domain",
+        "source",
+        "subject",
+        "within"
+      ],
+      "properties": {
+        "format": {
+          "const": "access-reach-question/1"
+        },
+        "domain": {
+          "const": "kubernetes-rbac"
+        },
+        "source": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,62}$"
+        },
+        "subject": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "name"
+          ],
+          "properties": {
+            "kind": {
+              "const": "user"
+            },
+            "name": {
+              "type": "string",
+              "pattern": "^system:serviceaccount:[^:]+:[^:]+$"
+            }
+          }
+        },
+        "within": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        }
+      }
+    },
+    "line": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "outcome",
+        "currency",
+        "reasons",
+        "namespace",
+        "binding",
+        "ways",
+        "role",
+        "roleName",
+        "rule",
+        "verbs",
+        "apiGroups",
+        "resources",
+        "names",
+        "urls",
+        "notGranted",
+        "undecided",
+        "uncertain"
+      ],
+      "properties": {
+        "outcome": {
+          "enum": [
+            "CONFIRMED",
+            "UNKNOWN"
+          ]
+        },
+        "currency": {
+          "enum": [
+            "CONTEMPORARY",
+            "UNCERTAIN",
+            null
+          ]
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/reason"
+          }
+        },
+        "namespace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "description": "Where the rule holds; null: in the whole cluster."
+        },
+        "binding": {
+          "$ref": "#/$defs/reference"
+        },
+        "ways": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/way"
+          },
+          "minItems": 1
+        },
+        "role": {
+          "$ref": "#/$defs/reference"
+        },
+        "roleName": {
+          "type": "string",
+          "minLength": 1
+        },
+        "rule": {
+          "$ref": "#/$defs/reference"
+        },
+        "verbs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        },
+        "apiGroups": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "resources": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "names": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Empty: whatever the name. The empty text is a name that a rule can have."
+        },
+        "urls": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "notGranted": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/part"
+          },
+          "description": "What of the rule the forward question denies, or what is no request."
+        },
+        "undecided": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/part"
+          },
+          "description": "What of the rule the forward question answers with UNKNOWN. Never to be shown as granted, nor as denied."
+        },
+        "uncertain": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/part"
+          },
+          "description": "What is granted, but rests on something that nobody observed."
+        }
+      },
+      "description": "One rule through one binding, as it is written.",
+      "oneOf": [
+        {
+          "properties": {
+            "outcome": {
+              "const": "CONFIRMED"
+            },
+            "currency": {
+              "enum": [
+                "CONTEMPORARY",
+                "UNCERTAIN"
+              ]
+            },
+            "ways": {
+              "contains": {
+                "properties": {
+                  "usable": {
+                    "const": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "properties": {
+            "outcome": {
+              "const": "UNKNOWN"
+            },
+            "currency": {
+              "type": "null"
+            },
+            "reasons": {
+              "minItems": 1
+            }
+          }
+        }
+      ]
+    },
+    "way": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "name",
+        "subject",
+        "usable"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "ServiceAccount",
+            "User",
+            "Group"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "subject": {
+          "$ref": "#/$defs/reference"
+        },
+        "usable": {
+          "type": "boolean"
+        }
+      },
+      "description": "A name or a group by which the account is a subject of the binding."
+    },
+    "part": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "reason",
+        "verbs",
+        "resources",
+        "names",
+        "urls"
+      ],
+      "properties": {
+        "reason": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+        },
+        "verbs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        },
+        "resources": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "apiGroup",
+              "resource"
+            ],
+            "properties": {
+              "apiGroup": {
+                "type": "string"
+              },
+              "resource": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "names": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "urls": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "description": "Every one of these verbs, on every one of these resources or URLs, for every one of these names; no name: whatever the name."
+    },
+    "reason": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "detail"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+        },
+        "detail": {
+          "type": "string"
+        }
+      }
+    },
+    "reference": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source",
+        "type",
+        "nativeId"
+      ],
+      "properties": {
+        "source": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "type": "string",
+          "minLength": 1
+        },
+        "nativeId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "description": "A native reference. The model has no display name."
+    },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "evaluatedAt",
+        "configurationDigest",
+        "epochs",
+        "evaluator",
+        "evaluatorVersion",
+        "domain",
+        "assumptions"
+      ],
+      "properties": {
+        "evaluatedAt": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z$"
+        },
+        "configurationDigest": {
+          "type": "string",
+          "minLength": 1
+        },
+        "epochs": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "evaluator": {
+          "type": "string",
+          "minLength": 1
+        },
+        "evaluatorVersion": {
+          "type": "string",
+          "minLength": 1
+        },
+        "domain": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "assumptions": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

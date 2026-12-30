@@ -38,6 +38,9 @@ final class StandInAuthority implements AuthorityClient {
     volatile boolean statusAway;
     volatile boolean loseAnswers;
     volatile boolean refuseCheckpoints;
+    /** How many positions it took, and how many it refused because they were not after the last. */
+    volatile int checkpoints;
+    volatile int rewound;
     volatile String refuse;
     /** Asked about this operation it fails in a way that nobody foresaw. */
     volatile UUID broken;
@@ -84,8 +87,14 @@ final class StandInAuthority implements AuthorityClient {
         if (refuseCheckpoints) {
             throw new RefusedException("checkpoint_rewound");
         }
-        if (checkpoint.sequence() > lastCheckpoint.sequence()) {
-            lastCheckpoint = checkpoint;
+        if (checkpoint.equals(lastCheckpoint)) {
+            return;
         }
+        if (checkpoint.sequence() <= lastCheckpoint.sequence()) { // As OperationService.recordCheckpoint.
+            rewound++;
+            throw new RefusedException("checkpoint_rewound");
+        }
+        lastCheckpoint = checkpoint;
+        checkpoints++;
     }
 }

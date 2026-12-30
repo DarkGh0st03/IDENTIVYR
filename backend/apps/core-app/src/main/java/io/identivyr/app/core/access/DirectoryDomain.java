@@ -3,8 +3,10 @@ package io.identivyr.app.core.access;
 import io.identivyr.access.AccessQuery;
 import io.identivyr.access.AccessResult;
 import io.identivyr.access.EntityRef;
+import io.identivyr.access.Work;
 import io.identivyr.access.directory.DirectoryFacts;
 import io.identivyr.access.directory.DirectoryMembershipEvaluator;
+import io.identivyr.access.directory.DirectoryReach;
 import io.identivyr.access.directory.DirectorySubjects;
 import io.identivyr.access.inverse.InverseEvaluator;
 import io.identivyr.app.core.access.AccessQuestion.Answer;
@@ -20,8 +22,10 @@ import io.identivyr.observation.projection.Projection.SourceState;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.stream.Stream;
 import tools.jackson.databind.JsonNode;
 
 /**
@@ -42,6 +46,19 @@ final class DirectoryDomain implements AccessDomain {
             "groups that nobody maintains, such as Authenticated Users, are not evaluated",
             "a person has an answer only through a trusted binding, and today only the synthetic laboratory has one: no real person can be asked about",
             "a question about a person is answered for the one associated account: another account of the same person that nothing links to them is not known");
+
+    /** Ways to another identity in a directory that nobody looks for: said to whoever asks for chains, and with every list of groups. */
+    static final String NOT_SOUGHT = "delegations, the access control lists of directory objects, the reset of a password, the writing of member, "
+            + "or Kerberos delegation";
+    static final List<String> REACH_LIMITS = Stream.concat(Stream.of(
+            "a list of groups says nothing about what they permit, in the directory or elsewhere: no permission given to a group is observed here",
+            "what the account could give itself or take is not looked for: " + NOT_SOUGHT,
+            "for each group one way is given, the shortest with the best evidence: taking it away can leave another",
+            "a group that is not on a line does not have the account as a member only if it is not among the undecided ones"),
+            LIMITS.stream().filter(l -> !l.startsWith("a person ") && !l.startsWith("a question about a person"))).toList();
+    private static final Set<String> REACH_TYPES = Set.of("ad.user", "ad.computer", GROUP);
+
+    private final DirectoryReach reach = new DirectoryReach();
 
     @Override
     public String name() {
@@ -121,9 +138,9 @@ final class DirectoryDomain implements AccessDomain {
         normalised.put("request", request(group));
         normalised.put("hypotheses", Map.of());
         if (!person) {
-            return new AccessQuestion(this, source, connectorType(), normalised, (loaded, work) -> new Answer(evaluate(source, query, loaded), null, null));
+            return new AccessQuestion(this, source, connectorType(), Optional.empty(), normalised, (loaded, work) -> new Answer(evaluate(source, query, loaded), null, null));
         }
-        return new AccessQuestion(this, source, connectorType(), normalised, true, (loaded, identities, maxWork) -> {
+        return new AccessQuestion(this, source, connectorType(), Optional.empty(), normalised, true, (loaded, identities, maxWork) -> {
             PersonAccount account = account(source, (String) who.get("identityId"), identities);
             return new Answer(evaluate(source, query(source, account.account().type(), account.account().nativeId(), group), loaded), account, null);
         });
@@ -133,12 +150,54 @@ final class DirectoryDomain implements AccessDomain {
     public InverseQuestion readInverse(String source, JsonNode question) {
         String group = group(question);
         AccessQuery query = query(source, GROUP, group, group);
-        return InverseQuestion.of(this, source, request(group), (loaded, maxWork) -> {
+        return InverseQuestion.of(this, source, Optional.empty(), request(group), (loaded, maxWork) -> {
             SourceState state = configured(source, loaded);
             return new InverseQuestion.Answer(new InverseEvaluator<>(DirectoryMembershipEvaluator.of(state), new DirectorySubjects(state, loaded.context()),
                     InverseEvaluator.MAX_CANDIDATES, maxWork)
                     .whoCan(query.action(), query.resource(), facts(source, loaded)), DirectoryMembershipEvaluator.provenance(loaded.context(), source));
         });
+    }
+
+    @Override
+    public boolean answersMembershipReach() {
+        return true;
+    }
+
+    /** About an account or a group, never about a person: which account of a person is meant would be a second answer in the first. */
+    @Override
+    public ReachQuestion readReach(String source, JsonNode question) {
+        JsonNode subject = QuestionReader.object(question, "subject", true);
+        String kind = QuestionReader.text(subject, "kind");
+        if ("person".equals(kind)) {
+            throw AccessRefusal.question("person-not-supported", "a list is about one account: ask about each account of the person");
+        }
+        if (!"account".equals(kind)) {
+            throw AccessRefusal.question("invalid-question", "the kind of a subject is account");
+        }
+        QuestionReader.only(subject, "an account", Set.of("kind", "type", "nativeId"));
+        String type = QuestionReader.text(subject, "type");
+        String id = QuestionReader.text(subject, "nativeId");
+        if (type != null && ACCOUNT_TYPES.contains(type) && !REACH_TYPES.contains(type)) {
+            throw AccessRefusal.question("subject-not-supported", "only an account, a computer or a group of the directory can be asked about");
+        }
+        query(source, type, id, "00000000-0000-0000-0000-000000000000");
+        if (QuestionReader.text(question, "within") != null) {
+            throw AccessRefusal.question("invalid-question", "within is null: a group can be asked about only with the whole directory that is read");
+        }
+        Map<String, Object> who = new LinkedHashMap<>();
+        who.put("kind", kind);
+        who.put("type", type);
+        who.put("nativeId", id);
+        return ReachQuestion.of(this, source, Optional.empty(), who, null, (loaded, maxWork) -> {
+            configured(source, loaded);
+            return new MembershipReachAnswer(reach.of(new EntityRef(source, type, id), facts(source, loaded), loaded.context(), Work.atMost(maxWork)),
+                    DirectoryReach.provenance(loaded.context(), source));
+        });
+    }
+
+    @Override
+    public StepsQuestion readSteps(String source, JsonNode question) {
+        throw AccessRefusal.question("steps-not-supported", "whom an account could become is not evaluated in a directory: nobody looks for " + NOT_SOUGHT);
     }
 
     private static String group(JsonNode question) {
@@ -174,7 +233,12 @@ final class DirectoryDomain implements AccessDomain {
     }
 
     private static DirectoryFacts facts(String source, Loaded loaded) {
-        SourceFacts s = loaded.sources().get(source);
+        return facts(loaded.sources().get(source));
+    }
+
+    /** What the evaluators of a directory read: every type. */
+    static DirectoryFacts facts(SourceFacts loaded) {
+        SourceFacts s = loaded.whole();
         return new DirectoryFacts(s.state(), s.objects(), s.relationships(), s.coverage());
     }
 

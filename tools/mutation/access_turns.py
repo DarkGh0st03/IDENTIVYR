@@ -30,5 +30,5 @@ M = [(n, f, a, b, 'killed') for n, f, a, b in [
     ('any-byte-is-the-end', PRESENCE, 'connection.getAvailable() == 1', 'connection.getAvailable() > 0'),
     # The core
     ('stop-does-not-end-the-wait', WIRING, 'return stopping -> service.stopWaiting();', 'return stopping -> { };'),
-    ('forward-never-waits', SERVICE, 'inPlace(turns.enter(asker), work)', 'inPlace(turns.tryEnter(), work)'),
+    ('forward-never-waits', SERVICE, 'T answer = inPlace(turns.enter(asker), work)', 'T answer = inPlace(turns.tryEnter(), work)'),
 ]]

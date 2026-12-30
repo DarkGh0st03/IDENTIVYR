@@ -1,0 +1,44 @@
+{
+ "server": "v1.36.8",
+ "seed": 7,
+ "samples": 15,
+ "control": false,
+ "chains of five, six and seven steps": {
+  "5": [
+   "",
+   5
+  ],
+  "6": [
+   "chain-max-length",
+   6
+  ],
+  "7": [
+   "chain-max-length",
+   6
+  ]
+ },
+ "count": {
+  "accounts reached by impersonation": 169,
+  "accounts reached only once an account is made that a binding names": 124,
+  "accounts reached with a token": 622,
+  "lines: create-pod-as, every account of the namespace": 216,
+  "lines: impersonate-service-account, every account of the namespace": 23,
+  "lines: impersonate-service-account, one account": 56,
+  "lists": 123,
+  "lists that say they are cut": 2
+ },
+ "chains made, by length": {
+  "1": 114,
+  "2": 100,
+  "3": 59,
+  "4": 17,
+  "5": 3,
+  "6": 2
+ },
+ "real requests": {
+  "refused": 64360,
+  "allowed": 1907
+ },
+ "differences": 0,
+ "first": []
+}

@@ -74,6 +74,20 @@ class GovernanceEvaluatorIT {
         final List<Object> privileged = new ArrayList<>();
         final List<Object> exceptions = new ArrayList<>();
         final List<Object> rules = new ArrayList<>();
+        /** Written only if not null: the document then lists the PostgreSQL servers to judge. */
+        List<Object> databaseServers;
+        /** Written only if not null: the memberships and privileges of these servers are then judged too. */
+        List<Object> desiredDatabaseServers;
+        /** Written only if not null: these groups are then compared with a midPoint. */
+        List<Object> midpointGroups;
+        /** ClusterRoleBindings, read and declared only after {@link #wholeCluster}. */
+        final Map<String, Map<String, String>> clusterBindings = new LinkedHashMap<>();
+        List<Object> desiredClusters;
+        /** Written only if not null: the documents of before G06 and G07 have neither. */
+        List<Object> accountsWithoutPerson;
+        List<Object> incompatibleGroups;
+        /** Written only if not null: the credential policies that turn G10 on, for a source and account type. */
+        List<Object> credentialPolicy;
         boolean ruleEnabled = true;
         boolean ruleTrusted = true;
 
@@ -135,6 +149,30 @@ class GovernanceEvaluatorIT {
             return this;
         }
 
+        /** Reads the ClusterRoleBindings too, and declares that these are all there should be. */
+        Enterprise wholeCluster(Map<?, ?>... approvedBindings) {
+            lab.configure(k8s, "k8s-1", "kubernetes", "uid-a", grant(NS, List.of("k8s.service-account", "k8s.role-binding", "k8s.binding-subject"),
+                    List.of("k8s.has-subject")), grant("cluster", List.of("k8s.cluster-role-binding", "k8s.binding-subject"), List.of("k8s.has-subject")));
+            return desired(approvedBindings);
+        }
+
+        Enterprise desired(Map<?, ?>... approvedBindings) {
+            desiredClusters = List.of(Map.of("source", k8s, "clusterRoleBindings", List.of(approvedBindings)));
+            return this;
+        }
+
+        static Map<String, Object> clusterApproval(String name, String role, String... serviceAccounts) {
+            return Map.of("name", name, "roleRef", Map.of("kind", "ClusterRole", "name", role), "subjects", java.util.stream.Stream.of(serviceAccounts)
+                    .map(n -> Map.of("kind", "ServiceAccount", "namespace", "a", "name", n)).toList());
+        }
+
+        Enterprise clusterBinding(String id, String name, String role, List<Map<String, String>> of) {
+            clusterBindings.put(id, Map.of("name", name, "role_ref_kind", "ClusterRole", "role_ref_name", role,
+                    "role_ref_api_group", "rbac.authorization.k8s.io", "subject_count", Integer.toString(of.size())));
+            subjects.put(id, of);
+            return this;
+        }
+
         static Map<String, String> subject(String name, String... facts) {
             return with(Map.of("kind", "ServiceAccount", "namespace", "a", "name", name), facts);
         }
@@ -173,10 +211,13 @@ class GovernanceEvaluatorIT {
             Run run = lab.run(k8s);
             serviceAccounts.forEach((id, f) -> observe(run, NS, "k8s.service-account", id, f));
             bindings.forEach((id, f) -> observe(run, NS, "k8s.role-binding", id, f));
+            clusterBindings.forEach((id, f) -> observe(run, "cluster", "k8s.cluster-role-binding", id, f));
             subjects.forEach((id, list) -> list.forEach(s -> {
+                boolean wide = clusterBindings.containsKey(id);
+                String at = wide ? "cluster" : NS;
                 String subjectId = id + ":" + s.get("kind") + "/" + s.getOrDefault("namespace", "") + "/" + s.get("name");
-                observe(run, NS, "k8s.binding-subject", subjectId, s);
-                run.relationship(NS, "k8s.has-subject", "k8s.role-binding", id, "k8s.binding-subject", subjectId);
+                observe(run, at, "k8s.binding-subject", subjectId, s);
+                run.relationship(at, "k8s.has-subject", wide ? "k8s.cluster-role-binding" : "k8s.role-binding", id, "k8s.binding-subject", subjectId);
             }));
             return run;
         }
@@ -209,6 +250,27 @@ class GovernanceEvaluatorIT {
             d.put("exceptions", exceptions);
             if (!rules.isEmpty()) {
                 d.put("rules", rules);
+            }
+            if (databaseServers != null) {
+                d.put("databaseServers", databaseServers);
+            }
+            if (desiredDatabaseServers != null) {
+                d.put("desiredDatabaseServers", desiredDatabaseServers);
+            }
+            if (midpointGroups != null) {
+                d.put("midpointGroups", midpointGroups);
+            }
+            if (desiredClusters != null) {
+                d.put("desiredClusters", desiredClusters);
+            }
+            if (accountsWithoutPerson != null) {
+                d.put("accountsWithoutPerson", accountsWithoutPerson);
+            }
+            if (incompatibleGroups != null) {
+                d.put("incompatibleGroups", incompatibleGroups);
+            }
+            if (credentialPolicy != null) {
+                d.put("credentialPolicy", credentialPolicy);
             }
             return Declarations.decode(d);
         }
@@ -371,7 +433,7 @@ class GovernanceEvaluatorIT {
         x.serviceAccount("sa").binding("rb", List.of(Enterprise.subject("sa"))).approve("rb", "sa").discover();
         assertThat(x.assessment(x.evaluate(), Rule.G03, x.k8s, "k8s.role-binding", "rb").outcome()).isEqualTo(Outcome.COMPLIANT);
         x.lab.run(x.k8s).observed(NS, "k8s.role-binding", "rb", x.bindings.get("rb"))
-                .observed(NS, "k8s.binding-subject", "rb/ServiceAccount/a/sa", Enterprise.subject("sa"))
+                .observed(NS, "k8s.binding-subject", "rb:ServiceAccount/a/sa", Enterprise.subject("sa"))
                 .status(NS, "k8s.has-subject", CoverageStatus.PARTIAL).publish();
         x.lab.advance(Duration.ofMinutes(5));
         assertThat(x.assessment(x.evaluate(), Rule.G03, x.k8s, "k8s.role-binding", "rb").outcome()).isEqualTo(Outcome.NOT_EVALUABLE);
@@ -555,12 +617,17 @@ class GovernanceEvaluatorIT {
     }
 
     /** A directory with the privileged group Admins, which admits ann. ann is a direct member, eve through Team, bob is not one. */
-    private static final class Privileged {
+    static final class Privileged {
 
-        final Enterprise x = new Enterprise();
+        final Enterprise x;
         final List<String> admitted = new ArrayList<>(List.of("ann"));
 
         Privileged() {
+            this(new Enterprise());
+        }
+
+        Privileged(Enterprise x) {
+            this.x = x;
             x.lab.configure(x.ad, "ad-1", "active-directory", "dom-1", grant(OU, DIRECTORY.subList(0, 3), DIRECTORY.subList(3, 5)));
             x.hrRun().publish();
             x.k8sRun().publish();

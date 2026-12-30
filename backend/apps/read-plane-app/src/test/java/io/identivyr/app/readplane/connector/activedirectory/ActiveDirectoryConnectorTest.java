@@ -579,6 +579,25 @@ class ActiveDirectoryConnectorTest {
     }
 
     @Test
+    @DisplayName("A discovery may ask a busy directory again, within its deadline; a health check may not")
+    void attempts() throws Exception {
+        run(connector(Map.of()));
+        assertThat(domain.attempts.again()).as("a minute is left").isTrue();
+        connector(Map.of()).health();
+        assertThat(domain.attempts.again()).isFalse();
+        connector(Map.of()).discoverFull(new DiscoveryRequest(RunId.random(), Instant.now()), new ObservationSink() {
+            @Override
+            public void object(ObjectObservation o) {
+            }
+
+            @Override
+            public void relationship(RelationshipObservation r) {
+            }
+        });
+        assertThat(domain.attempts.again()).as("no time is left").isFalse();
+    }
+
+    @Test
     @DisplayName("SIDs and GUIDs decode to their standard string forms")
     void encodings() {
         assertThat(AdValues.sid(FakeDirectory.sidBytes("S-1-5-21-1004336348-1177238915-682003330-512")))

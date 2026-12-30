@@ -3,6 +3,7 @@ package io.identivyr.app.core.persistence;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import io.identivyr.app.core.CoreApplication;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
@@ -14,6 +15,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.boot.builder.SpringApplicationBuilder;
 
 /**
  * Platform database: migrations, role separation and the database-level append-only rules, on a
@@ -117,6 +119,32 @@ class PlatformDatabaseIT {
     }
 
     @Test
+    @DisplayName("V14: the runtime role reads and appends collections and comparisons, and nothing else")
+    void administrationPrivileges() {
+        for (String table : java.util.List.of("idp_collection", "ledger_comparison")) {
+            assertThat(DB.superuser("SELECT string_agg(p, ',' ORDER BY p) FROM unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE',"
+                    + "'REFERENCES','TRIGGER']) p WHERE has_table_privilege('identivyr_app', 'identivyr." + table + "', p)")).as(table).isEqualTo("INSERT,SELECT");
+            assertThat(DB.superuser("SELECT count(*) FROM information_schema.role_table_grants WHERE table_schema = 'identivyr' AND table_name = '"
+                    + table + "' AND grantee NOT IN ('identivyr_owner', 'identivyr_app')")).as(table).isEqualTo("0");
+        }
+    }
+
+    @Test
+    @DisplayName("V17: the runtime role reads and writes the register of owners, and deletes only the register, with its entries")
+    void ownerRegisterPrivileges() {
+        for (String table : java.util.List.of("governance_owner_register", "governance_owner_entry")) {
+            assertThat(DB.superuser("SELECT string_agg(p, ',' ORDER BY p) FROM unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE',"
+                    + "'REFERENCES','TRIGGER']) p WHERE has_table_privilege('identivyr_app', 'identivyr." + table + "', p)")).as(table)
+                    .isEqualTo(table.endsWith("register") ? "DELETE,INSERT,SELECT" : "INSERT,SELECT");
+            assertThat(DB.superuser("SELECT count(*) FROM information_schema.role_table_grants WHERE table_schema = 'identivyr' AND table_name = '"
+                    + table + "' AND grantee NOT IN ('identivyr_owner', 'identivyr_app')")).as(table).isEqualTo("0");
+        }
+        assertThat(DB.superuser("SELECT string_agg(relname, ',') FROM pg_class WHERE relnamespace = 'identivyr'::regnamespace "
+                + "AND relkind = 'r' AND has_table_privilege('identivyr_app', oid, 'DELETE')")).as("nothing else is deleted")
+                .isEqualTo("governance_owner_register");
+    }
+
+    @Test
     @DisplayName("V10: the runtime role reads and appends remediations, their events and the cluster's answers; it only closes")
     void remediationPrivileges() {
         for (String table : java.util.List.of("remediation", "remediation_event", "remediation_access_review")) {
@@ -134,7 +162,7 @@ class PlatformDatabaseIT {
     @DisplayName("Migrations are versioned, applied once, and owned by the owner role, not the login roles")
     void migrationsAreAppliedAndOwned() {
         assertThat(DB.superuser("SELECT string_agg(version || ':' || success::int, ',' ORDER BY installed_rank) FROM identivyr.flyway_schema_history"))
-                .isEqualTo("1:1,2:1,3:1,4:1,5:1,6:1,7:1,8:1,9:1,10:1");
+                .isEqualTo("1:1,2:1,3:1,4:1,5:1,6:1,7:1,8:1,9:1,10:1,12:1,13:1,14:1,15:1,16:1,17:1");
         assertThat(DB.superuser("SELECT string_agg(DISTINCT pg_get_userbyid(relowner), ',') FROM pg_class WHERE relnamespace = 'identivyr'::regnamespace"))
                 .isEqualTo("identivyr_owner");
         assertThat(DB.superuser("SELECT string_agg(DISTINCT pg_get_userbyid(proowner), ',') FROM pg_proc WHERE pronamespace = 'identivyr'::regnamespace"))
@@ -155,6 +183,22 @@ class PlatformDatabaseIT {
                 .schemas("identivyr").defaultSchema("identivyr").createSchemas(false)
                 .locations(PlatformDatabaseMigration.LOCATION, "classpath:db/pending").load();
         assertThatThrownBy(newer::validate).isInstanceOf(FlywayValidateException.class);
+    }
+
+    /** The whole program, which would otherwise start. */
+    @Test
+    @DisplayName("A database of a later version stops the program at the start")
+    void laterSchemaIsRefusedAtTheStart() {
+        DB.superuser("INSERT INTO identivyr.flyway_schema_history SELECT 1000, '99', description, type, script, checksum, installed_by, installed_on, "
+                + "execution_time, success FROM identivyr.flyway_schema_history WHERE version = '1'");
+        try {
+            assertThatThrownBy(() -> new SpringApplicationBuilder(CoreApplication.class).run("--spring.datasource.url=" + DB.jdbcUrl(),
+                    "--identivyr_app_db_password=" + DB.appPassword(), "--spring.datasource.hikari.data-source-properties.sslrootcert=" + PlatformTestDatabase.CERTIFICATE.file(),
+                    "--identivyr.viewed-objects.keys-file=" + PlatformTestDatabase.VIEWED_OBJECT_KEYS, "--server.port=0").close())
+                    .hasRootCauseInstanceOf(FlywayValidateException.class).rootCause().hasMessageContaining("99");
+        } finally {
+            DB.superuser("DELETE FROM identivyr.flyway_schema_history WHERE version = '99'");
+        }
     }
 
     @Test

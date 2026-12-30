@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, ElementRef, computed, input, linkedSignal, output, signal, viewChild } from '@angular/core';
 import { AccessDomain, AccessQuestion, InverseAccessQuestion } from './access.models';
+import type { PrivilegeQuestion } from './lists-prepare';
 
 export const POSTGRESQL_DOMAIN = 'postgresql-privileges';
 
@@ -111,6 +112,15 @@ export class PostgresqlQuestion {
   /** For the page: where the keyboard goes when the control that had the focus disappears. */
   focusAsk(): void {
     this.askButton().nativeElement.focus();
+  }
+
+  /** Holds this question and nothing that was there before. */
+  fill({ source, role, type, privilege, object }: PrivilegeQuestion): void {
+    this.source.set(source);
+    this.role.set(role);
+    this.type.set(type);
+    this.privilege.set(privilege);
+    this.object.set(object);
   }
 
   /** The only source, if there is one; a choice between several is the administrator's. */

@@ -3,6 +3,10 @@
 # docs/configuration.md); Spring Boot relaxed binding maps, for example,
 # SERVER_PORT to server.port.
 spring:
+  mvc:
+    formcontent:
+      filter:
+        enabled: false # it would read the body of anybody before the security does
   application:
     name: identivyr-approval-authority
   main:
@@ -35,10 +39,12 @@ spring:
     create-schemas: false
     clean-disabled: true
     baseline-on-migrate: false
+    # None: by itself Flyway accepts the migrations of a later version, which this program does not know.
+    ignore-migration-patterns: ""
     locations: classpath:db/authority
 
 server:
-  # Loopback by default; container and lab profiles must opt in to wider exposure explicitly.
+  # This computer only: the port has no TLS, and the program refuses any other address (ADR-064).
   address: ${IDENTIVYR_BIND_ADDRESS:127.0.0.1}
   port: ${IDENTIVYR_APPROVAL_AUTHORITY_PORT:8083}
   servlet:
@@ -53,6 +59,8 @@ server:
         secure: true
         http-only: true
         same-site: strict
+  # The address of a request is the one it comes from (identivyr.requests.trusted-intermediary).
+  forward-headers-strategy: none
   error:
     include-message: never
     include-stacktrace: never
@@ -87,6 +95,25 @@ identivyr:
   # Operational measures, GET /metrics on 127.0.0.1 and this port. Not served unless set.
   metrics:
     port: ${IDENTIVYR_METRICS_PORT:}
+  # How often, and how many at the same time (ADR-064). An address counts for whoever has not signed in.
+  requests:
+    # The address of the program that speaks TLS in front of this one, if there is one. Only its X-Forwarded-For is read.
+    trusted-intermediary: ${IDENTIVYR_TRUSTED_INTERMEDIARY:}
+    limits:
+      stranger: {per-minute: 600, at-once: 100}
+      probe: {per-minute: 600, at-once: 50}
+      person: {per-minute: 600, at-once: 100}
+      # Requests refused because the person may not do that: each is a row in the ledger.
+      not-allowed: {per-minute: 1, at-once: 10}
+      strangers-at-once: 50
+      person-at-once: 50
+      returns-at-once: 8
+      connections: 1000
+  # How this program reaches Keycloak (ADR-064): https, with the one certificate authority in this file. "loopback" in
+  # plain-http accepts plain http to this computer instead, for tests.
+  identity-provider:
+    ca-file: ${IDENTIVYR_IDENTITY_PROVIDER_CA_FILE:${IDENTIVYR_APPROVAL_SECRETS_DIR:/run/secrets/identivyr-approval}/identity_provider_ca.pem}
+    plain-http: ${IDENTIVYR_IDENTITY_PROVIDER_PLAIN_HTTP:}
   authority:
     identity: ${IDENTIVYR_APPROVAL_IDENTITY:spiffe://identivyr.lab/approval-authority}
     signing-key-id: ${IDENTIVYR_APPROVAL_SIGNING_KEY_ID:approval-1}
@@ -100,7 +127,7 @@ identivyr:
     web:
       # A host name of its own, never the console's: cookies do not tell ports apart.
       public-origin: ${IDENTIVYR_APPROVAL_PUBLIC_ORIGIN:http://approval.localhost:8083}
-      issuer: ${IDENTIVYR_ADMIN_OIDC_ISSUER_URI:http://localhost:8180/realms/identivyr-admin}
+      issuer: ${IDENTIVYR_ADMIN_OIDC_ISSUER_URI:https://localhost:8180/realms/identivyr-admin}
       client-id: identivyr-approval-authority
       client-secret: ${approval_oidc_client_secret:}
       required-acr: mfa

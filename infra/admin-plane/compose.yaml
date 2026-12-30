@@ -19,7 +19,7 @@
 #   log in only through the Unix socket inside the container. It shares no network with Keycloak.
 # - The Approval Authority's database (approval-db) is a third server, with the same rules and other roles:
 #   whoever controls the core's database server reads and changes no decision (ADR-052).
-# - Keycloak publishes its HTTP port on the loopback interface only. Its management port (health) is
+# - Keycloak publishes its HTTPS port on the loopback interface only. Its management port (health) is
 #   not published.
 # - No Keycloak master-realm administrator is created. The admin realm is configuration as code,
 #   imported on first start. See ADR-033 for the break-glass procedure.
@@ -38,6 +38,10 @@ services:
     secrets:
       - postgres_superuser_password
       - keycloak_db_password
+      - source: keycloak_db_server_key
+        target: database_server_key
+      - source: keycloak_db_server_certificate
+        target: database_server_certificate
     volumes:
       - pg-data:/var/lib/postgresql
       - ./postgres/initdb:/docker-entrypoint-initdb.d:ro
@@ -210,13 +214,20 @@ services:
     entrypoint: ["/bin/bash", "/opt/identivyr/start-keycloak.sh"]
     environment:
       KC_DB: postgres
-      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
+      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak?requireAuth=scram-sha-256&sslmode=verify-full&sslrootcert=/run/secrets/database_certificate
       KC_DB_USERNAME: keycloak
-      # Fixed issuer, unless the lab moves the port: http://localhost:8180/realms/identivyr-admin
-      KC_HOSTNAME: http://localhost:${IDV_LAB_KEYCLOAK_PORT:-8180}
+      # Fixed issuer, unless the lab moves the port: https://localhost:8180/realms/identivyr-admin
+      KC_HOSTNAME: https://localhost:${IDV_LAB_KEYCLOAK_PORT:-8180}
       KC_HOSTNAME_STRICT: "true"
-      KC_HTTP_ENABLED: "true"
-      KC_HTTP_PORT: "8080"
+      # TLS only (SR-014, ADR-064). A new pair of files is read without a restart.
+      KC_HTTP_ENABLED: "false"
+      KC_HTTPS_PORT: "8443"
+      KC_HTTPS_PROTOCOLS: TLSv1.3
+      KC_HTTPS_CERTIFICATE_FILE: /opt/identivyr/tls/tls.pem
+      KC_HTTPS_CERTIFICATE_KEY_FILE: /opt/identivyr/tls/tls.key
+      KC_HTTPS_CERTIFICATES_RELOAD_PERIOD: 1m
+      # The health check, inside the container. This port is not published.
+      KC_HTTP_MANAGEMENT_SCHEME: http
       KC_HEALTH_ENABLED: "true"
       KC_METRICS_ENABLED: "false"
       KC_FEATURES_DISABLED: impersonation,kerberos,device-flow,ciba
@@ -225,12 +236,18 @@ services:
       - keycloak_db_password
       - initial_admin_password
       - initial_approver_password
+      - initial_auditor_password
+      - idp_events_client_secret
       - approval_oidc_client_secret
+      - source: keycloak_db_server_certificate
+        target: database_certificate
     volumes:
+      - ./.secrets/identity-tls/server:/opt/identivyr/tls:ro
       - ./keycloak/start-keycloak.sh:/opt/identivyr/start-keycloak.sh:ro
+      - ./keycloak/roles.sh:/opt/identivyr/roles.sh:ro
       - ./keycloak/import:/opt/keycloak/data/import:ro
     ports:
-      - "127.0.0.1:${IDV_LAB_KEYCLOAK_PORT:-8180}:8080"
+      - "127.0.0.1:${IDV_LAB_KEYCLOAK_PORT:-8180}:8443"
     networks:
       - admin-db
       - admin-edge
@@ -276,6 +293,11 @@ secrets:
     file: ./.secrets/core-runtime/identivyr_app_db_password
   initial_approver_password:
     file: ./.secrets/initial_approver_password
+  initial_auditor_password:
+    file: ./.secrets/initial_auditor_password
+  # For the command that collects the events of Keycloak, and nothing else: the core at work has no use for it.
+  idp_events_client_secret:
+    file: ./.secrets/idp-events/idp_events_client_secret
   # The Approval Authority: its database, its migration step, its runtime. The core reads none of them.
   approval_db_superuser_password:
     file: ./.secrets/approval_db_superuser_password
@@ -292,6 +314,10 @@ secrets:
   executor_db_password:
     file: ./.secrets/executor-runtime/executor_db_password
   # The databases' TLS keys and certificates (SR-014).
+  keycloak_db_server_key:
+    file: ./.secrets/database-tls/keycloak.key
+  keycloak_db_server_certificate:
+    file: ./.secrets/database-tls/keycloak.pem
   platform_db_server_key:
     file: ./.secrets/database-tls/platform.key
   platform_db_server_certificate:

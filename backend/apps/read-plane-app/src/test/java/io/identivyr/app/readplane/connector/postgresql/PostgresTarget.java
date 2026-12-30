@@ -111,6 +111,22 @@ final class PostgresTarget implements AutoCloseable {
         }
     }
 
+    /** Runs a shell script as root in the target's container; fails if it does. */
+    String shell(String script) {
+        try {
+            ExecResult result = container.execInContainer("bash", "-c", script);
+            if (result.getExitCode() != 0) {
+                throw new IllegalStateException("the script failed: " + result.getStderr());
+            }
+            return result.getStdout().strip();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
+    }
+
     /** The connector's settings for this target (no credentials: those are files). */
     ConnectorConfiguration configuration(String databases, String schemas, Map<String, String> extra) {
         Map<String, String> settings = new LinkedHashMap<>();

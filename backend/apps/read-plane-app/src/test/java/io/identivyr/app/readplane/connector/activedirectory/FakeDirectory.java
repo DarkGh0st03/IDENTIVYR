@@ -1,5 +1,6 @@
 package io.identivyr.app.readplane.connector.activedirectory;
 
+import io.identivyr.app.readplane.connector.Attempts;
 import io.identivyr.observation.ErrorClass;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -43,12 +44,19 @@ final class FakeDirectory implements Directory, Directory.Factory {
     byte[] invocation = guidBytes(0xdc1);
     final Map<String, Map<String, List<Object>>> entries = new LinkedHashMap<>();
     final Set<String> requested = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+    /** Every subtree search, as (filter, attributes asked for): the tests prove which filter carries which attribute. */
+    final List<SearchCall> searches = new ArrayList<>();
+
+    record SearchCall(String filter, List<String> attributes) {
+    }
     Runnable duringSearch = () -> { };
     DirectoryException searchFailure;
     String failingBase;
     /** What the server answers instead of an entry, by the name that is read. */
     final Map<String, DirectoryException> readFailures = new HashMap<>();
     int opened;
+    /** What the connector allowed for the last connection it opened. */
+    Attempts attempts;
     /** What the directory withholds, by normalized DN: attribute names, or {@code *} for all of them. */
     final Map<String, Set<String>> withheld = new LinkedHashMap<>();
     /** The containers whose children are invisible, by normalized DN. */
@@ -67,6 +75,8 @@ final class FakeDirectory implements Directory, Directory.Factory {
         }
         List<String> attributes = new ArrayList<>(ActiveDirectoryConnector.ENTRY_ATTRIBUTES);
         attributes.add("member");
+        attributes.addAll(ActiveDirectoryConnector.DATE_ATTRIBUTES);
+        attributes.add(ActiveDirectoryConnector.LAST_LOGON);
         for (String a : attributes) {
             schema.put(a, new LinkedHashMap<>(Map.of("ldapdisplayname", List.of(a), "objectclass", List.of("top", "attributeSchema"),
                     "schemaidguid", List.of(guidBytes(n++)), "searchflags", List.of("0"))));
@@ -156,8 +166,9 @@ final class FakeDirectory implements Directory, Directory.Factory {
     // --- Directory --------------------------------------------------------------------------------
 
     @Override
-    public Directory open() {
+    public Directory open(Attempts attempts) {
         opened++;
+        this.attempts = attempts;
         return this;
     }
 
@@ -193,6 +204,9 @@ final class FakeDirectory implements Directory, Directory.Factory {
     public void search(String base, String filter, Collection<String> attributes, int pageSize, EntryHandler each)
             throws DirectoryException {
         requested.addAll(attributes);
+        if (!base.equals(SCHEMA)) {
+            searches.add(new SearchCall(filter, List.copyOf(attributes)));
+        }
         if (searchFailure != null && norm(base).equals(failingBase)) {
             throw searchFailure;
         }
@@ -219,6 +233,7 @@ final class FakeDirectory implements Directory, Directory.Factory {
             List<String> classes = a.getOrDefault("objectclass", List.of()).stream().map(o -> o.toString().toLowerCase(Locale.ROOT)).toList();
             boolean match = upn.find(0)
                     ? a.getOrDefault("userprincipalname", List.of()).contains(upn.group(1)) && classes.contains("user")
+                    : filter.equals("(objectClass=computer)") ? classes.contains("computer")
                     : filter.equals(ActiveDirectoryConnector.SCAN_FILTER);
             if (match) {
                 each.entry(project(a, attributes));

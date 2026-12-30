@@ -8,19 +8,27 @@
   maintenance.py compare                   whether the core's ledger still holds everything that the authority was told of it
   maintenance.py rotate-passwords          new passwords for the roles of the applications and of the migrations;
                                            the old ones stop working at once, open sessions included
-  maintenance.py database-tls              gives the running databases the certificates in .secrets/database-tls
+  maintenance.py database-tls              gives the running databases, Keycloak's included, the certificates in .secrets/database-tls
+  maintenance.py create-viewed-key [--without-the-old-rows]
+                                           the first key with which the ledger names what somebody looked at; bootstrap does it
+  maintenance.py list-viewed-keys          the names of those keys, never the keys, and how many rows each one has in the ledger
+  maintenance.py rotate-viewed-key         a new key for the rows to come; the others still search
+  maintenance.py forget-viewed-key NAME --destroy
+                                           nobody can find the rows of that key any longer. It cannot be undone
 
 A backup holds personal data and evidence: it is written with permissions for its owner only, never inside the
-repository, and contains no password and no private key. Keep it on an encrypted disk (SR-026).
+repository, and contains no password and no key. Keep it on an encrypted disk (SR-026).
 """
 
 import argparse
 import contextlib
 import datetime
 import hashlib
+import hmac
 import json
 import os
 import pathlib
+import re
 import secrets
 import shutil
 import string
@@ -70,6 +78,9 @@ DATABASES = [
     Database("approval", "approval-db", "approval", "approval", "approval_migrator,approval_app", "flyway_schema_history", True),
     Database("executor", "executor-db", "identivyr_executor", "executor", "executor_migrator,identivyr_executor", "flyway_schema_history", False),
 ]
+
+# Not among the three: its backup is keycloak_backup.py.
+KEYCLOAK = Database("keycloak", "postgres", "keycloak", "public", "keycloak", None, False)
 
 
 def summary_sql(db):
@@ -130,6 +141,9 @@ def backup(directory, only=()):
     for name, entry in manifest["databases"].items():
         rows = sum(t["rows"] for t in entry["tables"].values())
         print(f"backup: {name}: schema {entry['schemaVersion']}, {len(entry['tables'])} tables, {rows} rows{ledger_text(entry)}")
+    if "core" in manifest["databases"]:
+        print(f"backup: the keys that name viewed objects are not in it: copy {VIEWED_KEYS} yourself and keep it apart from this copy. "
+              "Without them nobody can look for who looked at an account")
     print("backup: keep it on an encrypted disk. The end of each ledger, written down elsewhere, shows later whether a copy was cut.")
 
 
@@ -226,6 +240,8 @@ def restore(source, only, executor_config, other_version=False):
         print(f"restore: {halt} halts every executor that runs with {executor_config}")
     for db in chosen:
         put_back(db, where, manifest["databases"][db.name])
+    if any(db.name == "core" for db in chosen):
+        warn_of_lost_keys()
     compare()
     print("restore: now verify the ledgers and read docs/hardening.md before starting the applications")
 
@@ -306,7 +322,7 @@ def put_back(db, where, entry):
 
 
 def database_tls():
-    for db, name in zip(DATABASES, ("platform", "approval", "executor")):
+    for db, name in zip([*DATABASES, KEYCLOAK], ("platform", "approval", "executor", "keycloak")):
         for file, target, mode in ((f"{name}.key", "server.key", "600"), (f"{name}.pem", "server.crt", "644")):
             db.run("sh", "-c", f'umask 077 && cat > "$PGDATA/{target}.new" && chmod {mode} "$PGDATA/{target}.new"',
                    input=(SECRETS / "database-tls" / file).read_bytes())
@@ -337,6 +353,125 @@ def rotate_passwords():
         print(f"rotate-passwords: {db.service} has new passwords; restart its application")
 
 
+# --- Keys that name viewed objects -------------------------------------------------------------------------------
+
+# As ViewedObjects of the core reads them: one for each line, the first writes and the others only search.
+VIEWED_KEYS = SECRETS / "core-viewed-objects" / "viewed_object_keys"
+MAX_VIEWED_KEYS = 8
+
+
+def viewed_key_name(key):
+    """The name that the core gives to a key, and writes in the rows."""
+    return hmac.digest(bytes.fromhex(key), b"idv-viewed/1/name\n", "sha256")[:8].hex()
+
+
+def viewed_keys():
+    try:
+        text = VIEWED_KEYS.read_text(encoding="ascii")
+    except FileNotFoundError:
+        raise Failure(f"{VIEWED_KEYS} is missing: run admin-plane.sh bootstrap") from None
+    except UnicodeDecodeError:
+        raise Failure(f"{VIEWED_KEYS} is not a file of keys") from None
+    keys = text.removesuffix("\n").split("\n")
+    if not all(re.fullmatch("[0-9a-f]{64}", key) and len(set(key)) >= 8 for key in keys) or len(set(keys)) != len(keys) or len(keys) > MAX_VIEWED_KEYS:
+        raise Failure(f"{VIEWED_KEYS} is not a file of keys")
+    return keys
+
+
+def write_viewed_keys(keys):
+    """The whole file or nothing: whoever reads it meanwhile, or after an interruption, finds the one of before or the new one."""
+    VIEWED_KEYS.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    descriptor, name = tempfile.mkstemp(dir=VIEWED_KEYS.parent, prefix=".new-")  # 0600
+    try:
+        with open(descriptor, "w", encoding="ascii", newline="\n") as file:
+            file.write("".join(key + "\n" for key in keys))
+            file.flush()
+            os.fsync(file.fileno())
+        os.replace(name, VIEWED_KEYS)
+    except BaseException:
+        pathlib.Path(name).unlink(missing_ok=True)
+        raise
+
+
+def viewed_rows():
+    """How many rows of the core's ledger each key has named, by the name of the key."""
+    core = DATABASES[0]
+    if schema_version(core) is None:
+        return {}
+    return {name: int(rows) for name, rows in core.lines("SELECT split_part(target_id, '.', 2), count(*) FROM identivyr.ledger_event "
+                                                         "WHERE target_type IN ('observed_object', 'observed_identity') GROUP BY 1 ORDER BY 1")}
+
+
+def core_was_never_made():
+    """Whether this installation has no database of the core yet. If Docker does not say, False."""
+    listed = subprocess.run(["docker", "volume", "ls", "--quiet", "--filter", f"name={PROJECT}_platform-pg-data"], capture_output=True, text=True)
+    return listed.returncode == 0 and f"{PROJECT}_platform-pg-data" not in listed.stdout.split()
+
+
+def create_viewed_key(without_the_old_rows=False):
+    if VIEWED_KEYS.exists():
+        viewed_keys()
+        print("create-viewed-key: there is one already, kept")
+        return
+    if not without_the_old_rows:
+        try:
+            rows = {} if core_was_never_made() else viewed_rows()
+        except (Failure, OSError):
+            print("create-viewed-key: WARNING: the core's database does not answer, so it is not known whether its ledger already names objects "
+                  f"with a key. If this installation had one, put it back in {VIEWED_KEYS} before the core starts")
+            rows = {}
+        if rows:
+            raise Failure(f"the key is missing, and {sum(rows.values())} rows of the ledger were named with {', '.join(rows)}: put {VIEWED_KEYS} back "
+                          "from its copy. If it is lost, those rows can never be searched for an account again: "
+                          "maintenance.py create-viewed-key --without-the-old-rows makes another key")
+    write_viewed_keys([secrets.token_hex(32)])
+    print(f"create-viewed-key: {VIEWED_KEYS} created. Copy it, apart from the backups of the database")
+
+
+def list_viewed_keys():
+    names = [viewed_key_name(key) for key in viewed_keys()]
+    rows = viewed_rows()
+    for place, name in enumerate(names):
+        print(f"list-viewed-keys: {name} {'writes and searches' if place == 0 else 'searches'}, {rows.get(name, 0)} rows")
+    for name in rows.keys() - set(names):
+        print(f"list-viewed-keys: {name} is not in the file, {rows[name]} rows that nobody can search")
+
+
+def rotate_viewed_key():
+    keys = viewed_keys()
+    if len(keys) == MAX_VIEWED_KEYS:
+        raise Failure(f"there are {MAX_VIEWED_KEYS} keys already: forget one that is no longer needed first")
+    key = secrets.token_hex(32)
+    write_viewed_keys([key, *keys])
+    print(f"rotate-viewed-key: {viewed_key_name(key)} names the rows from the next start of the core: restart it, and copy {VIEWED_KEYS} again. "
+          f"The {len(keys)} of before still search")
+
+
+def forget_viewed_key(name, destroy):
+    keys = viewed_keys()
+    names = [viewed_key_name(key) for key in keys]
+    if name not in names:
+        raise Failure("no key has this name: list-viewed-keys shows them")
+    if name == names[0]:
+        raise Failure("this key names the new rows: rotate-viewed-key first, and restart the core")
+    if not destroy:
+        raise Failure("nobody will be able to look for an account in the rows of this key, and it cannot be undone: add --destroy")
+    write_viewed_keys([key for key, its in zip(keys, names) if its != name])
+    print(f"forget-viewed-key: {name} is no longer in {VIEWED_KEYS}. The core has it in memory and still finds its rows: restart it. "
+          "Destroy its copies too")
+
+
+def warn_of_lost_keys():
+    try:
+        known = {viewed_key_name(key) for key in viewed_keys()}
+    except (Failure, OSError):
+        known = set()
+    lost = {name: rows for name, rows in viewed_rows().items() if name not in known}
+    if lost:
+        print(f"restore: WARNING: {sum(lost.values())} rows of the core's ledger were named with keys that are not in {VIEWED_KEYS} ({', '.join(lost)}): "
+              "put the keys of that time back, below the ones that are there, or nobody can look for an account in those rows")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -351,6 +486,13 @@ def main():
     commands.add_parser("compare")
     commands.add_parser("rotate-passwords")
     commands.add_parser("database-tls")
+    one = commands.add_parser("create-viewed-key")
+    one.add_argument("--without-the-old-rows", action="store_true")
+    commands.add_parser("list-viewed-keys")
+    commands.add_parser("rotate-viewed-key")
+    one = commands.add_parser("forget-viewed-key")
+    one.add_argument("name")
+    one.add_argument("--destroy", action="store_true")
     arguments = parser.parse_args()
     try:
         match arguments.command:
@@ -364,6 +506,14 @@ def main():
                 rotate_passwords()
             case "database-tls":
                 database_tls()
+            case "create-viewed-key":
+                create_viewed_key(arguments.without_the_old_rows)
+            case "list-viewed-keys":
+                list_viewed_keys()
+            case "rotate-viewed-key":
+                rotate_viewed_key()
+            case "forget-viewed-key":
+                forget_viewed_key(arguments.name, arguments.destroy)
     except (Failure, OSError, ValueError) as e:
         print(f"FAIL: {e}", file=sys.stderr)
         return 1

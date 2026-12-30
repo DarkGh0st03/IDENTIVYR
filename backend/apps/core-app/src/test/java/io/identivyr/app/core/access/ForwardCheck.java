@@ -32,7 +32,7 @@ public final class ForwardCheck {
             Map<String, Object> hypotheses) {
         String question = JSON.writeValueAsString(Map.of("format", QuestionReader.FORMAT, "domain", domain, "source", source, "subject", subject,
                 "request", request, "hypotheses", hypotheses));
-        return TestQuestions.read(question).evaluator().answer(loaded, null, InverseEvaluator.MAX_WORK);
+        return (Answer) TestQuestions.read(question).evaluator().answer(loaded, null, InverseEvaluator.MAX_WORK);
     }
 
     /** What is not as it has to be; empty if everything is. */

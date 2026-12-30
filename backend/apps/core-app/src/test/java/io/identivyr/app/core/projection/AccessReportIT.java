@@ -10,6 +10,7 @@ import io.identivyr.app.core.access.SourceLoadingProperties;
 import io.identivyr.app.core.persistence.PlatformTestDatabase;
 import io.identivyr.app.core.projection.ProjectionLab.Run;
 import io.identivyr.observation.CoverageStatus;
+import io.identivyr.testsupport.CommandOutput;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
@@ -196,14 +197,13 @@ class AccessReportIT {
     private static String command(List<String> args, String last) {
         List<String> all = new ArrayList<>(args);
         all.add(last);
-        PrintStream out = System.out;
-        ByteArrayOutputStream seen = new ByteArrayOutputStream();
-        System.setOut(new PrintStream(seen, true, StandardCharsets.UTF_8));
-        try {
-            int code = AccessReport.run(all.toArray(String[]::new));
-            return code + " " + seen.toString(StandardCharsets.UTF_8);
-        } finally {
-            System.setOut(out);
-        }
+        CommandOutput output = CommandOutput.capture(() -> AccessReport.run(all.toArray(String[]::new)));
+        assertThat(output.event()).containsEntry("event.action", "access-report");
+        assertThat(output.get("event.reason")).isEqualTo(switch (output.status()) {
+            case 0 -> null;
+            case 3 -> "refused";
+            default -> "command-failed";
+        });
+        return output.status() + " " + output.text();
     }
 }

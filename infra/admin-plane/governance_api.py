@@ -36,7 +36,12 @@ def openssl(*arguments, data=None) -> bytes:
 
 def main() -> int:
     core, state, output = int(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3])
-    command = sys.argv[sys.argv.index("--") + 1:]
+    return served(core, output.with_suffix(".log"), sys.argv[sys.argv.index("--") + 1:],
+                  lambda get: check(get, json.loads(state.read_text(encoding="utf-8")), output))
+
+
+def served(core: int, log: Path, command: list, check) -> int:
+    """Starts the core with a key of its own, gives CHECK a function that reads one path, and ends the core."""
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     with tempfile.TemporaryDirectory() as private:
         key = str(Path(private) / "key.pem")
@@ -63,9 +68,9 @@ def main() -> int:
         signed = ".".join(b64(json.dumps(p).encode()) for p in ({"alg": "RS256", "typ": "JWT", "kid": "lab"}, claims))
         token = signed + "." + b64(openssl("dgst", "-sha256", "-sign", key, data=signed.encode()))
 
-        log = output.with_suffix(".log")
         with log.open("wb") as out:
-            process = subprocess.Popen(command, env={**os.environ, "IDENTIVYR_ADMIN_OIDC_ISSUER_URI": issuer}, stdout=out, stderr=out)
+            process = subprocess.Popen(command, env={**os.environ, "IDENTIVYR_ADMIN_OIDC_ISSUER_URI": issuer,
+                                                         "IDENTIVYR_IDENTITY_PROVIDER_PLAIN_HTTP": "loopback"}, stdout=out, stderr=out)
         try:
             def get(path: str):
                 request = urllib.request.Request(f"http://127.0.0.1:{core}/{path}", headers={"Authorization": "Bearer " + token})
@@ -81,7 +86,7 @@ def main() -> int:
                         print(f"the core did not become ready: {log}")
                         return 1
                     time.sleep(1)
-            return check(get, json.loads(state.read_text(encoding="utf-8")), output)
+            return check(get)
         finally:
             process.terminate()
             process.wait(timeout=60)

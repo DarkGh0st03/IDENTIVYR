@@ -1,13 +1,14 @@
 package io.identivyr.identity;
 
 import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
 import java.lang.reflect.RecordComponent;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.HexFormat;
 import java.util.List;
@@ -24,7 +25,16 @@ import java.util.UUID;
  */
 final class Canonical {
 
+    /** The components of a record type, looked up once. */
+    private static final ClassValue<Method[]> COMPONENTS = new ClassValue<>() {
+        @Override
+        protected Method[] computeValue(Class<?> type) {
+            return Arrays.stream(type.getRecordComponents()).map(RecordComponent::getAccessor).toArray(Method[]::new);
+        }
+    };
+
     private final MessageDigest digest;
+    private final Buffer buffer = new Buffer();
 
     Canonical(String domain) {
         try {
@@ -36,7 +46,7 @@ final class Canonical {
     }
 
     Canonical value(Object v) {
-        digest.update(encode(v));
+        feed(v);
         return this;
     }
 
@@ -53,7 +63,7 @@ final class Canonical {
             if ((i++ & 255) == 0) {
                 checkpoint.run();
             }
-            digest.update(encode(x));
+            feed(x);
         }
         return this;
     }
@@ -63,84 +73,118 @@ final class Canonical {
     }
 
     private void bytes(char tag, byte[] b) {
-        digest.update(frame(tag, b));
+        buffer.length = 0;
+        buffer.frame(tag, b);
+        digest.update(buffer.bytes, 0, buffer.length);
+    }
+
+    private void feed(Object v) {
+        buffer.length = 0;
+        write(v, buffer);
+        digest.update(buffer.bytes, 0, buffer.length);
     }
 
     static byte[] encode(Object v) {
-        if (v == null) {
-            return frame('N', new byte[0]);
-        }
-        if (v instanceof String s) {
-            return frame('S', s.getBytes(StandardCharsets.UTF_8));
-        }
-        if (v instanceof Boolean || v instanceof Integer || v instanceof Long) {
-            return frame('I', v.toString().getBytes(StandardCharsets.UTF_8));
-        }
-        if (v instanceof Enum<?> e) {
-            return frame('E', (e.getDeclaringClass().getSimpleName() + "." + e.name()).getBytes(StandardCharsets.UTF_8));
-        }
-        if (v instanceof Instant || v instanceof Duration || v instanceof UUID) {
-            return frame('T', v.toString().getBytes(StandardCharsets.UTF_8));
-        }
-        if (v instanceof Optional<?> o) {
-            return frame('O', encode(o.orElse(null)));
-        }
-        if (v instanceof Record r) {
-            List<byte[]> parts = new ArrayList<>();
-            parts.add(encode(r.getClass().getSimpleName()));
-            for (RecordComponent c : r.getClass().getRecordComponents()) {
-                try {
-                    parts.add(encode(c.getAccessor().invoke(r)));
-                } catch (IllegalAccessException | InvocationTargetException e) {
-                    throw new IllegalStateException("cannot encode " + r.getClass().getSimpleName(), e);
+        Buffer out = new Buffer();
+        write(v, out);
+        return Arrays.copyOf(out.bytes, out.length);
+    }
+
+    /** Appends the frame of {@code v}: a tag, the length of the body in four bytes, the body. Nested values are written in place. */
+    private static void write(Object v, Buffer out) {
+        switch (v) {
+            case null -> out.frame('N', new byte[0]);
+            case String s -> out.frame('S', s.getBytes(StandardCharsets.UTF_8));
+            case Boolean b -> out.frame('I', b.toString().getBytes(StandardCharsets.UTF_8));
+            case Integer i -> out.frame('I', i.toString().getBytes(StandardCharsets.UTF_8));
+            case Long l -> out.frame('I', l.toString().getBytes(StandardCharsets.UTF_8));
+            case Enum<?> e -> out.frame('E', (e.getDeclaringClass().getSimpleName() + "." + e.name()).getBytes(StandardCharsets.UTF_8));
+            case Instant t -> out.frame('T', t.toString().getBytes(StandardCharsets.UTF_8));
+            case Duration d -> out.frame('T', d.toString().getBytes(StandardCharsets.UTF_8));
+            case UUID u -> out.frame('T', u.toString().getBytes(StandardCharsets.UTF_8));
+            case Optional<?> o -> {
+                int start = out.open('O');
+                write(o.orElse(null), out);
+                out.close(start);
+            }
+            case Record r -> {
+                int start = out.open('R');
+                write(r.getClass().getSimpleName(), out);
+                for (Method c : COMPONENTS.get(r.getClass())) {
+                    try {
+                        write(c.invoke(r), out);
+                    } catch (IllegalAccessException | InvocationTargetException e) {
+                        throw new IllegalStateException("cannot encode " + r.getClass().getSimpleName(), e);
+                    }
                 }
+                out.close(start);
             }
-            return frame('R', concat(parts));
-        }
-        if (v instanceof List<?> l) {
-            List<byte[]> parts = new ArrayList<>();
-            l.forEach(x -> parts.add(encode(x)));
-            return frame('L', concat(parts));
-        }
-        if (v instanceof Collection<?> c) {
-            List<byte[]> parts = new ArrayList<>();
-            c.forEach(x -> parts.add(encode(x)));
-            if (!(c instanceof SortedSet<?>) && !(c instanceof java.util.EnumSet<?>)) {
-                parts.sort(java.util.Arrays::compare);
+            case List<?> l -> {
+                int start = out.open('L');
+                l.forEach(x -> write(x, out));
+                out.close(start);
             }
-            return frame('C', concat(parts));
+            case Collection<?> c -> {
+                int start = out.open('C');
+                if (c instanceof SortedSet<?> || c instanceof java.util.EnumSet<?>) {
+                    c.forEach(x -> write(x, out));
+                } else {
+                    c.stream().map(Canonical::encode).sorted(Arrays::compare).forEach(out::append);
+                }
+                out.close(start);
+            }
+            case Map<?, ?> m -> {
+                int start = out.open('M');
+                m.entrySet().stream().map(e -> {
+                    Buffer entry = new Buffer();
+                    write(e.getKey(), entry);
+                    write(e.getValue(), entry);
+                    return Arrays.copyOf(entry.bytes, entry.length);
+                }).sorted(Arrays::compare).forEach(out::append);
+                out.close(start);
+            }
+            default -> throw new IllegalArgumentException("no canonical encoding for " + v.getClass().getName());
         }
-        if (v instanceof Map<?, ?> m) {
-            List<byte[]> parts = new ArrayList<>();
-            m.forEach((k, x) -> parts.add(concat(List.of(encode(k), encode(x)))));
-            parts.sort(java.util.Arrays::compare);
-            return frame('M', concat(parts));
-        }
-        throw new IllegalArgumentException("no canonical encoding for " + v.getClass().getName());
     }
 
-    private static byte[] frame(char tag, byte[] body) {
-        byte[] out = new byte[5 + body.length];
-        out[0] = (byte) tag;
-        out[1] = (byte) (body.length >>> 24);
-        out[2] = (byte) (body.length >>> 16);
-        out[3] = (byte) (body.length >>> 8);
-        out[4] = (byte) body.length;
-        System.arraycopy(body, 0, out, 5, body.length);
-        return out;
-    }
+    /** The bytes written so far, in an array that grows. */
+    private static final class Buffer {
 
-    private static byte[] concat(List<byte[]> parts) {
-        int n = 0;
-        for (byte[] p : parts) {
-            n += p.length;
+        private byte[] bytes = new byte[256];
+        private int length;
+
+        private void room(int more) {
+            if (bytes.length - length < more) {
+                bytes = Arrays.copyOf(bytes, Math.max(Math.addExact(length, more), (int) Math.min(Integer.MAX_VALUE - 8, 2L * bytes.length)));
+            }
         }
-        byte[] out = new byte[n];
-        int i = 0;
-        for (byte[] p : parts) {
-            System.arraycopy(p, 0, out, i, p.length);
-            i += p.length;
+
+        void append(byte[] b) {
+            room(b.length);
+            System.arraycopy(b, 0, bytes, length, b.length);
+            length += b.length;
         }
-        return out;
+
+        void frame(char tag, byte[] body) {
+            int start = open(tag);
+            append(body);
+            close(start);
+        }
+
+        /** Begins a frame; its length is written when it is closed. */
+        int open(char tag) {
+            room(5);
+            bytes[length] = (byte) tag;
+            length += 5;
+            return length;
+        }
+
+        void close(int start) {
+            int n = length - start;
+            bytes[start - 4] = (byte) (n >>> 24);
+            bytes[start - 3] = (byte) (n >>> 16);
+            bytes[start - 2] = (byte) (n >>> 8);
+            bytes[start - 1] = (byte) n;
+        }
     }
 }

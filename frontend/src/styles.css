@@ -59,6 +59,11 @@ button.link {
   margin-top: 0;
 }
 
+.panel h5 {
+  margin: 1.5rem 0 0.5rem;
+  font-size: 1rem;
+}
+
 .hint,
 .muted,
 .evaluation-line {
@@ -113,6 +118,12 @@ button.link {
 
 .ref .ref-id {
   margin-left: 0.25rem;
+}
+
+/* One link under another: each is at least 24 pixels high (WCAG 2.2, 2.5.8). */
+li > idv-principal-link .ref {
+  display: inline-block;
+  padding-block: 0.2rem;
 }
 
 .code,
@@ -184,7 +195,7 @@ thead th {
 
 .columns {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr));
   gap: 1rem;
 }
 
@@ -216,8 +227,14 @@ thead th {
 
 .tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 1rem;
   margin-bottom: 0.5rem;
+}
+
+/* As high when none of them is the current one: 24 pixels at least (WCAG 2.2, 2.5.8). */
+.tabs a {
+  min-height: 1.6rem;
 }
 
 .tabs a.active {
@@ -254,6 +271,23 @@ thead th {
 .filters input.wide {
   width: 28rem;
   max-width: 100%;
+}
+
+.filters fieldset {
+  flex-basis: 100%;
+  min-inline-size: 0;
+  box-sizing: border-box;
+  border: 1px solid #d0d5dd;
+  border-radius: 4px;
+}
+
+.filters fieldset .hint {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.filters legend {
+  font-weight: 600;
 }
 
 .question-form fieldset {
@@ -343,6 +377,9 @@ thead th {
 
 .coded .code,
 li > .code,
+dd > .code,
+p > idv-codes .code,
+dd > idv-codes .code,
 .path .code,
 .path .tag,
 .verdict .code,
@@ -412,4 +449,154 @@ main {
 pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* What is wrong and what is not known: side by side where there is room, so that neither stands before the other. */
+.posture {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 30rem), 1fr));
+  gap: 0 1rem;
+}
+
+.posture > .panel {
+  min-width: 0;
+}
+
+.standings {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.standings summary {
+  padding: 0.25rem 0;
+}
+
+/* Under the name of the rule, so that no number is seen without it, however narrow the screen. */
+.sight {
+  display: block;
+  font-weight: 400;
+}
+
+/* As high as a target has to be, also with a font whose lines are low. */
+summary {
+  min-height: 1.5rem;
+}
+
+/* FR-049: a rule can hold names of any length, written without a space. */
+.reach {
+  overflow-wrap: anywhere;
+}
+
+.reach .code,
+.reach .tag {
+  max-width: 100%;
+  white-space: normal;
+}
+
+/* Closed details one under another: each is a target of at least 24 pixels. */
+.reach summary {
+  position: relative; /* what is hidden for the eye inside it stays inside it */
+  padding-block: 0.25rem;
+}
+
+/* UIR-005: the relations of an object, as a list and as a drawing. */
+.graph-items {
+  margin: 0.25rem 0 0.75rem;
+  padding: 0;
+  list-style: none;
+}
+
+.graph-items > li {
+  padding: 0.5rem 0;
+  border-bottom: 1px solid #e4e7ec;
+  overflow-wrap: anywhere;
+}
+
+.graph-items .tag,
+.graph-list .tag,
+.graph-list .code {
+  max-width: 100%;
+  white-space: normal;
+}
+
+.graph-items .graph-commands {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+}
+
+/* What gets the focus stays clear of the line of state at the bottom. */
+.graph-frame,
+.graph-list :is(a, button, h3, h4, h5, li, summary) {
+  scroll-margin-block: 1rem 5rem;
+}
+
+.graph-frame {
+  max-height: 70vh;
+  overflow: auto;
+  border: 1px solid #e4e7ec;
+}
+
+.graph-frame:focus-visible {
+  outline: 3px solid #1d4ed8;
+  outline-offset: 2px;
+}
+
+.graph-frame svg {
+  display: block;
+  margin: 0 auto;
+}
+
+.graph-line {
+  fill: none;
+  stroke: #475467;
+  stroke-width: 1.25;
+}
+
+.graph-derived {
+  stroke: #6941c6;
+  stroke-width: 3.5;
+}
+
+.graph-uncertain {
+  stroke-dasharray: 6 4;
+}
+
+.graph-node {
+  cursor: pointer;
+}
+
+.graph-node rect {
+  fill: #fff;
+  stroke: #475467;
+}
+
+.graph-opened rect {
+  fill: #eff4ff;
+  stroke: #1d4ed8;
+  stroke-width: 2;
+}
+
+.graph-start rect {
+  stroke-width: 3.5;
+}
+
+.graph-node text {
+  text-anchor: middle;
+  fill: #1b1f24;
+}
+
+.graph-title {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+/* Over a line that passes behind it. */
+.graph-word {
+  font-size: 11px;
+  paint-order: stroke;
+  stroke: #fff;
+  stroke-width: 4px;
 }

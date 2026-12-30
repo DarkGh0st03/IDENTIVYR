@@ -1,6 +1,10 @@
 package io.identivyr.access.kubernetes;
 
+import java.util.Comparator;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -65,6 +69,18 @@ enum ResourceScope {
 
     static ResourceScope of(String apiGroup, String resource) {
         return KNOWN.getOrDefault(apiGroup + "/" + resource, NOT_KNOWN);
+    }
+
+    /** The API groups in which Kubernetes itself has a resource of this name. */
+    static Set<String> groupsOf(String resource) {
+        return KNOWN.keySet().stream().filter(k -> k.substring(k.indexOf('/') + 1).equals(resource)).map(k -> k.substring(0, k.indexOf('/')))
+                .collect(Collectors.toCollection(TreeSet::new));
+    }
+
+    /** One resource of Kubernetes itself of this scope in an API group, the first by name. */
+    static Optional<String> anyOf(String apiGroup, ResourceScope scope) {
+        return KNOWN.entrySet().stream().filter(e -> e.getValue() == scope && e.getKey().startsWith(apiGroup + "/"))
+                .map(e -> e.getKey().substring(apiGroup.length() + 1)).min(Comparator.naturalOrder());
     }
 
     private static Stream<Map.Entry<String, ResourceScope>> read(String lines, ResourceScope scope) {

@@ -3,21 +3,30 @@ package io.identivyr.app.core.security;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.sun.net.httpserver.HttpServer;
+import io.identivyr.platform.security.IdentityProviderChannel;
+import io.identivyr.testsupport.TestServicePki;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.time.Duration;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.security.oauth2.jwt.Jwt;
 
 /** M1.4a, ADR-041: the IdP session check before an administrative mutation fails closed in every doubt. */
+@ExtendWith(OutputCaptureExtension.class)
 class AdminSessionLivenessTest {
 
     private record Answer(int status, String body, long delayMillis) {
@@ -50,10 +59,11 @@ class AdminSessionLivenessTest {
         });
         server.start();
         URI userinfo = URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/userinfo");
-        AdminOidcProperties oidc = new AdminOidcProperties(URI.create("https://idp.example.org/realms/a"),
-                URI.create("https://idp.example.org/realms/a/certs"), "identivyr-core-api", Set.of("identivyr-admin-web"), "mfa",
+        AdminOidcProperties oidc = new AdminOidcProperties(URI.create("http://127.0.0.1/realms/a"),
+                URI.create("http://127.0.0.1/realms/a/certs"), "identivyr-core-api", Set.of("identivyr-admin-web"), "mfa",
                 null, null);
-        liveness = new AdminSessionLiveness(new AdminStepUpProperties(null, userinfo, Duration.ofMillis(500), null), oidc, "platform-admin");
+        liveness = new AdminSessionLiveness(new AdminStepUpProperties(null, userinfo, Duration.ofMillis(500), null), oidc,
+                new IdentityProviderChannel(null, "loopback"));
     }
 
     @AfterEach
@@ -98,6 +108,20 @@ class AdminSessionLivenessTest {
     }
 
     @Test
+    @DisplayName("SR-006: a role that acts is confirmed, one that only reads is not, and one that acts next to the auditor's is told apart")
+    void rolesAtTheIdp() {
+        assertThat(check(200, info("subject-1", "[\"platform-operator\"]"))).isEqualTo(AdminSessionLiveness.Result.ACTIVE);
+        assertThat(check(200, info("subject-1", "[\"unknown\", 7, null, \"platform-operator\"]"))).isEqualTo(AdminSessionLiveness.Result.ACTIVE);
+        for (String roles : List.of("[\"platform-viewer\"]", "[\"platform-auditor\"]", "[\"platform-auditor\", \"platform-viewer\"]",
+                "\"platform-operator\"", "[\"Platform-Operator\"]")) {
+            assertThat(check(200, info("subject-1", roles))).as(roles).isEqualTo(AdminSessionLiveness.Result.ROLE_NOT_GRANTED);
+        }
+        for (String roles : List.of("[\"platform-operator\", \"platform-auditor\"]", "[\"platform-auditor\", \"platform-admin\"]")) {
+            assertThat(check(200, info("subject-1", roles))).as(roles).isEqualTo(AdminSessionLiveness.Result.ROLES_NOT_SEPARATED);
+        }
+    }
+
+    @Test
     @DisplayName("Fails closed: another subject, malformed or oversized answer, redirect, server error, timeout")
     void failsClosed() {
         assertThat(check(200, info("subject-2", "[\"platform-admin\"]"))).isEqualTo(AdminSessionLiveness.Result.UNAVAILABLE);
@@ -111,5 +135,17 @@ class AdminSessionLivenessTest {
                 .isEqualTo(AdminSessionLiveness.Result.UNAVAILABLE);
         server.stop(0);
         assertThat(check(200, "")).isEqualTo(AdminSessionLiveness.Result.UNAVAILABLE);
+    }
+
+    @Test
+    @DisplayName("Another program without TLS at the identity provider's address: nothing is confirmed, and the log says why")
+    void withoutTls(@TempDir Path folder, CapturedOutput output) throws Exception {
+        URI issuer = URI.create("https://127.0.0.1:" + server.getAddress().getPort() + "/realms/a");
+        AdminOidcProperties oidc = new AdminOidcProperties(issuer, issuer, "identivyr-core-api", Set.of("identivyr-admin-web"), "mfa", null, null);
+        liveness = new AdminSessionLiveness(new AdminStepUpProperties(null, issuer.resolve("/userinfo"), Duration.ofSeconds(2), null), oidc,
+                new IdentityProviderChannel(TestServicePki.create(folder).caCertificate().toString(), null));
+        assertThat(check(200, info("subject-1", "[\"platform-admin\"]"))).isEqualTo(AdminSessionLiveness.Result.UNAVAILABLE);
+        assertThat(authorization.get()).as("the token was not sent").isNull();
+        assertThat(output.getAll()).contains("The identity provider is not trusted: it does not speak TLS as required");
     }
 }

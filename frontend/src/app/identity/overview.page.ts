@@ -20,9 +20,9 @@ const CURRENCIES = Object.keys(CURRENCY_TEXT) as Array<keyof typeof CURRENCY_TEX
   imports: [ApiError, Codes, KeyValuePipe],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <h2>Identity inventory overview</h2>
+    <h2 #heading tabindex="-1">Identity inventory overview</h2>
     @if (page.error(); as error) {
-      <idv-api-error [error]="error" (retry)="page.retry()" />
+      <idv-api-error [error]="error" (retry)="heading.focus(); page.retry()" />
     } @else if (summary.hasValue()) {
       @let s = summary.value();
       <section aria-labelledby="evaluation-heading" class="panel" data-testid="evaluation">
@@ -47,7 +47,7 @@ const CURRENCIES = Object.keys(CURRENCY_TEXT) as Array<keyof typeof CURRENCY_TEX
             }
           </dd>
         </dl>
-        <button type="button" data-testid="reload" (click)="summary.reload()">Evaluate again</button>
+        <button type="button" data-testid="reload" (click)="heading.focus(); summary.reload()">Evaluate again</button>
       </section>
 
       <section aria-labelledby="authority-heading" class="panel">

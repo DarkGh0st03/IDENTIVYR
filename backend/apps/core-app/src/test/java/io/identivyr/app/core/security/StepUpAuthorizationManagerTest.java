@@ -9,6 +9,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
 import java.util.function.UnaryOperator;
@@ -35,7 +36,7 @@ class StepUpAuthorizationManagerTest {
     private static final URI USERINFO = URI.create("https://idp.example.org/realms/a/protocol/openid-connect/userinfo");
     private static final AtomicReference<AdminSessionLiveness.Result> LIVENESS = new AtomicReference<>();
     private static final StepUpAuthorizationManager MANAGER = new StepUpAuthorizationManager(
-            AdminAuthoritiesConverter.PLATFORM_ADMIN, OIDC, new AdminStepUpProperties(Duration.ofMinutes(5), USERINFO, null, null),
+            OIDC, new AdminStepUpProperties(Duration.ofMinutes(5), USERINFO, null, null),
             Clock.fixed(NOW, ZoneOffset.UTC), jwt -> LIVENESS.get());
 
     @BeforeEach
@@ -47,7 +48,7 @@ class StepUpAuthorizationManagerTest {
     private static Authentication admin(UnaryOperator<Jwt.Builder> claims) {
         Jwt jwt = claims.apply(Jwt.withTokenValue("t").header("alg", "RS256").subject("s").claim("acr", "mfa")
                 .claim("auth_time", NOW.minusSeconds(60))).build();
-        return new JwtAuthenticationToken(jwt, List.of(new SimpleGrantedAuthority("ROLE_" + AdminAuthoritiesConverter.PLATFORM_ADMIN)));
+        return new JwtAuthenticationToken(jwt, List.of(new SimpleGrantedAuthority(AdminRole.PLATFORM_ADMIN.authority())));
     }
 
     private static boolean granted(Authentication authentication) {
@@ -69,8 +70,35 @@ class StepUpAuthorizationManagerTest {
         Jwt jwt = Jwt.withTokenValue("t").header("alg", "RS256").subject("s").claim("acr", "mfa").claim("auth_time", NOW).build();
         assertThat(granted(new JwtAuthenticationToken(jwt, List.of()))).isFalse();
         assertThat(granted(new JwtAuthenticationToken(jwt, List.of(new SimpleGrantedAuthority("ROLE_viewer"))))).isFalse();
-        assertThat(granted(new TestingAuthenticationToken("s", "n/a", "ROLE_" + AdminAuthoritiesConverter.PLATFORM_ADMIN))).isFalse();
+        assertThat(granted(new TestingAuthenticationToken("s", "n/a", AdminRole.PLATFORM_ADMIN.authority()))).isFalse();
         assertThat(granted(null)).isFalse();
+    }
+
+    @Test
+    @DisplayName("SR-006: the roles that act do, the others do not, and whoever checks the ledger never does")
+    void whoeverChecksTheLedgerDoesNotAct() {
+        assertThat(granted(with(AdminRole.PLATFORM_OPERATOR))).isTrue();
+        assertThat(granted(with(AdminRole.PLATFORM_OPERATOR, AdminRole.PLATFORM_VIEWER))).isTrue();
+        assertThat(granted(with(AdminRole.PLATFORM_VIEWER))).isFalse();
+        // The IdP is not asked for any of these.
+        LIVENESS.set(null);
+        assertThat(granted(with(AdminRole.PLATFORM_AUDITOR))).isFalse();
+        assertThat(granted(with(AdminRole.PLATFORM_AUDITOR, AdminRole.PLATFORM_VIEWER))).isFalse();
+        for (AdminRole acting : List.of(AdminRole.PLATFORM_OPERATOR, AdminRole.PLATFORM_ADMIN)) {
+            assertThatThrownBy(() -> granted(with(acting, AdminRole.PLATFORM_AUDITOR))).isInstanceOf(RolesNotSeparatedException.class);
+            // Before the second factor is asked for: signing in anew would be of no use.
+            assertThatThrownBy(() -> granted(with(c -> c.claim("auth_time", NOW.minus(Duration.ofHours(1))), acting, AdminRole.PLATFORM_AUDITOR)))
+                    .isInstanceOf(RolesNotSeparatedException.class);
+        }
+    }
+
+    private static Authentication with(AdminRole... roles) {
+        return with(c -> c, roles);
+    }
+
+    private static Authentication with(UnaryOperator<Jwt.Builder> claims, AdminRole... roles) {
+        return new JwtAuthenticationToken(((JwtAuthenticationToken) admin(claims)).getToken(),
+                Arrays.stream(roles).map(r -> new SimpleGrantedAuthority(r.authority())).toList());
     }
 
     @Test
@@ -95,6 +123,8 @@ class StepUpAuthorizationManagerTest {
         assertThatThrownBy(() -> granted(recent)).isInstanceOf(AdminSessionNotActiveException.class);
         LIVENESS.set(AdminSessionLiveness.Result.ROLE_NOT_GRANTED);
         assertThat(granted(recent)).isFalse();
+        LIVENESS.set(AdminSessionLiveness.Result.ROLES_NOT_SEPARATED);
+        assertThatThrownBy(() -> granted(recent)).isInstanceOf(RolesNotSeparatedException.class);
         LIVENESS.set(AdminSessionLiveness.Result.UNAVAILABLE);
         assertThatThrownBy(() -> granted(recent)).isInstanceOf(AdminSessionUnverifiableException.class);
         // The IdP is never asked for a request the token alone already refuses.
@@ -123,13 +153,14 @@ class StepUpAuthorizationManagerTest {
     @DisplayName("R02: no decision is attached when the request is refused")
     void refusedRequestCarriesNoDecision() {
         for (AdminSessionLiveness.Result refusal : List.of(AdminSessionLiveness.Result.ROLE_NOT_GRANTED,
-                AdminSessionLiveness.Result.SESSION_NOT_ACTIVE, AdminSessionLiveness.Result.UNAVAILABLE)) {
+                AdminSessionLiveness.Result.ROLES_NOT_SEPARATED, AdminSessionLiveness.Result.SESSION_NOT_ACTIVE,
+                AdminSessionLiveness.Result.UNAVAILABLE)) {
             LIVENESS.set(refusal);
             MockHttpServletRequest request = new MockHttpServletRequest();
             try {
                 MANAGER.authorize(() -> admin(c -> c), new RequestAuthorizationContext(request));
             } catch (RuntimeException refused) {
-                // 401 or 503: refused all the same
+                // 401, 403 or 503: refused all the same
             }
             assertThat(AdminAuthorizationDecision.of(request)).as(refusal.name()).isEmpty();
         }

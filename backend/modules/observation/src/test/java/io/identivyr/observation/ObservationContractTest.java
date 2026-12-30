@@ -277,6 +277,25 @@ class ObservationContractTest {
         }
 
         @Test
+        @DisplayName("A boundary holds 640 entries, over the wire too, and refuses one more")
+        void boundaryLimit() {
+            SourceSystemKey k8s = new SourceSystemKey("k8s-lab");
+            java.util.function.IntFunction<List<CoverageBoundary.PartitionScope>> of = entries -> {
+                List<CoverageBoundary.PartitionScope> scopes = new java.util.ArrayList<>();
+                for (int left = entries, p = 0; left > 0; left -= 20, p++) {
+                    scopes.add(new CoverageBoundary.PartitionScope(Partition.namespace("n" + p), java.util.stream.IntStream.range(0, Math.min(20, left))
+                            .<ObservedType>mapToObj(t -> new ObjectType("k8s.t" + t)).toList()));
+                }
+                return scopes;
+            };
+            var full = new CoverageBoundary(k8s, of.apply(640), List.of());
+            assertThat(full.entries()).hasSize(640);
+            assertThat(ObservationWireFormat.decodeBoundary(ObservationWireFormat.encode(full))).isEqualTo(full);
+            assertThatThrownBy(() -> new CoverageBoundary(k8s, of.apply(641), List.of()))
+                    .isInstanceOf(InvalidObservationException.class).hasMessage("a boundary exceeds 640 entries");
+        }
+
+        @Test
         @DisplayName("Boundaries are explicit, canonical and unfiltered")
         void boundariesAreCanonical() {
             SourceSystemKey k8s = new SourceSystemKey("k8s-lab");

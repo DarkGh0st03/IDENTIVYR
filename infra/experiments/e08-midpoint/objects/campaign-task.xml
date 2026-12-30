@@ -1,0 +1,8 @@
+<!-- One step of a campaign: create it, start it, close its stage, carry out what was decided. -->
+<task xmlns="http://midpoint.evolveum.com/xml/ns/public/common/common-3" xmlns:q="http://prism.evolveum.com/xml/ns/public/query-3" xmlns:t="http://prism.evolveum.com/xml/ns/public/types-3" xmlns:ri="http://midpoint.evolveum.com/xml/ns/public/resource/instance-3" xmlns:icfc="http://midpoint.evolveum.com/xml/ns/public/connector/icf-1/connector-schema-3" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" oid="{{oid}}">
+    <name>{{name}}</name>
+    <assignment><targetRef oid="{{archetype}}" type="ArchetypeType"/></assignment>
+    <ownerRef oid="00000000-0000-0000-0000-000000000002" type="UserType"/>
+    <executionState>runnable</executionState>
+    {{work}}
+</task>

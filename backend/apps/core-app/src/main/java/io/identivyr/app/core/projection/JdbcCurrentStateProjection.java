@@ -11,6 +11,7 @@ import io.identivyr.observation.ObservedType;
 import io.identivyr.observation.Partition;
 import io.identivyr.observation.projection.CurrentStateProjection;
 import io.identivyr.observation.projection.Projection.CoverageEntryState;
+import io.identivyr.observation.projection.Projection.EndpointState;
 import io.identivyr.observation.projection.Projection.EvaluationContext;
 import io.identivyr.observation.projection.Projection.ObjectState;
 import io.identivyr.observation.projection.Projection.RelationshipState;
@@ -53,6 +54,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.stream.Stream;
 import javax.sql.DataSource;
 import tools.jackson.core.JacksonException;
@@ -128,6 +130,15 @@ public final class JdbcCurrentStateProjection implements CurrentStateProjection 
             + "AND x.kind = 'relationship' AND x.observed_type = s.relationship_type AND x.partition = s.partition LIMIT 1) lc ON true "
             + "LEFT JOIN observation_run pr ON pr.run_id = s.presence_run_id ";
 
+    /**
+     * The relationships that name an object, by which end it is: the source, then the object. An object can be
+     * looked up as {@code to} only by reading the relationships of the source: measured, and cheaper than one more index
+     * that every publication would write.
+     */
+    private static final Map<NeighbourSession.Direction, String> NAMED = Map.of(
+            NeighbourSession.Direction.OUT, "source_system = ? AND from_type = ? AND from_native_id = ? ",
+            NeighbourSession.Direction.IN, "source_system = ? AND to_type = ? AND to_native_id = ? ");
+
     private final DataSource dataSource;
     private final ConnectorAuthorization authorization;
     private final ProjectionProperties properties;
@@ -168,6 +179,15 @@ public final class JdbcCurrentStateProjection implements CurrentStateProjection 
      * cursor detects them through the source's epoch). See ADR-042 §11.
      */
     public <T> T read(Instant at, Reader<T> reader) {
+        return inSession(at, reader::read);
+    }
+
+    /** As {@link #read(Instant, Reader)}, with a session that can also start from one object (UIR-005). */
+    public <T> T readNeighbours(Instant at, Function<NeighbourSession, T> reader) {
+        return inSession(at, reader::apply);
+    }
+
+    private <T> T inSession(Instant at, Function<Session, T> reader) {
         try (Connection c = dataSource.getConnection()) {
             boolean autoCommit = c.getAutoCommit();
             c.setAutoCommit(false);
@@ -177,7 +197,7 @@ public final class JdbcCurrentStateProjection implements CurrentStateProjection 
                 }
                 Session session = new Session(c, at);
                 try {
-                    return reader.read(session);
+                    return reader.apply(session);
                 } finally {
                     session.closed = true;
                 }
@@ -205,10 +225,28 @@ public final class JdbcCurrentStateProjection implements CurrentStateProjection 
     }
 
     /** What one session knows about a source. */
-    private record Loaded(Source evidence, SourceState state, Map<EntryKey, CoverageEntryState> coverage) {
+    private record Loaded(SourceState state, Map<EntryKey, CoverageEntryState> coverage, ProjectionRules.Evaluation rules) {
     }
 
-    private final class Session implements ProjectionSession {
+    /**
+     * One copy of each value that comes back in row after row: a type, a partition, a run, a time. The rows of a large source
+     * hold few different ones, and each would be a copy of its own. Equal values only, so nothing that is read changes.
+     */
+    private static final class Shared {
+
+        /** What does not repeat, such as a name, is not worth keeping: from here on only known values are shared. */
+        private static final int MOST = 20_000;
+
+        private final Map<Object, Object> values = new HashMap<>();
+
+        @SuppressWarnings("unchecked")
+        <T> T one(T value) {
+            Object known = value == null ? null : values.size() < MOST ? values.putIfAbsent(value, value) : values.get(value);
+            return known == null ? value : (T) known;
+        }
+    }
+
+    private final class Session implements NeighbourSession {
 
         private final Connection c;
         private final Instant at;
@@ -216,11 +254,15 @@ public final class JdbcCurrentStateProjection implements CurrentStateProjection 
         private final Map<String, Loaded> loaded = new HashMap<>();
         private EvaluationContext context;
         /**
-         * The objects of {@code objectsOf} that this session has read. The relationships that follow name the same objects, many
-         * times each, and in one snapshot an object is always the same. Of one source at a time, and gone with the session.
+         * The objects of {@code endsOf} that this session has read, as ends of a relationship. The relationships that follow name
+         * the same objects, many times each, and in one snapshot an object is always the same. Of one source at a time, and gone
+         * with the session.
          */
-        private final Map<ObjectKey, ObjectRecord> objects = new HashMap<>();
-        private String objectsOf;
+        private final Map<ObjectKey, EndpointState> ends = new HashMap<>();
+        private String endsOf;
+        /** Of the runs, the types and the partitions. The facts have their own, so that many names leave room for these. */
+        private final Shared shared = new Shared();
+        private final Shared sharedFacts = new Shared();
         private volatile boolean closed;
 
         Session(Connection c, Instant at) {
@@ -298,9 +340,10 @@ public final class JdbcCurrentStateProjection implements CurrentStateProjection 
                             set(s, i++, after.get().nativeId());
                         }
                         set(s, i, n);
-                    }, JdbcCurrentStateProjection::objectRecord);
-            remember(source, records);
-            return records.stream().map(o -> ProjectionRules.object(l.evidence(), l.state(), l.coverage(), o, at)).toList();
+                    }, this::objectRecord);
+            List<ObjectState> states = records.stream().map(l.rules()::object).toList();
+            remember(source, states);
+            return states;
         }
 
         @Override
@@ -311,7 +354,7 @@ public final class JdbcCurrentStateProjection implements CurrentStateProjection 
             }
             Loaded l = load(source);
             int n = Math.min(Math.max(limit, 0), properties.maxPageSize());
-            List<RelationshipRow> rows = query(RELATIONSHIP_COLUMNS + "FROM (SELECT * FROM source_relationship WHERE source_system = ? "
+            List<RelationshipRecord> rows = query(RELATIONSHIP_COLUMNS + "FROM (SELECT * FROM source_relationship WHERE source_system = ? "
                     + (after.isPresent()
                             ? "AND (relationship_type, from_type, from_native_id, to_type, to_native_id) "
                                     + "> (?, ?, ?, ?, ?) "
@@ -330,48 +373,126 @@ public final class JdbcCurrentStateProjection implements CurrentStateProjection 
                             set(s, i++, k.toNativeId());
                         }
                         set(s, i, n);
-                    }, JdbcCurrentStateProjection::relationshipRow);
-            Map<ObjectKey, ObjectRecord> endpoints = endpoints(source, rows);
-            List<RelationshipState> result = new ArrayList<>();
-            for (RelationshipRow r : rows) {
-                RelationshipRecord record = r.with(Optional.ofNullable(endpoints.get(new ObjectKey(r.fromType, r.fromNativeId))),
-                        Optional.ofNullable(endpoints.get(new ObjectKey(r.toType, r.toNativeId))));
-                result.add(ProjectionRules.relationship(l.evidence(), l.state(), l.coverage(), record, at));
+                    }, this::relationshipRecord);
+            return states(source, l, rows);
+        }
+
+        /** The relationships of these rows, each with its ends as they are in the source. */
+        private List<RelationshipState> states(String source, Loaded l, List<RelationshipRecord> rows) {
+            readEnds(source, l, rows);
+            return rows.stream().map(r -> l.rules().relationship(r, Optional.ofNullable(ends.get(new ObjectKey(r.fromType(), r.fromNativeId()))),
+                    Optional.ofNullable(ends.get(new ObjectKey(r.toType(), r.toNativeId()))))).toList();
+        }
+
+        // --- From one object (UIR-005) -------------------------------------------------------------
+
+        @Override
+        public Optional<ObjectState> object(String source, ObjectKey key) {
+            open();
+            if (!known(source)) {
+                return Optional.empty();
+            }
+            Loaded l = load(source);
+            return query(OBJECT_COLUMNS + "FROM (SELECT * FROM source_object WHERE source_system = ? AND object_type = ? "
+                    + "AND native_id = ?) o " + OBJECT_JOINS, s -> {
+                        set(s, 1, source);
+                        set(s, 2, key.type());
+                        set(s, 3, key.nativeId());
+                    }, this::objectRecord).stream().findFirst().map(l.rules()::object);
+        }
+
+        @Override
+        public List<Count> neighbourCounts(String source, ObjectKey object) {
+            open();
+            List<Count> result = new ArrayList<>();
+            for (Direction d : Direction.values()) {
+                result.addAll(query("SELECT relationship_type, count(*), count(*) FILTER (WHERE presence <> 'OBSERVED') "
+                        + "FROM source_relationship WHERE " + NAMED.get(d) + "GROUP BY relationship_type ORDER BY relationship_type",
+                        s -> named(s, source, object), r -> new Count(d, r.getString(1), r.getLong(2), r.getLong(3))));
             }
             return result;
         }
 
-        private void remember(String source, List<ObjectRecord> read) {
-            if (!source.equals(objectsOf)) {
-                objects.clear();
-                objectsOf = source;
+        @Override
+        public List<Neighbour> neighbours(String source, ObjectKey object, Filter filter, Optional<NeighbourKey> after, int limit) {
+            open();
+            if (!known(source)) {
+                return List.of();
             }
-            read.forEach(o -> objects.put(new ObjectKey(o.type(), o.nativeId()), o));
+            Loaded l = load(source);
+            int n = Math.min(Math.max(limit, 0), properties.maxPageSize());
+            List<Neighbour> result = new ArrayList<>();
+            for (Direction d : Direction.values()) {
+                boolean passed = after.isPresent() && after.get().direction().compareTo(d) > 0;
+                if (passed || !filter.direction().map(d::equals).orElse(true) || result.size() == n) {
+                    continue;
+                }
+                Optional<NeighbourKey> from = after.filter(k -> k.direction() == d);
+                states(source, l, neighbourRows(source, object, d, filter.relationshipType(), from, n - result.size()))
+                        .forEach(r -> result.add(new Neighbour(d, r)));
+            }
+            return result;
+        }
+
+        private List<RelationshipRecord> neighbourRows(String source, ObjectKey object, Direction d, Optional<String> type,
+                Optional<NeighbourKey> after, int limit) {
+            String other = d == Direction.IN ? "from" : "to";
+            String order = "relationship_type, " + other + "_type, " + other + "_native_id";
+            return query(RELATIONSHIP_COLUMNS + "FROM (SELECT * FROM source_relationship WHERE " + NAMED.get(d)
+                    + (type.isPresent() ? "AND relationship_type = ? " : "")
+                    + (after.isPresent() ? "AND (" + order + ") > (?, ?, ?) " : "")
+                    + "ORDER BY " + order + " LIMIT ?) s " + RELATIONSHIP_JOINS
+                    + "ORDER BY s.relationship_type, s." + other + "_type, s." + other + "_native_id", s -> {
+                        int i = named(s, source, object);
+                        if (type.isPresent()) {
+                            set(s, i++, type.get());
+                        }
+                        if (after.isPresent()) {
+                            set(s, i++, after.get().relationshipType());
+                            set(s, i++, after.get().otherType());
+                            set(s, i++, after.get().otherNativeId());
+                        }
+                        set(s, i, limit);
+                    }, this::relationshipRecord);
+        }
+
+        /** Binds the parameters of {@link #NAMED}; the index of the next one. */
+        private static int named(PreparedStatement s, String source, ObjectKey object) throws SQLException {
+            set(s, 1, source);
+            set(s, 2, object.type());
+            set(s, 3, object.nativeId());
+            return 4;
+        }
+
+        private void remember(String source, List<ObjectState> read) {
+            if (!source.equals(endsOf)) {
+                ends.clear();
+                endsOf = source;
+            }
+            read.forEach(o -> ends.put(new ObjectKey(o.type(), o.nativeId()), ProjectionRules.Evaluation.end(o)));
         }
 
         /** The published objects a page of relationships names: those not read yet, in one query. */
-        private Map<ObjectKey, ObjectRecord> endpoints(String source, List<RelationshipRow> rows) {
+        private void readEnds(String source, Loaded l, List<RelationshipRecord> rows) {
             remember(source, List.of());
             Set<ObjectKey> keys = new TreeSet<>(java.util.Comparator.comparing(ObjectKey::type)
                     .thenComparing(ObjectKey::nativeId));
-            for (RelationshipRow r : rows) {
-                Stream.of(new ObjectKey(r.fromType, r.fromNativeId), new ObjectKey(r.toType, r.toNativeId))
-                        .filter(k -> !objects.containsKey(k)).forEach(keys::add);
+            for (RelationshipRecord r : rows) {
+                Stream.of(new ObjectKey(r.fromType(), r.fromNativeId()), new ObjectKey(r.toType(), r.toNativeId()))
+                        .filter(k -> !ends.containsKey(k)).forEach(keys::add);
             }
             if (keys.isEmpty()) {
-                return objects;
+                return;
             }
             String[] types = keys.stream().map(ObjectKey::type).toArray(String[]::new);
             String[] ids = keys.stream().map(ObjectKey::nativeId).toArray(String[]::new);
-            List<ObjectRecord> found = query(OBJECT_COLUMNS + "FROM unnest(?::text[], ?::text[]) k(object_type, native_id) "
+            remember(source, query(OBJECT_COLUMNS + "FROM unnest(?::text[], ?::text[]) k(object_type, native_id) "
                     + "CROSS JOIN LATERAL (SELECT * FROM source_object WHERE source_system = ? AND object_type = k.object_type "
                     + "AND native_id = k.native_id LIMIT 1) o " + OBJECT_JOINS, s -> {
                         array(s, 1, types);
                         array(s, 2, ids);
                         set(s, 3, source);
-                    }, JdbcCurrentStateProjection::objectRecord);
-            remember(source, found);
-            return objects;
+                    }, this::objectRecord).stream().map(l.rules()::object).toList());
         }
 
         // --- Sources ---------------------------------------------------------------------------------
@@ -406,7 +527,8 @@ public final class JdbcCurrentStateProjection implements CurrentStateProjection 
             if (l == null) {
                 Source evidence = evidence(source);
                 SourceState state = ProjectionRules.source(evidence, at, context().epochs().get(source));
-                l = new Loaded(evidence, state, ProjectionRules.coverage(evidence, at));
+                Map<EntryKey, CoverageEntryState> coverage = ProjectionRules.coverage(evidence, at);
+                l = new Loaded(state, coverage, new ProjectionRules.Evaluation(evidence, state, coverage, at));
                 loaded.put(source, l);
             }
             return l;
@@ -641,6 +763,71 @@ public final class JdbcCurrentStateProjection implements CurrentStateProjection 
             return result;
         }
 
+        // --- The rows of objects and relationships -----------------------------------------------------
+
+        private ObjectRecord objectRecord(ResultSet r) throws SQLException {
+            return new ObjectRecord(r.getLong(1), text(r, 2), r.getString(3), text(r, 4), text(r, 5), uuid(r, 6), uuid(r, 7), uuid(r, 8),
+                    claim(r, 9), claim(r, 10), r.getInt(11), uuid(r, 12), r.getObject(13, UUID.class), time(r, 14), facts(r.getString(15)),
+                    r.getObject(16, UUID.class), strings(r.getArray(17)), text(r, 18), text(r, 19), itemRuns(r, 20));
+        }
+
+        private RelationshipRecord relationshipRecord(ResultSet r) throws SQLException {
+            return new RelationshipRecord(r.getLong(1), text(r, 2), text(r, 3), r.getString(4), text(r, 5), r.getString(6), text(r, 7), text(r, 8),
+                    uuid(r, 9), uuid(r, 10), uuid(r, 11), claim(r, 12), claim(r, 13), r.getObject(14, UUID.class), strings(r.getArray(15)),
+                    text(r, 16), text(r, 17), itemRuns(r, 18));
+        }
+
+        /** The ITEM_RUNS columns from {@code i} (after connector instance and type). */
+        private ItemRuns itemRuns(ResultSet r, int i) throws SQLException {
+            return shared.one(new ItemRuns(time(r, i), time(r, i + 1), text(r, i + 2), text(r, i + 3), time(r, i + 4), time(r, i + 5), text(r, i + 6)));
+        }
+
+        private String text(ResultSet r, int index) throws SQLException {
+            return shared.one(r.getString(index));
+        }
+
+        /** The id of a run, which many rows have in common. That of an observation is its own. */
+        private UUID uuid(ResultSet r, int index) throws SQLException {
+            return shared.one(r.getObject(index, UUID.class));
+        }
+
+        private Instant time(ResultSet r, int index) throws SQLException {
+            return shared.one(instant(r, index));
+        }
+
+        /** When a connector says it observed the item: often the same for many, but it need not be. */
+        private Instant claim(ResultSet r, int index) throws SQLException {
+            return sharedFacts.one(instant(r, index));
+        }
+
+        private Set<String> strings(Array array) throws SQLException {
+            if (array == null) {
+                return Set.of();
+            }
+            Set<String> out = new TreeSet<>();
+            for (Object v : (Object[]) array.getArray()) {
+                out.add(String.valueOf(v));
+            }
+            return shared.one(Set.copyOf(out));
+        }
+
+        private Map<String, String> facts(String text) {
+            if (text == null) {
+                return Map.of();
+            }
+            try {
+                Map<String, String> out = new TreeMap<>();
+                JSON.readValue(text, Map.class).forEach((k, v) -> {
+                    if (v != null) {
+                        out.put(sharedFacts.one(String.valueOf(k)), sharedFacts.one(String.valueOf(v)));
+                    }
+                });
+                return out;
+            } catch (JacksonException e) {
+                return Map.of();
+            }
+        }
+
         // --- JDBC helpers ----------------------------------------------------------------------------
 
         private <T> List<T> query(String sql, Binder binder, Mapper<T> mapper) {
@@ -720,74 +907,13 @@ public final class JdbcCurrentStateProjection implements CurrentStateProjection 
         return new EntryKey(r.getString(i), r.getString(i + 1).equals("object") ? Kind.OBJECT : Kind.RELATIONSHIP, r.getString(i + 2));
     }
 
-    private static ObjectRecord objectRecord(ResultSet r) throws SQLException {
-        return new ObjectRecord(r.getLong(1), r.getString(2), r.getString(3), r.getString(4), r.getString(5),
-                r.getObject(6, UUID.class), r.getObject(7, UUID.class), r.getObject(8, UUID.class), instant(r, 9),
-                instant(r, 10), r.getInt(11), r.getObject(12, UUID.class), r.getObject(13, UUID.class), instant(r, 14),
-                facts(r.getString(15)), r.getObject(16, UUID.class), strings(r.getArray(17)), r.getString(18),
-                r.getString(19), itemRuns(r, 20));
-    }
-
-    /** The ITEM_RUNS columns from {@code i} (after connector instance and type). */
-    private static ItemRuns itemRuns(ResultSet r, int i) throws SQLException {
-        return new ItemRuns(instant(r, i), instant(r, i + 1), r.getString(i + 2), r.getString(i + 3), instant(r, i + 4),
-                instant(r, i + 5), r.getString(i + 6));
-    }
-
     private static OffsetDateTime utc(Instant t) {
         return t.atOffset(java.time.ZoneOffset.UTC);
-    }
-
-    /** A relationship row before its endpoints are attached. */
-    private record RelationshipRow(long id, String type, String fromType, String fromNativeId, String toType, String toNativeId,
-            String partition, String presence, UUID presenceRunId, UUID firstRunId, UUID lastRunId, Instant firstObservedAt,
-            Instant lastObservedAt, UUID lastObservationId, Set<String> uncertainties, String instance, String connectorType,
-            ItemRuns runs) {
-
-        RelationshipRecord with(Optional<ObjectRecord> from, Optional<ObjectRecord> to) {
-            return new RelationshipRecord(id, type, fromType, fromNativeId, toType, toNativeId, partition, presence,
-                    presenceRunId, firstRunId, lastRunId, firstObservedAt, lastObservedAt, lastObservationId, uncertainties,
-                    instance, connectorType, runs, from, to);
-        }
-    }
-
-    private static RelationshipRow relationshipRow(ResultSet r) throws SQLException {
-        return new RelationshipRow(r.getLong(1), r.getString(2), r.getString(3), r.getString(4), r.getString(5),
-                r.getString(6), r.getString(7), r.getString(8), r.getObject(9, UUID.class), r.getObject(10, UUID.class),
-                r.getObject(11, UUID.class), instant(r, 12), instant(r, 13), r.getObject(14, UUID.class),
-                strings(r.getArray(15)), r.getString(16), r.getString(17), itemRuns(r, 18));
     }
 
     private static Instant instant(ResultSet r, int index) throws SQLException {
         OffsetDateTime t = r.getObject(index, OffsetDateTime.class);
         return t == null ? null : t.toInstant();
-    }
-
-    private static Set<String> strings(Array array) throws SQLException {
-        if (array == null) {
-            return Set.of();
-        }
-        Object[] values = (Object[]) array.getArray();
-        Set<String> out = new TreeSet<>();
-        for (Object v : values) {
-            out.add(String.valueOf(v));
-        }
-        return out;
-    }
-
-    private static Map<String, String> facts(String text) {
-        if (text == null) {
-            return Map.of();
-        }
-        try {
-            Map<?, ?> map = JSON.readValue(text, Map.class);
-            Map<String, String> out = new TreeMap<>();
-            map.forEach((k, v) -> out.put(String.valueOf(k), v == null ? null : String.valueOf(v)));
-            out.values().removeIf(java.util.Objects::isNull);
-            return out;
-        } catch (JacksonException e) {
-            return Map.of();
-        }
     }
 
     static String digest(String text) {

@@ -1,0 +1,32 @@
+seed	20261226
+servers	[16, 17, 18, 19]
+samples	40 on each server
+a grant by another grantor that the server refused	230
+a membership in a circle that the server refused	15
+a second grant of a membership that the server refused	7
+about an object that discovery was not told to read, or could not	135269
+columns dropped with their privileges	433
+databases owned by a predefined role	36
+decided: COLUMN by silence	293482
+decided: COLUMN by what holds everywhere	81576
+decided: COLUMN on a line	51006
+decided: DATABASE by silence	4663
+decided: DATABASE by what holds everywhere	1428
+decided: DATABASE on a line	8124
+decided: RELATION by silence	328422
+decided: RELATION by what holds everywhere	79290
+decided: RELATION on a line	60022
+decided: SCHEMA by silence	26822
+decided: SCHEMA by what holds everywhere	10440
+decided: SCHEMA on a line	15490
+decisions compared	1069290
+lists	2680
+lists of a role that is a superuser	238
+lists of a role that is none	2442
+lists that are not complete: [coverage-complete-not-eligible, coverage-failed, only-configured-databases-and-schemas]	619
+lists that are not complete: [only-configured-databases-and-schemas]	2061
+not decided: [coverage-complete-not-eligible]	108525
+predefined roles made members	179
+privileges held, by the server	158464
+privileges of a database for pg_database_owner	79
+samples	160

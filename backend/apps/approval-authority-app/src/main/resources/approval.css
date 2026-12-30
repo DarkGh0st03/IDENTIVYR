@@ -9,3 +9,9 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; border: 1px dashed GrayTex
 form { display: inline-block; margin: 0 0.75rem 0.75rem 0; }
 button { font: inherit; padding: 0.45rem 1rem; cursor: pointer; }
 .notice { border-left: 4px solid; padding: 0.25rem 0.75rem; }
+input { font: inherit; max-width: 100%; box-sizing: border-box; }
+details { overflow-wrap: anywhere; }
+summary { min-height: 1.5rem; }
+.scroll { overflow-x: auto; }
+.scroll table { min-width: 56rem; }
+.scroll td:nth-child(-n+2), .scroll td:nth-child(4) { overflow-wrap: normal; }

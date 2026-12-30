@@ -292,20 +292,17 @@ public final class ProjectionEvidence {
         }
     }
 
-    /** One published relationship, with its latest observation, its own evidence and its endpoints, if published. */
+    /** One published relationship, with its latest observation and its own evidence. */
     public record RelationshipRecord(long relationshipId, String type, String fromType, String fromNativeId, String toType,
             String toNativeId, String partition, String presence, UUID presenceRunId, UUID firstRunId, UUID lastRunId,
             Instant firstObservedAtClaim, Instant lastObservedAtClaim, UUID lastObservationId, Set<String> lastUncertainties,
-            String lastRunConnectorInstance, String lastRunConnectorType, ItemRuns runs,
-            Optional<ObjectRecord> from, Optional<ObjectRecord> to) {
+            String lastRunConnectorInstance, String lastRunConnectorType, ItemRuns runs) {
 
         public RelationshipRecord {
             Objects.requireNonNull(type, "type");
             Objects.requireNonNull(presence, "presence");
             Objects.requireNonNull(runs, "runs");
             lastUncertainties = lastUncertainties == null ? Set.of() : Set.copyOf(lastUncertainties);
-            Objects.requireNonNull(from, "from");
-            Objects.requireNonNull(to, "to");
         }
 
         public boolean observed() {

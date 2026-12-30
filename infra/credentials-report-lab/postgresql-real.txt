@@ -1,0 +1,11 @@
+# credentials-report vs PostgreSQL 18 (127.0.0.1:32769)
+# password_expiry (the actual expiry INSTANT for dated roles) and can_login, both directions.
+# The laboratory drives the real connector and reader directly, not the credentials-report CLI command.
+idv_diff_future        report[expiry=expires:2099-01-01T00:00:00Z login=true]  server[expires=2099-01-01T00:00:00Z login=true]  MATCH
+idv_diff_infinity      report[expiry=no-expiry login=true]  server[expiry=no-expiry login=true]  MATCH
+idv_diff_noexpiry      report[expiry=no-expiry-set login=true]  server[expiry=no-expiry-set login=true]  MATCH
+idv_diff_nologin       report[expiry=no-expiry-set login=false]  server[expiry=no-expiry-set login=false]  MATCH
+idv_diff_past          report[expiry=expired:2000-01-01T00:00:00Z login=true]  server[expired=2000-01-01T00:00:00Z login=true]  MATCH
+idv_diff_pastinfinity  report[expiry=expired-no-date login=true]  server[expiry=expired-no-date login=true]  MATCH
+missing: none
+RESULT: password_expiry (instant and kind) and can_login agree with the server, both directions.

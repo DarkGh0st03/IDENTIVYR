@@ -158,14 +158,14 @@ class InverseEvaluatorTest {
     }
 
     @Test
-    @DisplayName("1,000 candidates are answered; 1,001 refuse the question before anybody is asked for")
+    @DisplayName("25,000 candidates are answered; 25,001 refuse the question before anybody is asked for")
     void bound() {
-        List<Candidate> all = IntStream.range(0, 1_000).mapToObj(i -> who("d" + i)).toList();
-        assertThat(ask(new Letters(), all, List.of(who("u"))).candidates()).isEqualTo(1_000);
+        List<Candidate> all = IntStream.range(0, 25_000).mapToObj(i -> who("d" + i)).toList();
+        assertThat(ask(new Letters(), all, List.of(who("u"))).candidates()).isEqualTo(25_000);
         // The same subject again is not another candidate.
         List<Candidate> twice = new ArrayList<>(all);
         twice.addAll(all);
-        assertThat(ask(new Letters(), twice, List.of()).candidates()).isEqualTo(1_000);
+        assertThat(ask(new Letters(), twice, List.of()).candidates()).isEqualTo(25_000);
         List<Candidate> more = new ArrayList<>(all);
         more.add(who("c"));
         Letters e = new Letters();

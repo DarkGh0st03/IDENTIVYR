@@ -33,7 +33,7 @@ from urllib.parse import parse_qs, urlencode, urljoin, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "remediation-gate"))
 from gate.keycloak import totp  # noqa: E402
-from gate.people import Browser  # noqa: E402
+from gate.people import Browser, trust  # noqa: E402
 
 RBAC = "rbac.authorization.k8s.io"
 CONSOLE, CONSOLE_PAGE = "identivyr-admin-web", "http://localhost:4200/"
@@ -95,10 +95,11 @@ def scenario(declarations: str, source: str, namespaces: str, output: str) -> No
 
 
 class People:
-    """The two accounts of the realm. What each has chosen is kept in a file that only the owner reads."""
+    """The accounts of the realm. What each has chosen is kept in a file that only the owner reads."""
 
     def __init__(self):
         self.secrets, self.issuer = Path(os.environ["IDV_SECRETS"]), os.environ["IDV_ISSUER"]
+        trust(os.environ["IDV_ISSUER_CA"])
         self.file = self.secrets / "people.json"
         self.known = json.loads(self.file.read_text()) if self.file.exists() else {}
 
@@ -108,7 +109,7 @@ class People:
 
     def account(self, name: str) -> dict:
         if name not in self.known:
-            initial = "initial_admin_password" if name == "idv-admin" else "initial_approver_password"
+            initial = {"idv-admin": "initial_admin_password", "idv-auditor": "initial_auditor_password"}.get(name, "initial_approver_password")
             self.known[name] = {"password": (self.secrets / initial).read_text().strip(), "secret": None, "used": []}
         return self.known[name]
 
@@ -156,14 +157,14 @@ class People:
                 fields = {"username": name, "password": account["password"], "credentialId": ""}
         fail(f"{name} did not reach {end}")
 
-    def console_token(self) -> str:
+    def console_token(self, name: str = "idv-admin") -> str:
         """The console's sign-in: authorization code with PKCE, second factor, a public client."""
         b64 = lambda raw: base64.urlsafe_b64encode(raw).rstrip(b"=").decode()  # noqa: E731
         verifier, state, browser = b64(secrets.token_bytes(32)), secrets.token_urlsafe(16), Browser(self.issuer)
         asked = {"response_type": "code", "client_id": CONSOLE, "redirect_uri": CONSOLE_PAGE, "scope": "openid", "acr_values": "mfa",
                  "state": state, "nonce": secrets.token_urlsafe(16), "code_challenge": b64(hashlib.sha256(verifier.encode()).digest()),
                  "code_challenge_method": "S256", "max_age": "300"}
-        end = self.sign_in("idv-admin", browser, f"{self.issuer}/protocol/openid-connect/auth?{urlencode(asked)}", CONSOLE_PAGE)
+        end = self.sign_in(name, browser, f"{self.issuer}/protocol/openid-connect/auth?{urlencode(asked)}", CONSOLE_PAGE)
         answer = {k: v[0] for k, v in parse_qs(urlsplit(end).query).items()}
         if answer.get("state") != state or "code" not in answer:
             fail(f"the console's sign-in ended with {answer.get('error')}")

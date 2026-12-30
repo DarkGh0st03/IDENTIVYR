@@ -6,7 +6,7 @@
 
 What it expects: without its database a program ends and opens no port; without Keycloak it starts and lets nobody in;
 a database that stops makes it unready, not dead, and it recovers by itself. At the end the open ports are compared
-with the expected ones.
+with the table of docs/channels.md.
 """
 
 import base64
@@ -24,6 +24,7 @@ import sys
 import tempfile
 import time
 
+from channels import ports as documented
 from maintenance import DATABASES, Failure, PROJECT, REPOSITORY, SECRETS
 from recovery_check import PORTS, check, compose
 
@@ -85,7 +86,7 @@ def unknown_token():
     """A token as Keycloak would write it, signed by nobody: only Keycloak's keys tell."""
     now = int(time.time())
     parts = ({"alg": "RS256", "typ": "JWT", "kid": "nobody"},
-             {"iss": f"http://localhost:{KEYCLOAK}/realms/identivyr-admin", "sub": "nobody", "iat": now, "exp": now + 300}, "signature")
+             {"iss": f"https://localhost:{KEYCLOAK}/realms/identivyr-admin", "sub": "nobody", "iat": now, "exp": now + 300}, "signature")
     return "Bearer " + ".".join(base64.urlsafe_b64encode(json.dumps(p).encode()).decode().rstrip("=") for p in parts)
 
 
@@ -116,7 +117,8 @@ def published():
 
 def main():
     core = App("core-app", free_port(), "/api/v1/admin/audit-events", 401,
-               {"IDENTIVYR_CORE_SECRETS_DIR": str(SECRETS / "core-runtime"), "IDENTIVYR_PLATFORM_DB_PORT": PORTS["platform-db"]})
+               {"IDENTIVYR_CORE_SECRETS_DIR": str(SECRETS / "core-runtime"), "IDENTIVYR_PLATFORM_DB_PORT": PORTS["platform-db"],
+                "IDENTIVYR_VIEWED_OBJECT_KEYS_FILE": str(SECRETS / "core-viewed-objects/viewed_object_keys")})
     pages = free_port()
     host = f"approval.localhost:{pages}"
     authority = App("approval-authority-app", pages, "/approval", 302,
@@ -124,7 +126,7 @@ def main():
                      "IDENTIVYR_APPROVAL_SIGNING_KEY_FILE": str(SECRETS / "approval-signing/approval_signing_key.pem"),
                      "IDENTIVYR_APPROVAL_PUBLIC_ORIGIN": f"http://{host}"})
     for app, port in ((core, "IDENTIVYR_CORE_PORT"), (authority, "IDENTIVYR_APPROVAL_AUTHORITY_PORT")):
-        app.environment.update({port: str(app.port), "IDENTIVYR_ADMIN_OIDC_ISSUER_URI": f"http://localhost:{KEYCLOAK}/realms/identivyr-admin"})
+        app.environment.update({port: str(app.port), "IDENTIVYR_ADMIN_OIDC_ISSUER_URI": f"https://localhost:{KEYCLOAK}/realms/identivyr-admin"})
     apps = [(core, CORE.service, "127.0.0.1"), (authority, APPROVAL.service, host)]
     try:
         # --- The applications first
@@ -163,10 +165,14 @@ def main():
         check(core.get(core.path, Authorization=unknown_token()) == 401, "core-app reads Keycloak's keys without a restart and refuses the token: 401")
 
         # --- What listens
-        for app, *_ in apps:
+        address = {row["who"]: row["address"] for row in documented().values()}
+        for app, who in ((core, "core"), (authority, "authority, approval pages")):
             ports = listening(app.process.pid)
-            check(ports == [f"127.0.0.1:{app.port}"], f"{app.name} listens on {', '.join(ports)} only")
-        expected = {"keycloak": [f"127.0.0.1:{KEYCLOAK}"], "postgres": [], **{s: [f"127.0.0.1:{p}"] for s, p in PORTS.items()}}
+            check(ports == [f"{address[who]}:{app.port}"], f"{app.name} listens on {', '.join(ports)} only, as the table of the channels says")
+        # By their names in the table; the numbers can be those of a lab that has moved its ports.
+        containers = {"Keycloak": ("keycloak", KEYCLOAK), **{f"database of the {who}": (d.service, PORTS[d.service])
+                                                              for who, d in (("core", CORE), ("authority", APPROVAL), ("executor", EXECUTOR))}}
+        expected = {"postgres": [], **{containers[who][0]: [f"{a}:{containers[who][1]}"] for who, a in address.items() if who in containers}}
         check(published() == expected, f"the containers publish {', '.join(p for v in expected.values() for p in v)} only")
     finally:
         for app, *_ in apps:

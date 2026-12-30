@@ -2,12 +2,13 @@ package io.identivyr.app.core.api;
 
 import io.identivyr.app.core.access.AccessDocuments;
 import io.identivyr.app.core.access.AccessEvaluationService;
-import io.identivyr.app.core.access.AccessQuestion.Answer;
 import io.identivyr.app.core.access.AccessRefusal;
 import io.identivyr.app.core.access.AccessRefusal.Kind;
 import io.identivyr.app.core.access.AskedQuestion;
 import io.identivyr.app.core.access.Asker;
+import io.identivyr.app.core.access.ForwardAnswer;
 import io.identivyr.app.core.access.InverseQuestion;
+import io.identivyr.app.core.access.ListAnswer;
 import io.identivyr.app.core.access.QuestionReader;
 import io.identivyr.app.core.audit.AdminAuditRecorder;
 import io.identivyr.evidence.LedgerUnavailableException;
@@ -36,8 +37,8 @@ import org.springframework.web.bind.annotation.RestController;
  * reasons and limits, and adds no meaning. Nothing is written except the audit event.
  *
  * <p>A question is a {@code POST} because it names people and objects: in a body it reaches no URL, history or access log.
- * It changes nothing and needs no step-up. The audit event {@code admin.access.evaluated} or {@code admin.access.inverse.evaluated} is recorded before the answer
- * (fail closed) and names the domain, the source, whether there was an answer, and the digest of the question. It never
+ * It changes nothing and needs no step-up. The audit event ({@code admin.access.evaluated}, {@code admin.access.inverse.evaluated},
+ * {@code admin.access.reach.evaluated} or {@code admin.access.steps.evaluated}) is recorded before the answer (fail closed) and names the domain, the source, whether there was an answer, and the digest of the question. It never
  * holds the question or the outcome.
  *
  * <p>No answer is not an UNKNOWN. A refusal has its own document with a code ({@code access-refusal/1}): {@code 400} not
@@ -50,10 +51,14 @@ public class AccessController {
     public static final String CAPABILITIES_PATH = "/api/v1/admin/access/capabilities";
     public static final String EVALUATIONS_PATH = "/api/v1/admin/access/evaluations";
     public static final String INVERSE_EVALUATIONS_PATH = "/api/v1/admin/access/inverse-evaluations";
+    public static final String REACH_EVALUATIONS_PATH = "/api/v1/admin/access/reach-evaluations";
+    public static final String STEP_CHAINS_PATH = "/api/v1/admin/access/step-chains";
 
     static final String CAPABILITIES_EVENT = "admin.access.capabilities.read";
     static final String EVALUATION_EVENT = "admin.access.evaluated";
     static final String INVERSE_EVENT = "admin.access.inverse.evaluated";
+    static final String REACH_EVENT = "admin.access.reach.evaluated";
+    static final String STEPS_EVENT = "admin.access.steps.evaluated";
     static final int RETRY_AFTER_SECONDS = 5;
     private static final Target EVALUATIONS = new Target("access", "evaluations");
     private static final Logger LOG = LoggerFactory.getLogger(AccessController.class);
@@ -81,8 +86,8 @@ public class AccessController {
     public ResponseEntity<Map<String, Object>> evaluate(@AuthenticationPrincipal Jwt token, HttpServletRequest request)
             throws IOException {
         return answer(token, request, EVALUATION_EVENT, questions::read, question -> {
-            Answer answer = access.evaluate(question, asker(token, request));
-            return new Document(AccessDocuments.evaluation(question, answer), answer.result().provenance().evaluatedAt());
+            ForwardAnswer answer = access.evaluate(question, asker(token, request));
+            return new Document(answer.document(question), answer.evaluatedAt());
         });
     }
 
@@ -92,6 +97,24 @@ public class AccessController {
         return answer(token, request, INVERSE_EVENT, questions::readInverse, question -> {
             InverseQuestion.Answer answer = access.evaluate(question, asker(token, request));
             return new Document(AccessDocuments.inverse(question, answer), answer.provenance().evaluatedAt());
+        });
+    }
+
+    /** "What does this subject reach?" The format of the answer is the domain's. */
+    @PostMapping(REACH_EVALUATIONS_PATH)
+    public ResponseEntity<Map<String, Object>> reach(@AuthenticationPrincipal Jwt token, HttpServletRequest request) throws IOException {
+        return answer(token, request, REACH_EVENT, questions::readReach, question -> {
+            ListAnswer answer = access.evaluate(question, asker(token, request));
+            return new Document(answer.document(question), answer.provenance().evaluatedAt());
+        });
+    }
+
+    /** "Whom could this identity become, by steps of its own?" */
+    @PostMapping(STEP_CHAINS_PATH)
+    public ResponseEntity<Map<String, Object>> steps(@AuthenticationPrincipal Jwt token, HttpServletRequest request) throws IOException {
+        return answer(token, request, STEPS_EVENT, questions::readSteps, question -> {
+            ListAnswer answer = access.evaluate(question, asker(token, request));
+            return new Document(answer.document(question), answer.provenance().evaluatedAt());
         });
     }
 
@@ -159,7 +182,7 @@ public class AccessController {
         return response.body(AccessDocuments.refusal(e));
     }
 
-    private static HttpStatus status(Kind kind) {
+    static HttpStatus status(Kind kind) {
         return switch (kind) {
             case MALFORMED -> HttpStatus.BAD_REQUEST;
             case TOO_LARGE -> HttpStatus.CONTENT_TOO_LARGE;

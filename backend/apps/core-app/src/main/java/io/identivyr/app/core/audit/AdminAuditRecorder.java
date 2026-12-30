@@ -39,7 +39,8 @@ public class AdminAuditRecorder {
     public static final Provenance PROVENANCE = new Provenance("identivyr-core", "admin-api");
     static final String ACCESS_DENIED = "admin.access.denied";
     /** Reasons recorded for refused administrative mutations (M1.4a); other denials keep the M1.2 payload. */
-    static final Set<String> MUTATION_REASONS = Set.of("step-up-required", "session-not-active", "session-unverifiable");
+    static final Set<String> MUTATION_REASONS = Set.of("step-up-required", "session-not-active", "session-unverifiable",
+            "roles-not-separated");
 
     /** The method, and, for a refused mutation, the reason (the M1.2 payload is otherwise unchanged). */
     private static Payload denialPayload(String method, String reason) {
@@ -66,13 +67,25 @@ public class AdminAuditRecorder {
     /** Records a completed operation; fails closed. */
     public LedgerEvent recordSuccess(Jwt actor, String eventType, Target target, Payload payload,
             HttpServletRequest request) {
+        return append(actor, eventType, target, Outcome.SUCCESS, payload, request);
+    }
+
+    /**
+     * Records an answer that is not a success and still tells something of the object that was asked for: that it is not
+     * there, or that there is too much of it. Fails closed, like a success (ADR-065).
+     */
+    public void recordTellingFailure(Jwt actor, String eventType, Target target, Payload payload, HttpServletRequest request) {
+        append(actor, eventType, target, Outcome.FAILURE, payload, request);
+    }
+
+    private LedgerEvent append(Jwt actor, String eventType, Target target, Outcome outcome, Payload payload, HttpServletRequest request) {
         return ledger.append(LedgerEventDraft.audit(eventType)
                 .occurredAt(clock.instant())
                 .actor(Actor.human(actor.getSubject()))
                 .correlationId(CorrelationIdFilter.of(request))
                 .provenance(PROVENANCE)
                 .target(target)
-                .outcome(Outcome.SUCCESS)
+                .outcome(outcome)
                 .payload(payload)
                 .build());
     }
@@ -83,15 +96,7 @@ public class AdminAuditRecorder {
      */
     public void recordFailure(Jwt actor, String eventType, Target target, Payload payload, HttpServletRequest request) {
         try {
-            ledger.append(LedgerEventDraft.audit(eventType)
-                    .occurredAt(clock.instant())
-                    .actor(Actor.human(actor.getSubject()))
-                    .correlationId(CorrelationIdFilter.of(request))
-                    .provenance(PROVENANCE)
-                    .target(target)
-                    .outcome(Outcome.FAILURE)
-                    .payload(payload)
-                    .build());
+            append(actor, eventType, target, Outcome.FAILURE, payload, request);
         } catch (LedgerUnavailableException | IllegalArgumentException e) {
             LOG.warn("Admin API operation failure could not be recorded in the evidence ledger: {}", e.getMessage());
         }

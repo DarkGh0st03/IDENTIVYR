@@ -102,6 +102,15 @@ public final class Metrics {
      * absence is visible, a zero would be false.
      */
     public void gauge(String name, String help, Label label, Supplier<Map<String, Long>> values) {
+        numbers("gauge", name, help, label, values);
+    }
+
+    /** As {@link #gauge}, for numbers that only grow while the process runs. */
+    public void counter(String name, String help, Label label, Supplier<Map<String, Long>> values) {
+        numbers("counter", name, help, label, values);
+    }
+
+    private void numbers(String type, String name, String help, Label label, Supplier<Map<String, Long>> values) {
         measures.add(out -> {
             Map<String, Long> closed = new TreeMap<>();
             label.values().forEach(v -> closed.put(v, 0L));
@@ -110,7 +119,7 @@ public final class Metrics {
             } catch (RuntimeException e) {
                 return;
             }
-            head(out, name, help, "gauge");
+            head(out, name, help, type);
             closed.forEach((value, number) -> line(out, name, label.name() + "=\"" + value + "\"", number));
         });
     }

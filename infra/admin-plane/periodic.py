@@ -94,12 +94,13 @@ class Periodic:
             journal.write(line + "\n")
         print(line, flush=True)
 
-    def run(self, name: str, command: list[str], lock: int) -> int | None:
-        """The exit status; None if the command could not be started or was stopped at the limit."""
-        with open(self.work / f"{name}.log", "wb") as output:
+    def run(self, name: str, command: list[str], lock: int, errors: str | None = None) -> int | None:
+        """The exit status; None if the command could not be started or was stopped at the limit.
+        With ``errors`` standard error goes to a file of that name and the other holds standard output only."""
+        with open(self.work / f"{name}.log", "wb") as output, open(self.work / f"{errors}.log" if errors else os.devnull, "wb") as error:
             try:
                 # A session of its own: what stops this program does not stop the command, and the limit stops all of it.
-                process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
+                process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=output, stderr=error if errors else subprocess.STDOUT,
                                            start_new_session=True, pass_fds=(lock,))
             except OSError:
                 return None
@@ -125,7 +126,7 @@ class Periodic:
         return False
 
     def cycle(self) -> bool:
-        """Whether a whole evaluation was recorded."""
+        """Whether everything of a cycle was done."""
         lock = os.open(self.work / "lock", os.O_RDWR | os.O_CREAT, 0o600)
         try:
             try:
@@ -133,23 +134,27 @@ class Periodic:
             except BlockingIOError:
                 self.record("skipped", reason="another-cycle-is-running")
                 return False
-            self.record("cycle-started")
-            for source in self.plan["sources"]:
-                if self.stopping.is_set():
-                    return False
-                status = self.run(source["name"], source["discover"], lock)
-                result = DISCOVERY.get(status, "failed")
-                if result == "unknown" and self.settle(source, lock):
-                    result = "settled"
-                self.record("discovery", source=source["name"], status=status, result=result)
-            if self.stopping.is_set():
-                return False
-            status = self.run("evaluate", self.plan["evaluate"], lock)
-            result = EVALUATION.get(status, "failed")
-            self.record("evaluation", status=status, result=result)
-            return result == "recorded"
+            return self.checks(lock)
         finally:
             os.close(lock)
+
+    def checks(self, lock: int) -> bool:
+        """Whether a whole evaluation was recorded."""
+        self.record("cycle-started")
+        for source in self.plan["sources"]:
+            if self.stopping.is_set():
+                return False
+            status = self.run(source["name"], source["discover"], lock)
+            result = DISCOVERY.get(status, "failed")
+            if result == "unknown" and self.settle(source, lock):
+                result = "settled"
+            self.record("discovery", source=source["name"], status=status, result=result)
+        if self.stopping.is_set():
+            return False
+        status = self.run("evaluate", self.plan["evaluate"], lock)
+        result = EVALUATION.get(status, "failed")
+        self.record("evaluation", status=status, result=result)
+        return result == "recorded"
 
     def repeat(self, cycles: int) -> int:
         """``cycles``: 0 for no end."""

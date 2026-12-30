@@ -1,5 +1,6 @@
 package io.identivyr.app.readplane.connector.activedirectory;
 
+import io.identivyr.app.readplane.connector.Attempts;
 import io.identivyr.app.readplane.connector.CoveragePlan;
 import io.identivyr.app.readplane.connector.activedirectory.Directory.DirectoryException;
 import io.identivyr.app.readplane.connector.activedirectory.Directory.Entry;
@@ -90,7 +91,7 @@ import java.util.regex.Pattern;
 public final class ActiveDirectoryConnector implements Connector {
 
     public static final String TYPE = "active-directory";
-    public static final String VERSION = "0.3.0";
+    public static final String VERSION = "0.4.0";
 
     public static final ObjectType USER = new ObjectType("ad.user");
     public static final ObjectType COMPUTER = new ObjectType("ad.computer");
@@ -120,6 +121,20 @@ public final class ActiveDirectoryConnector implements Connector {
     static final List<String> ENTRY_ATTRIBUTES = List.of("objectGUID", "objectSid", "objectClass", "distinguishedName",
             "sAMAccountName", "userPrincipalName", "userAccountControl", "employeeID", "employeeNumber", "primaryGroupID",
             "groupType", "dNSHostName", "servicePrincipalName", "adminCount", "ou");
+    /**
+     * LDAP attributes read only when credential-date collection is switched on (FR-005, FR-066, FR-067): when a password
+     * was last set, when the account expires, and the password expiry the domain controller computes from the applicable
+     * policy. They are never in {@link #MANDATORY} or {@link #OPTIONAL}: a negated one must not make the object PARTIAL,
+     * because today's governance findings and memberships would then stop concluding. Readability is carried the way
+     * {@code has_service_principal_name} is: the derived fact is emitted when the attribute is readable and left out when
+     * it is not, so an absent fact reads as "not read", never as "no expiry".
+     */
+    static final List<String> DATE_ATTRIBUTES = List.of("pwdLastSet", "accountExpires", "msDS-UserPasswordExpiryTimeComputed");
+    /**
+     * {@code lastLogonTimestamp} is read only by a separate {@code objectClass=computer} search, never on the main scan,
+     * so a person's last sign-in is never read (FR-033): the right applies to computers and managed service accounts only.
+     */
+    static final String LAST_LOGON = "lastLogonTimestamp";
     /** Attributes the directory keeps on every object of the type: one that is not returned was not readable. */
     private static final Map<ObjectType, List<String>> MANDATORY = Map.of(
             USER, List.of("objectSid", "sAMAccountName", "userAccountControl", "primaryGroupID"),
@@ -150,6 +165,8 @@ public final class ActiveDirectoryConnector implements Connector {
     private final int pageSize;
     private final int memberRange;
     private final int maxLookups;
+    private final boolean collectCredentialDates;
+    private final List<String> entryAttributes;
     private final Clock clock;
     private final Directory.Factory directories;
 
@@ -190,6 +207,24 @@ public final class ActiveDirectoryConnector implements Connector {
         this.pageSize = intSetting(configuration, "page-size", DEFAULT_PAGE_SIZE, 1, 1000);
         this.memberRange = intSetting(configuration, "member-range", DEFAULT_MEMBER_RANGE, 2, 1500);
         this.maxLookups = intSetting(configuration, "max-lookups", DEFAULT_MAX_LOOKUPS, 0, 100_000);
+        this.collectCredentialDates = boolSetting(configuration, "collect-account-dates");
+        List<String> entry = new ArrayList<>(ENTRY_ATTRIBUTES);
+        if (collectCredentialDates) {
+            entry.addAll(DATE_ATTRIBUTES);
+        }
+        this.entryAttributes = List.copyOf(entry);
+    }
+
+    /** A boolean setting, off unless set to the exact word {@code true}; any other non-empty value is a configuration error. */
+    private static boolean boolSetting(ConnectorConfiguration c, String name) throws ConnectorException {
+        String v = c.setting(name).map(String::strip).orElse("false");
+        if (v.equals("true")) {
+            return true;
+        }
+        if (v.equals("false")) {
+            return false;
+        }
+        throw ConnectorException.configuration("setting.invalid-" + name);
     }
 
     private static int intSetting(ConnectorConfiguration c, String name, int fallback, int min, int max) throws ConnectorException {
@@ -240,9 +275,10 @@ public final class ActiveDirectoryConnector implements Connector {
         Map<ObjectType, Set<String>> m = new LinkedHashMap<>();
         m.put(USER, Set.of("distinguished_name", "sam_account_name", "user_principal_name", "object_sid", "user_account_control",
                 "account_disabled", "employee_id", "employee_number", "primary_group_id", "has_service_principal_name",
-                "admin_count"));
+                "admin_count", "sign_in_key_changed_at", "sign_in_key_expires_at", "account_expires_at"));
         m.put(COMPUTER, Set.of("distinguished_name", "sam_account_name", "dns_host_name", "object_sid", "user_account_control",
-                "account_disabled", "primary_group_id", "admin_count", "managed_service_account"));
+                "account_disabled", "primary_group_id", "admin_count", "managed_service_account",
+                "sign_in_key_changed_at", "sign_in_key_expires_at", "account_expires_at", "last_sign_in_at"));
         m.put(GROUP, Set.of("distinguished_name", "sam_account_name", "object_sid", "group_type", "group_scope",
                 "security_enabled", "system_created", "admin_count"));
         m.put(ORGANIZATIONAL_UNIT, Set.of("distinguished_name", "name"));
@@ -251,7 +287,7 @@ public final class ActiveDirectoryConnector implements Connector {
 
     @Override
     public HealthReport health() {
-        try (Directory d = directories.open()) {
+        try (Directory d = directories.open(Attempts.one())) {
             d.read("", List.of("highestCommittedUSN"));
             return HealthReport.up(clock.instant());
         } catch (DirectoryException e) {
@@ -273,7 +309,7 @@ public final class ActiveDirectoryConnector implements Connector {
     @Override
     public DiscoveryResult discoverFull(DiscoveryRequest request, ObservationSink sink) throws ConnectorException {
         CoveragePlan plan = new CoveragePlan(clock, ConsistencyClass.BRACKETED);
-        try (Directory d = directories.open()) {
+        try (Directory d = directories.open(new Attempts(clock, request.deadline(), Attempts.WAITS))) {
             Entry root = d.read("", List.of("highestCommittedUSN", "dsServiceName", "defaultNamingContext",
                     "schemaNamingContext", "tokenGroups"))
                     .orElseThrow(() -> new DirectoryException(ErrorClass.INVALID_SOURCE_DATA, "active-directory.no-root-dse"));
@@ -295,6 +331,7 @@ public final class ActiveDirectoryConnector implements Connector {
             }
             checkIdentity(d, namingContext, domainSid);
             Unread unread = new Unread(readAccess(d, root), plan);
+            Map<String, String> lastSignIn = collectCredentialDates ? lastSignIn(d, unread, plan) : Map.of();
 
             Map<String, Scanned> byDn = new HashMap<>();
             Map<String, Scanned> bySid = new HashMap<>();
@@ -308,7 +345,7 @@ public final class ActiveDirectoryConnector implements Connector {
                 List<Entry> groupEntries = new ArrayList<>();
                 List<Entry> accountEntries = new ArrayList<>();
                 try {
-                    List<String> attributes = new ArrayList<>(ENTRY_ATTRIBUTES);
+                    List<String> attributes = new ArrayList<>(entryAttributes);
                     attributes.add("member;range=0-" + (memberRange - 1));
                     attributes.add(DESCRIPTOR);
                     d.search(base, SCAN_FILTER, attributes, pageSize,
@@ -320,7 +357,7 @@ public final class ActiveDirectoryConnector implements Connector {
                                 if (++count[0] > maxObjects) {
                                     throw new DirectoryException(ErrorClass.INVALID_SOURCE_DATA, "active-directory.limit-reached");
                                 }
-                                Optional<Scanned> s = object(plan, p, read, unread);
+                                Optional<Scanned> s = object(plan, p, read, unread, lastSignIn);
                                 if (s.isEmpty()) {
                                     return;
                                 }
@@ -434,7 +471,7 @@ public final class ActiveDirectoryConnector implements Connector {
     }
 
     /** Plans one scanned entry as an object; empty for an object class this connector does not observe. */
-    private Optional<Scanned> object(CoveragePlan plan, Partition p, Entry e, Unread unread) {
+    private Optional<Scanned> object(CoveragePlan plan, Partition p, Entry e, Unread unread, Map<String, String> lastSignIn) {
         List<String> classes = classes(e);
         ObjectType type = type(classes).orElseThrow();
         Optional<byte[]> guid = e.binary("objectGUID");
@@ -457,6 +494,9 @@ public final class ActiveDirectoryConnector implements Connector {
                 f.put("account_disabled", Boolean.toString((v & ACCOUNT_DISABLED) != 0));
             });
             e.text("primaryGroupID").ifPresent(v -> f.put("primary_group_id", v));
+            if (collectCredentialDates) {
+                credentialDates(f, e, unread);
+            }
         }
         if (type.equals(USER)) {
             e.text("userPrincipalName").ifPresent(v -> f.put("user_principal_name", v));
@@ -469,6 +509,9 @@ public final class ActiveDirectoryConnector implements Connector {
             e.text("dNSHostName").ifPresent(v -> f.put("dns_host_name", v));
             f.put("managed_service_account", Boolean.toString(classes.contains("msds-groupmanagedserviceaccount")
                     || classes.contains("msds-managedserviceaccount")));
+            if (collectCredentialDates && lastSignIn.containsKey(id)) {
+                f.put("last_sign_in_at", lastSignIn.get(id));
+            }
         } else if (type.equals(GROUP)) {
             Optional<Long> groupType = e.text("groupType").flatMap(AdValues::number);
             groupType.ifPresent(v -> {
@@ -490,6 +533,76 @@ public final class ActiveDirectoryConnector implements Connector {
         }
         unread.attributes(p, type, e);
         return Optional.of(new Scanned(ref, p, sid));
+    }
+
+    /**
+     * The password and account dates of one account (FR-005/066/067), emitted as metadata, never a value. Each fact is
+     * emitted when its attribute is readable (present, or {@code mayRead}) and left out when it is not, so an absent fact
+     * reads as "not read", never as "no expiry" (the {@code has_service_principal_name} rule). The special FILETIME
+     * values are kept as closed tokens; a real time is an ISO instant, told apart from "expired" by the reader, not here.
+     */
+    private void credentialDates(Map<String, String> f, Entry e, Unread unread) {
+        if (!e.values("pwdLastSet").isEmpty() || unread.mayRead(e, "pwdLastSet")) {
+            Optional<Long> v = e.text("pwdLastSet").flatMap(AdValues::signedNumber);
+            f.put("sign_in_key_changed_at", v.isPresent()
+                    ? (v.get() == 0 ? "change-at-next-sign-in" : AdValues.fileTimeIso(v.get()).orElse("not-observed"))
+                    : e.values("pwdLastSet").isEmpty() ? "not-set" // readable and absent: no recorded password-change time
+                    : "not-observed"); // present but not a number: read, not interpretable
+        }
+        if (!e.values("msDS-UserPasswordExpiryTimeComputed").isEmpty() || unread.mayRead(e, "msDS-UserPasswordExpiryTimeComputed")) {
+            Optional<Long> v = e.text("msDS-UserPasswordExpiryTimeComputed").flatMap(AdValues::signedNumber);
+            // The computed expiry is produced by the server; absent or unreadable means it was not computed, so not-observed,
+            // never not-set (which would wrongly make every user non-persistent where the server does not return it).
+            f.put("sign_in_key_expires_at", v.isEmpty() ? "not-observed"
+                    : v.get() == AdValues.FILETIME_NEVER ? "no-expiry" : v.get() == 0 ? "change-at-next-sign-in"
+                    : AdValues.fileTimeIso(v.get()).orElse("not-observed"));
+        }
+        if (!e.values("accountExpires").isEmpty() || unread.mayRead(e, "accountExpires")) {
+            Optional<Long> v = e.text("accountExpires").flatMap(AdValues::signedNumber);
+            f.put("account_expires_at", v.isPresent()
+                    ? (v.get() == 0 || v.get() == AdValues.FILETIME_NEVER ? "no-expiry" : AdValues.fileTimeIso(v.get()).orElse("not-observed"))
+                    : e.values("accountExpires").isEmpty() ? "not-set" // readable and absent: no account-expiry recorded
+                    : "not-observed"); // present but not a number
+        }
+    }
+
+    /**
+     * The last sign-in of computers and managed service accounts, from a separate {@code objectClass=computer} search
+     * (FR-033), keyed by {@code objectGUID}. The main scan never asks for {@code lastLogonTimestamp}, so a person's last
+     * sign-in is never read. A computer whose attribute is not readable is left out, so its fact reads as "not read".
+     */
+    private Map<String, String> lastSignIn(Directory d, Unread unread, CoveragePlan plan) throws DirectoryException {
+        Map<String, String> byGuid = new HashMap<>();
+        for (String base : bases) {
+            try {
+                // objectClass, objectSid and the security descriptor are asked for too, so mayRead can decide readability
+                // when the value is absent; without them it would fail and no computer would ever say "never".
+                d.search(base, "(objectClass=computer)", List.of("objectGUID", "objectClass", "objectSid", DESCRIPTOR, LAST_LOGON), pageSize, e -> {
+                    Optional<byte[]> guid = e.binary("objectGUID");
+                    if (guid.isEmpty() || guid.get().length != 16) {
+                        return;
+                    }
+                    if (e.values(LAST_LOGON).isEmpty() && !unread.mayRead(e, LAST_LOGON)) {
+                        return; // not readable: the fact is left out and reads as "not read", never "never signed in"
+                    }
+                    if (byGuid.size() >= maxObjects) {
+                        throw new DirectoryException(ErrorClass.INVALID_SOURCE_DATA, "active-directory.limit-reached");
+                    }
+                    Optional<Long> v = e.text(LAST_LOGON).flatMap(AdValues::signedNumber);
+                    String token = v.isPresent() ? (v.get() <= 0 ? "never" : AdValues.fileTimeIso(v.get()).orElse("not-observed"))
+                            : e.values(LAST_LOGON).isEmpty() ? "never" // readable and absent: the computer never signed in
+                            : "not-observed"; // present but not a number
+                    byGuid.put(AdValues.guid(guid.get()), token);
+                });
+            } catch (DirectoryException e) {
+                if (e.errorClass() == ErrorClass.UNAVAILABLE || e.errorClass() == ErrorClass.AUTHENTICATION) {
+                    throw e; // fatal, as on the main scan
+                }
+                // Non-fatal: the last sign-in is only left out for this base; coverage is unchanged, a Problem is recorded.
+                plan.problem(Problem.at(e.errorClass(), e.code(), new SourceLocator("ldap:last-sign-in:" + base)));
+            }
+        }
+        return byGuid;
     }
 
     private static List<String> classes(Entry e) {
@@ -524,7 +637,10 @@ public final class ActiveDirectoryConnector implements Connector {
         Map<String, ReadAccess.AttributeSchema> attributes = new HashMap<>();
         Map<String, String> classes = new HashMap<>();
         StringBuilder filter = new StringBuilder("(|(objectClass=classSchema)(lDAPDisplayName=member)");
-        ENTRY_ATTRIBUTES.forEach(a -> filter.append("(lDAPDisplayName=").append(a).append(')'));
+        entryAttributes.forEach(a -> filter.append("(lDAPDisplayName=").append(a).append(')'));
+        if (collectCredentialDates) {
+            filter.append("(lDAPDisplayName=").append(LAST_LOGON).append(')');
+        }
         Optional<String> schema = root.text("schemaNamingContext");
         if (schema.isPresent()) {
             try {

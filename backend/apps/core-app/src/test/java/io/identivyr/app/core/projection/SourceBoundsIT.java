@@ -14,6 +14,7 @@ import io.identivyr.app.core.governance.GovernanceEvaluator;
 import io.identivyr.app.core.governance.GovernanceEvaluator.Evaluated;
 import io.identivyr.app.core.governance.GovernanceHistory;
 import io.identivyr.app.core.governance.OneLoad;
+import io.identivyr.app.core.governance.OwnersReport;
 import io.identivyr.app.core.persistence.PlatformTestDatabase;
 import io.identivyr.app.core.remediation.GovernanceFindings;
 import io.identivyr.app.core.projection.GovernanceEvaluatorIT.Enterprise;
@@ -26,6 +27,7 @@ import io.identivyr.governance.Comparison.Open;
 import io.identivyr.governance.Declarations;
 import io.identivyr.governance.Evaluation;
 import io.identivyr.governance.Finding;
+import io.identivyr.governance.OwnerRegister;
 import io.identivyr.governance.Rule;
 import io.identivyr.identity.EvaluationRefusedException;
 import io.identivyr.identity.IdentityConfiguration;
@@ -61,11 +63,12 @@ class SourceBoundsIT {
         DB.close();
     }
 
-    /** People, two directories and a cluster, with an open finding of every rule. */
+    /** People, two directories, a cluster and a PostgreSQL server, with an open finding of every rule. */
     private static final class Company {
 
         final Enterprise x = new Enterprise(new ProjectionLab(DB));
         final String ad2 = ProjectionLab.key("ad");
+        final String pg = ProjectionLab.key("pg");
         /** The source that holds many more objects than it needs. */
         String large = "";
         CoverageStatus users = CoverageStatus.COMPLETE;
@@ -76,9 +79,24 @@ class SourceBoundsIT {
                         List.of("ad.member-of", "ad.primary-group")));
                 x.privileged.add(Map.of("source", ad, "name", "admins", "members", List.of(Map.of("type", "ad.user", "name", "login-ann"))));
             }
+            x.lab.configure(pg, "pg-1", "postgresql", "system", grant("cluster", List.of("pg.role"), List.of()));
+            x.wholeCluster(Enterprise.clusterApproval("wide-gone", "view", "sa-ok"));
+            x.accountsWithoutPerson = List.of(Map.of("source", x.ad, "allowed", List.of()), Map.of("source", ad2, "allowed", List.of()));
+            x.incompatibleGroups = List.of(pair("one", x.ad, x.ad), pair("two", ad2, ad2), pair("across", x.ad, ad2),
+                    Map.of("id", "declared", "groups", List.of(Map.of("source", x.ad, "name", "release"), Map.of("source", ad2, "name", "release")),
+                            "reason", "r", "approvedBy", "a"));
+            // Declared to be nobody's, and its number says whose it is: without the correlation nothing may be concluded from the declaration.
+            x.owner(x.ad, "ad.user", "", "login-service", "E1");
+            x.databaseServers = List.of(Map.of("source", pg, "personalRoles", List.of("ann")));
             x.serviceAccount("sa-ok").serviceAccount("sa-alone").owner(x.k8s, "k8s.service-account", "a", "sa-ok", "E1");
             x.binding("rb-ok", List.of(Enterprise.subject("sa-ok"))).approve("rb-ok", "sa-ok");
-            x.binding("rb-new", List.of(Enterprise.subject("sa-ok")));
+            x.binding("rb-new", List.of(Enterprise.subject("sa-ok"))).approve("rb-gone", "sa-ok");
+            x.clusterBinding("crb", "wide-new", "view", List.of(Enterprise.subject("sa-ok")));
+        }
+
+        private static Map<String, Object> pair(String id, String one, String other) {
+            return Map.of("id", id, "groups", List.of(Map.of("source", one, "name", "admins"), Map.of("source", other, "name", one.equals(other) ? "payments"
+                    : "admins")), "reason", "r", "approvedBy", "a");
         }
 
         Company discover() {
@@ -101,40 +119,44 @@ class SourceBoundsIT {
                             .relationship(OU, "ad.member-of", "ad.user", guid("ann"), "ad.group", guid(group))
                             .relationship(OU, "ad.member-of", "ad.user", guid("eve"), "ad.group", guid(group));
                 }
+                run.observed(OU, "ad.group", guid("Release"), Map.of("sam_account_name", "Release"))
+                        .relationship(OU, "ad.member-of", "ad.user", guid("service"), "ad.group", guid("Release"));
                 run.status(OU, "ad.user", users).publish();
             }
             for (int i = 0; i < MANY && large.equals(x.k8s); i++) {
                 x.serviceAccount("many" + i);
             }
             x.k8sRun().publish();
+            Run server = x.lab.run(pg);
+            for (int i = 0; i < (large.equals(pg) ? MANY : 3); i++) {
+                server.observed("cluster", "pg.role", Integer.toString(16384 + i), Map.of("name", i == 0 ? "ann" : "app" + i, "can_login",
+                        Boolean.toString(i < 3), "predefined", "false"));
+            }
+            server.publish();
             x.lab.advance(Duration.ofMinutes(5));
             return this;
         }
 
         List<String> sources() {
-            return List.of(x.hr, x.ad, ad2, x.k8s);
+            return List.of(x.hr, x.ad, ad2, x.k8s, pg);
         }
 
         String source(String name) {
-            return Map.of("people", x.hr, "directory", x.ad, "other directory", ad2, "cluster", x.k8s).get(name);
+            return Map.of("people", x.hr, "directory", x.ad, "other directory", ad2, "cluster", x.k8s, "server", pg).get(name);
         }
 
         Declarations declarations() {
             return x.declarations(x.hr, List.of(x.ad, ad2), List.of(x.k8s));
         }
 
-        IdentityConfiguration identity(EvaluationBounds correlation) {
+        GovernanceEvaluator evaluator(Bounds bounds, EvaluationBounds correlation, int steps) {
             List<CorrelationRule> rules = List.of(x.ad, ad2).stream().map(ad -> new CorrelationRule("number-" + ad, true, true, ad, "ad.user",
                     List.of("employee_id"), x.hr, CorrelationExpectedResultsIT.APPROVAL, IdentityConfiguration.APPROVAL_SCOPE)).toList();
-            return new IdentityConfiguration(Optional.of(x.hr), true, rules, correlation);
+            return new GovernanceEvaluator(x.lab.projection(), new IdentityConfiguration(Optional.of(x.hr), true, rules, correlation), bounds, steps);
         }
 
         Evaluated evaluate(Bounds bounds, EvaluationBounds correlation, int steps) {
-            return new GovernanceEvaluator(x.lab.projection(), identity(correlation), bounds, steps).evaluate(declarations());
-        }
-
-        Evaluation inOneLoad() {
-            return OneLoad.evaluate(x.lab.projection(), identity(EvaluationBounds.laboratory()), WIDE, declarations());
+            return evaluator(bounds, correlation, steps).evaluate(declarations());
         }
 
         Evaluated evaluate(Bounds bounds) {
@@ -174,6 +196,10 @@ class SourceBoundsIT {
         return e.assessments().stream().filter(a -> a.object().source().equals(source) && !List.of(without).contains(a.rule())).toList();
     }
 
+    private static List<Assessment> withoutPairs(Evaluation e, String source) {
+        return about(e, source, Rule.G07).stream().filter(a -> !a.object().nativeId().equals(Rule.G07.name())).toList();
+    }
+
     private static Set<Reason> controlProblems(Evaluation e, Rule rule, String source) {
         return e.findings().stream().filter(f -> f.object().equals(new EntityRef(source, "governance.control", rule.name())))
                 .flatMap(f -> ((Finding.ControlNotEvaluable) f.detail()).coverageProblems().stream()).collect(Collectors.toSet());
@@ -185,20 +211,25 @@ class SourceBoundsIT {
         Company c = new Company().discover();
         Evaluated e = c.evaluate(WIDE);
         assertThat(e.overBound()).isEmpty();
-        assertThat(e.evaluation()).isEqualTo(c.inOneLoad());
+        assertThat(e.evaluation()).isEqualTo(OneLoad.evaluate(c.evaluator(WIDE, EvaluationBounds.laboratory(), STEPS), c.declarations()));
+        c.x.lab.configure(ProjectionLab.key("undeclared"), "undeclared-1", "postgresql", "system", grant("cluster", List.of("pg.role"), List.of()));
+        OwnersReport.Report saved = c.evaluate(WIDE).owners();
+        OwnersReport.Report report = OwnersReport.report(c.evaluator(WIDE, EvaluationBounds.laboratory(), STEPS), c.declarations(), Optional.empty());
+        assertThat(saved.whole()).as("the register of the report").isEqualTo(report.whole());
+        assertThat(saved.notDeclared()).isEqualTo(report.notDeclared()).isNotEmpty();
         assertThat(e.evaluation().findings().stream().map(Finding::rule).collect(Collectors.toSet())).as("the company has a finding of every rule")
-                .contains(Rule.G01, Rule.G02, Rule.G03, Rule.G04);
-        for (String source : c.sources().subList(1, 4)) {
+                .contains(Rule.G01, Rule.G02, Rule.G03, Rule.G04, Rule.G06, Rule.G07);
+        for (String source : c.sources().subList(1, 5)) {
             assertThat(e.evaluation().findings()).as(source).anyMatch(f -> f.object().source().equals(source) && f.rule() != Rule.G05);
         }
         c.users = CoverageStatus.PARTIAL;
         c.discover();
-        assertThat(c.evaluate(WIDE).evaluation()).isEqualTo(c.inOneLoad());
+        assertThat(c.evaluate(WIDE).evaluation()).isEqualTo(OneLoad.evaluate(c.evaluator(WIDE, EvaluationBounds.laboratory(), STEPS), c.declarations()));
 
         for (int seed = 0; seed < 12; seed++) {
             Enterprise x = random(new Random(seed));
             assertThat(x.evaluate()).as("seed " + seed)
-                    .isEqualTo(OneLoad.evaluate(x.lab.projection(), x.identity(), WIDE, x.declarations()));
+                    .isEqualTo(OneLoad.evaluate(new GovernanceEvaluator(x.lab.projection(), x.identity(), WIDE), x.declarations()));
         }
     }
 
@@ -224,7 +255,7 @@ class SourceBoundsIT {
 
     @ParameterizedTest(name = "{0}")
     @DisplayName("A source with too many items: what depends on it is not verifiable, the others are judged, nothing closes")
-    @ValueSource(strings = {"people", "directory", "other directory", "cluster"})
+    @ValueSource(strings = {"people", "directory", "other directory", "cluster", "server"})
     void oneSourceWithTooManyItems(String which) {
         Company c = new Company();
         c.large = c.source(which);
@@ -243,10 +274,12 @@ class SourceBoundsIT {
         if (!which.equals("people")) {
             for (String other : c.sources()) {
                 if (!other.equals(c.large)) {
-                    assertThat(about(e.evaluation(), other)).as(other).isEqualTo(about(all, other));
+                    // Whether a person is in two groups can depend on the other directory, and so can the control of that rule.
+                    assertThat(withoutPairs(e.evaluation(), other)).as(other).isEqualTo(withoutPairs(all, other));
                 }
             }
         }
+        ownersSayWhatIsMissing(c, e.owners().whole(), c.evaluate(WIDE).owners().whole());
         // Once it is within the bound again, everything is as before.
         assertThat(c.evaluate(WIDE).evaluation()).isEqualTo(all);
         assertThat(onlyWeaker(all, c.evaluate(WIDE).evaluation())).containsExactly(Change.UNCHANGED);
@@ -254,6 +287,24 @@ class SourceBoundsIT {
         c.x.lab.run(c.large).open();
         assertThat(c.evaluate(items(MANY)).inProgress()).as("what is on its way is said of a source that is left out too")
                 .singleElement().satisfies(r -> assertThat(r.source()).isEqualTo(c.large));
+    }
+
+    /** The register that is saved (UIR-003): what was not read is neither listed nor called absent, and the source says why. */
+    private static void ownersSayWhatIsMissing(Company c, OwnerRegister now, OwnerRegister all) {
+        OwnerRegister.SourceReading reading = now.sources().stream().filter(s -> s.source().equals(c.large)).findFirst().orElseThrow();
+        assertThat(reading.reading()).isEqualTo(OwnerRegister.Reading.NOT_COMPLETE);
+        assertThat(reading.problems()).contains(new Reason("source-over-bound", "too-many-items"));
+        assertThat(now.entries()).noneMatch(i -> i.ref().source().equals(c.large));
+        assertThat(now.withoutIdentity()).filteredOn(d -> d.source().equals(c.large))
+                .allMatch(d -> d.why() == OwnerRegister.Unmatched.SOURCE_NOT_COMPLETELY_READ);
+        if (c.large.equals(c.x.hr)) {
+            assertThat(now.entries()).hasSameSizeAs(all.entries()).noneMatch(i -> i.outcome().equals(Optional.of(Outcome.COMPLIANT)) && i.owner().isPresent());
+        } else {
+            assertThat(now.entries()).isEqualTo(all.entries().stream().filter(i -> !i.ref().source().equals(c.large)).toList());
+        }
+        if (c.large.equals(c.x.k8s)) {
+            assertThat(now.withoutIdentity()).as("an owner is declared").anyMatch(d -> d.name().equals("sa-ok"));
+        }
     }
 
     @Test
@@ -269,7 +320,7 @@ class SourceBoundsIT {
         Evaluated e = c.evaluate(items(MANY + 60));
         assertThat(e.overBound()).isEqualTo(Map.of(c.x.k8s, Set.of("too-many-items")));
         assertThat(onlyWeaker(all, e.evaluation())).containsExactlyInAnyOrder(Change.UNCHANGED, Change.NOT_VERIFIABLE);
-        for (String other : List.of(c.x.hr, c.x.ad, c.ad2)) {
+        for (String other : List.of(c.x.hr, c.x.ad, c.ad2, c.pg)) {
             assertThat(about(e.evaluation(), other)).as(other).isEqualTo(about(all, other));
         }
     }
@@ -282,10 +333,10 @@ class SourceBoundsIT {
         int entries = c.sources().stream().mapToInt(s -> c.x.lab.coverage(s).size()).sum();
         assertThat(c.evaluate(new Bounds(10, 1000, entries, 50, Duration.ofMinutes(1))).overBound()).isEmpty();
         Evaluated e = c.evaluate(new Bounds(10, 1000, entries - 1, 50, Duration.ofMinutes(1)));
-        assertThat(e.overBound()).isEqualTo(Map.of(c.x.ad, Set.of("too-many-coverage-entries")));
+        assertThat(e.overBound()).isEqualTo(Map.of(c.x.k8s, Set.of("too-many-coverage-entries")));
         assertThat(onlyWeaker(all, e.evaluation())).contains(Change.NOT_VERIFIABLE);
-        assertThat(about(e.evaluation(), c.x.ad)).allMatch(a -> a.outcome() == Outcome.NOT_EVALUABLE || a.rule() == Rule.G05);
-        assertThat(controlProblems(e.evaluation(), Rule.G01, c.x.ad)).contains(new Reason("source-over-bound", "too-many-coverage-entries"));
+        // Both approvals that are not there were findings: with an entry that still looks clean they would be again.
+        assertThat(e.evaluation().assessments().stream().filter(a -> a.rule() == Rule.G03)).hasSize(3).allMatch(a -> a.outcome() == Outcome.NOT_EVALUABLE);
     }
 
     @Test
@@ -302,7 +353,7 @@ class SourceBoundsIT {
             assertThat(e.evaluation().assessments().stream().filter(a -> a.rule() == rule).toList()).as("%s needs no person of the account", rule)
                     .isEqualTo(all.assessments().stream().filter(a -> a.rule() == rule).toList());
         }
-        for (String other : List.of(c.ad2, c.x.k8s)) {
+        for (String other : List.of(c.ad2, c.x.k8s, c.pg)) {
             assertThat(about(e.evaluation(), other)).isEqualTo(about(all, other));
         }
         assertThat(c.x.assessment(e.evaluation(), Rule.G01, c.x.ad, "ad.user", guid("leaver")).reasons())
@@ -312,7 +363,7 @@ class SourceBoundsIT {
         Evaluated nobody = c.evaluate(WIDE, correlation(1, 1000), STEPS);
         assertThat(nobody.overBound()).isEqualTo(Map.of(c.x.ad, Set.of("max-anchors"), c.ad2, Set.of("max-anchors")));
         assertThat(onlyWeaker(all, nobody.evaluation())).contains(Change.UNCHANGED, Change.NOT_VERIFIABLE);
-        assertThat(about(nobody.evaluation(), c.x.k8s)).isEqualTo(about(all, c.x.k8s));
+        assertThat(about(nobody.evaluation(), c.pg)).isEqualTo(about(all, c.pg));
     }
 
     @Test
@@ -334,8 +385,8 @@ class SourceBoundsIT {
         Evaluated e = c.evaluate(WIDE, EvaluationBounds.laboratory(), 1);
         assertThat(e.overBound()).isEqualTo(Map.of(c.x.ad, Set.of("directory-max-steps"), c.ad2, Set.of("directory-max-steps")));
         assertThat(onlyWeaker(all, e.evaluation())).containsExactlyInAnyOrder(Change.UNCHANGED, Change.NOT_VERIFIABLE);
-        assertThat(e.evaluation().findings()).noneMatch(f -> f.rule() == Rule.G04);
-        for (Rule rule : List.of(Rule.G01, Rule.G02, Rule.G03)) {
+        assertThat(e.evaluation().findings()).noneMatch(f -> f.rule() == Rule.G04 || f.rule() == Rule.G07);
+        for (Rule rule : List.of(Rule.G01, Rule.G02, Rule.G03, Rule.G06)) {
             assertThat(e.evaluation().assessments().stream().filter(a -> a.rule() == rule).toList()).as(rule.name())
                     .isEqualTo(all.assessments().stream().filter(a -> a.rule() == rule).toList());
         }
@@ -348,7 +399,7 @@ class SourceBoundsIT {
         Evaluation all = c.evaluate(WIDE).evaluation();
         Set<Change> seen = EnumSet.noneOf(Change.class);
         for (long total = 1; total < 40; total++) {
-            OneLoad.Limited l = OneLoad.limited(c.x.lab.projection(), c.identity(EvaluationBounds.laboratory()), WIDE, c.declarations(), total);
+            OneLoad.Limited l = OneLoad.limited(c.evaluator(WIDE, EvaluationBounds.laboratory(), STEPS), c.declarations(), total);
             seen.addAll(onlyWeaker(all, l.evaluation()));
             assertThat(l.unanswered().values()).allMatch(Set.of("directory-max-total-steps")::equals);
             assertThat(l.unanswered().isEmpty()).as("%s steps", total).isEqualTo(l.evaluation().equals(all));
@@ -358,7 +409,7 @@ class SourceBoundsIT {
     }
 
     @Test
-    @DisplayName("In the history nothing closes and no remediation is offered")
+    @DisplayName("In the history nothing closes and no remediation is offered; an approval that is withdrawn still closes")
     void inTheHistory() throws SQLException {
         Company c = new Company();
         c.large = c.x.k8s;
@@ -367,15 +418,25 @@ class SourceBoundsIT {
         record(c, WIDE);
         String unapproved = key("rb-new");
         assertThat(findings.open(unapproved)).isPresent();
+        assertThat(owners(c.x.k8s)).as("saved for the API").isEqualTo("complete " + (MANY + 2));
+        String others = owners(c.x.ad);
 
         GovernanceHistory.Recorded r = record(c, items(MANY));
         assertThat(r.overBound()).isEqualTo(Map.of(c.x.k8s, Set.of("too-many-items")));
         assertThat(r.changes()).containsKeys("NOT_VERIFIABLE", "UNCHANGED").doesNotContainKeys("CLOSED_COMPLIANT", "CLOSED_ABSENT");
         assertThat(change("rb-new")).isEqualTo("NOT_VERIFIABLE true");
         assertThat(findings.open(unapproved)).as("nobody saw it now").isEmpty();
+        assertThat(owners(c.x.k8s)).as("those of the evaluation before would look like today's").isEqualTo("not-complete 0");
+        assertThat(owners(c.x.ad)).isEqualTo(others).doesNotEndWith(" 0");
 
         // A finding of a source that stays out does not change with every evaluation.
         assertThat(record(c, items(MANY)).changes()).containsOnlyKeys("NOT_VERIFIABLE", "UNCHANGED");
+
+        String gone = "a/rb-gone";
+        assertThat(change(gone)).isEqualTo("NOT_VERIFIABLE true");
+        c.x.approved.removeIf(a -> ((Map<?, ?>) a).get("name").equals("rb-gone"));
+        record(c, items(MANY));
+        assertThat(change(gone)).as("it is a decision, not an observation").isEqualTo("CLOSED_ABSENT false");
 
         c.x.bindings.remove("rb-new");
         c.x.subjects.remove("rb-new");
@@ -390,6 +451,12 @@ class SourceBoundsIT {
 
     private static GovernanceHistory.Recorded record(Company c, Bounds bounds) throws SQLException {
         return new GovernanceHistory(c.x.lab.dataSource).record(() -> c.evaluate(bounds));
+    }
+
+    /** How the saved register says the source was read, and how many identities of it are there. */
+    private static String owners(String source) {
+        return DB.superuser("SELECT (SELECT s ->> 'reading' FROM identivyr.governance_owner_register r, jsonb_array_elements(r.document::jsonb -> 'sources') s "
+                + "WHERE s ->> 'source' = '" + source + "') || ' ' || (SELECT count(*) FROM identivyr.governance_owner_entry WHERE source = '" + source + "')");
     }
 
     private static String key(String object) {

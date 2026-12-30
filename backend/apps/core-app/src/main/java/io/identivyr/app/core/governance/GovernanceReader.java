@@ -1,5 +1,6 @@
 package io.identivyr.app.core.governance;
 
+import io.identivyr.governance.Declarations;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -9,6 +10,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -29,6 +31,8 @@ public final class GovernanceReader {
     /** The events read for the history of one finding, and the objects listed as not evaluable. */
     static final int MAX_HISTORY = 1000;
     static final int MAX_NOT_EVALUABLE = 500;
+    /** The events of the ledger that one page of the attempts looks at: there is no index on their type. */
+    static final int ATTEMPTS_WINDOW = 25_000;
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final String SHOWN = "('OPENED', 'UNCHANGED', 'CHANGED')";
@@ -50,6 +54,15 @@ public final class GovernanceReader {
     }
 
     public enum State { OPEN, CLOSED, ALL }
+
+    /** How an attempt to evaluate ended. */
+    public enum AttemptState {
+        RECORDED,
+        REFUSED,
+        FAILED,
+        /** It began, and that is all that is known: it is still running, or it was stopped. */
+        OUTCOME_NOT_RECORDED
+    }
 
     /** Empty means any. */
     public record Filter(Optional<String> rule, Optional<String> severity, State state, Optional<String> source) {
@@ -87,16 +100,29 @@ public final class GovernanceReader {
         }
     }
 
+    /**
+     * Attempts to evaluate, newest first. {@code next} is where the search goes on, empty when it reached the beginning of
+     * the ledger: a page can have fewer attempts than asked, or none, and still have a next one.
+     */
+    public record Attempts(List<Map<String, Object>> attempts, Optional<Long> next) {
+    }
+
     private interface Query<T> {
         T run(Connection connection) throws SQLException;
     }
 
     private final DataSource dataSource;
     private final Clock clock;
+    private final int window;
 
     public GovernanceReader(DataSource dataSource, Clock clock) {
+        this(dataSource, clock, ATTEMPTS_WINDOW);
+    }
+
+    GovernanceReader(DataSource dataSource, Clock clock, int window) {
         this.dataSource = Objects.requireNonNull(dataSource, "data source");
         this.clock = Objects.requireNonNull(clock, "clock");
+        this.window = window;
     }
 
     private <T> T read(Query<T> query) {
@@ -180,7 +206,8 @@ public final class GovernanceReader {
     private Map<String, Object> summary(ResultSet r) throws SQLException {
         JsonNode shown = JSON.readTree(r.getString("shown_document"));
         JsonNode detail = shown.path("detail");
-        JsonNode observed = detail.path("observed");
+        // A binding that is not there has no observation: its name is the approved one.
+        JsonNode observed = detail.path(detail.has("expected") ? "expected" : "observed");
         boolean open = r.getBoolean("open");
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("id", r.getString("finding_key"));
@@ -194,16 +221,37 @@ public final class GovernanceReader {
         object.put("type", r.getString("object_type"));
         object.put("nativeId", r.getString("object_id"));
         m.put("object", object);
-        m.put("related", present(detail.path("group")));
+        m.put("related", detail.has("policy") ? pair(r.getString("object_source"), detail)
+                : detail.has("axis") ? axis(detail)
+                : present(detail.path("group")));
         m.put("kind", present(detail.path("kind")));
         m.put("problem", present(detail.path("problem")));
         m.put("namespace", present(observed.path("namespace")));
-        m.put("name", present(observed.path("name")));
+        // Of a row of a PostgreSQL server the finding has a name of its own, like the one of an approval.
+        m.put("name", present((detail.has("name") ? detail : observed).path("name")));
         m.put("openedAt", time(r, "opened_at"));
         m.put("lastShownAt", time(r, "shown_at"));
         m.put("changedAt", time(r, "changed_at"));
         // Of the last evaluation, not of the last one that saw it: an exception can be withdrawn meanwhile.
         m.put("exception", exception(JSON.readTree(r.getString("document")).path("exception")));
+        return m;
+    }
+
+    /** The pair of groups of a finding of G07: without it two findings about one person would look the same. */
+    private static Map<String, Object> pair(String people, JsonNode detail) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("source", people);
+        m.put("type", Declarations.INCOMPATIBLE_GROUPS);
+        m.put("nativeId", detail.get("policy").asString());
+        return m;
+    }
+
+    /** The axis of a finding of G10: without it two findings about one account would look the same. */
+    private static Map<String, Object> axis(JsonNode detail) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("source", "governance");
+        m.put("type", "credential-axis");
+        m.put("nativeId", detail.get("axis").asString().toLowerCase(java.util.Locale.ROOT).replace('_', '-'));
         return m;
     }
 
@@ -335,7 +383,7 @@ public final class GovernanceReader {
         header.put("controls", document.get("controls").size());
         header.put("controlsNotEvaluable", (int) document.get("controls").valueStream().filter(x -> !x.get("evaluable").asBoolean()).count());
         header.put("controlsDisabled", (int) document.get("controls").valueStream().filter(x -> !enabled(x)).count());
-        header.put("objectsNotEvaluable", document.get("notEvaluable").size());
+        header.put("objectsNotEvaluable", notEvaluable(document));
         header.put("openFindings", r.getInt("open_count"));
         Map<String, Object> details = new LinkedHashMap<>();
         details.put("id", r.getObject("evaluation_id", UUID.class).toString());
@@ -423,7 +471,89 @@ public final class GovernanceReader {
         JsonNode notEvaluable = document.get("notEvaluable");
         body.put("controls", controls);
         body.put("notEvaluable", notEvaluable.valueStream().limit(MAX_NOT_EVALUABLE).toList());
-        body.put("notEvaluableComplete", notEvaluable.size() <= MAX_NOT_EVALUABLE);
+        body.put("notEvaluableComplete", notEvaluable.size() <= MAX_NOT_EVALUABLE && notEvaluable.size() == notEvaluable(document));
+    }
+
+    /** How many answers were not given. The list may have fewer entries: one of G07 can stand for several pairs of groups. */
+    private static int notEvaluable(JsonNode document) {
+        return document.get("assessments").valueStream().filter(a -> a.get("outcome").asString().equals("NOT_EVALUABLE"))
+                .mapToInt(a -> a.get("count").asInt()).sum();
+    }
+
+    // --- Who answers for the non-human identities (UIR-003) -----------------------------------------------------
+
+    /** Empty means any. {@code declared}: whether the declarations name an owner or a person. {@code name}: a part of it. */
+    public record OwnersFilter(Optional<String> source, Optional<String> type, Optional<String> outcome, Optional<Boolean> declared,
+            Optional<String> name) {
+    }
+
+    /**
+     * The register that the last evaluation able to save one saved.
+     *
+     * @param evaluation of the register, which is not always the last one
+     * @param attempt the newest one that came after the last evaluation and was not recorded: its state and its reason
+     * @param attemptsKnown whether everything that came after the last evaluation was looked at
+     * @param matching how many entries have what the filter asks
+     */
+    public record Owners(Latest evaluation, Map<String, Object> sources, Optional<Map<String, Object>> attempt, boolean attemptsKnown, int matching,
+            List<Map<String, Object>> entries, Optional<Integer> next) {
+    }
+
+    /** {@code latest} is empty if nothing was ever evaluated, {@code owners} if no evaluation saved a register. */
+    public record OwnersPage(Optional<Latest> latest, Optional<Owners> owners) {
+    }
+
+    /** @param after the place of the last entry of the page before, or 0 */
+    public OwnersPage owners(OwnersFilter filter, int after, int limit) {
+        return read(c -> {
+            Optional<Row> last = latest(c);
+            Optional<SavedOwners.Saved> saved = SavedOwners.read(c, filter, after, limit);
+            if (last.isEmpty() || saved.isEmpty()) {
+                return new OwnersPage(last.map(Row::latest), Optional.empty());
+            }
+            Latest of = last.get().latest();
+            if (of.sequence() != saved.get().sequence()) {
+                try (PreparedStatement s = c.prepareStatement(COLUMNS + "WHERE evaluation_sequence = ?")) {
+                    s.setLong(1, saved.get().sequence());
+                    try (ResultSet r = s.executeQuery()) {
+                        r.next();
+                        of = withDetails(row(r, JSON.readTree(r.getString("document"))));
+                    }
+                }
+            } else {
+                of = withDetails(last.get());
+            }
+            Attempts later = after(c, UUID.fromString((String) last.get().details().get("ledgerEventId")));
+            return new OwnersPage(last.map(Row::latest), Optional.of(new Owners(of, object(saved.get().document()),
+                    later.attempts().stream().findFirst(), !later.attempts().isEmpty() || later.next().isEmpty(), saved.get().matching(),
+                    saved.get().entries().stream().map(GovernanceReader::object).toList(), saved.get().next())));
+        });
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> object(String document) {
+        return JSON.readValue(document, LinkedHashMap.class);
+    }
+
+    private static Latest withDetails(Row row) {
+        Map<String, Object> all = new LinkedHashMap<>(row.latest().header());
+        all.putAll(row.details());
+        return new Latest(row.latest().sequence(), all, row.latest().epochs());
+    }
+
+    /** The newest attempt recorded in the ledger after this event. {@code next} is there if the beginning was too far to look at. */
+    private Attempts after(Connection c, UUID event) throws SQLException {
+        long recorded;
+        try (PreparedStatement s = c.prepareStatement("SELECT sequence FROM ledger_event WHERE event_id = ?")) {
+            s.setObject(1, event);
+            try (ResultSet r = s.executeQuery()) {
+                if (!r.next()) {
+                    throw new SQLException("an evaluation of the history is not in the ledger", "XX001");
+                }
+                recorded = r.getLong(1);
+            }
+        }
+        return attempts(c, ledgerEnd(c) + 1, recorded + 1, 1);
     }
 
     // --- The evaluations of before (FR-103) -------------------------------------------------------------------
@@ -444,9 +574,10 @@ public final class GovernanceReader {
                     + "WHERE NOT (x ->> 'evaluable')::boolean) END AS not_evaluable, "
                     + "CASE WHEN d.controls IS NOT NULL THEN (SELECT count(*) FROM json_array_elements(d.controls) x "
                     + "WHERE NOT coalesce((x ->> 'enabled')::boolean, true)) END AS disabled, "
-                    + "CASE WHEN d.controls IS NOT NULL THEN json_array_length(d.\"notEvaluable\") END AS objects "
+                    + "CASE WHEN d.controls IS NOT NULL THEN (SELECT coalesce(sum((x ->> 'count')::integer), 0)::integer FROM json_array_elements(d.assessments) x "
+                    + "WHERE x ->> 'outcome' = 'NOT_EVALUABLE') END AS objects "
                     + "FROM (" + COLUMNS + "WHERE evaluation_sequence < ? ORDER BY evaluation_sequence DESC LIMIT ?) AS e "
-                    + "CROSS JOIN LATERAL json_to_record(e.document::json) AS d(controls json, \"notEvaluable\" json) "
+                    + "CROSS JOIN LATERAL json_to_record(e.document::json) AS d(controls json, assessments json) "
                     + "ORDER BY e.evaluation_sequence DESC")) {
                 s.setLong(1, before.orElse(Long.MAX_VALUE));
                 s.setInt(2, limit + 1);
@@ -477,6 +608,107 @@ public final class GovernanceReader {
             }
             return new Evaluations(latest, out.subList(0, limit), Optional.of((Long) out.get(limit - 1).get("sequence")));
         });
+    }
+
+    // --- The attempts (FR-103) -------------------------------------------------------------------------------
+
+    private record Attempt(long position, String id, String startedAt) {
+    }
+
+    /** @param before the position in the ledger where the page before stopped */
+    public Attempts attempts(Optional<Long> before, int limit) {
+        return read(c -> attempts(c, before.isPresent() ? before.get() : ledgerEnd(c) + 1, 1, limit));
+    }
+
+    /** Those that began from {@code first} on and before {@code end}, in the events that one page looks at. */
+    private Attempts attempts(Connection c, long end, long first, int limit) throws SQLException {
+        long begin = Math.max(first, end - window);
+        List<Attempt> started = new ArrayList<>();
+        try (PreparedStatement s = c.prepareStatement("SELECT sequence, target_id, occurred_at FROM ledger_event WHERE sequence >= ? "
+                + "AND sequence < ? AND event_type = ? ORDER BY sequence DESC LIMIT ?")) {
+            s.setLong(1, begin);
+            s.setLong(2, end);
+            s.setString(3, GovernanceAttempts.STARTED);
+            s.setInt(4, limit + 1);
+            try (ResultSet r = s.executeQuery()) {
+                while (r.next()) {
+                    started.add(new Attempt(r.getLong("sequence"), r.getString("target_id"), time(r, "occurred_at")));
+                }
+            }
+        }
+        Optional<Long> next = begin > first ? Optional.of(begin) : Optional.empty();
+        if (started.size() > limit) {
+            started = started.subList(0, limit);
+            next = Optional.of(started.getLast().position());
+        }
+        Map<String, Map<String, Object>> ends = ends(c, started);
+        return new Attempts(started.stream().map(a -> {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("id", a.id());
+            m.put("startedAt", a.startedAt());
+            m.putAll(ends.getOrDefault(a.id(), end(AttemptState.OUTCOME_NOT_RECORDED, null, null, null, null)));
+            return m;
+        }).toList(), next);
+    }
+
+    private static long ledgerEnd(Connection c) throws SQLException {
+        try (Statement s = c.createStatement(); ResultSet r = s.executeQuery("SELECT last_sequence FROM ledger_head")) {
+            r.next();
+            return r.getLong(1);
+        }
+    }
+
+    private static Map<String, Object> end(AttemptState state, String endedAt, String reason, Map<String, Object> declarations, Long evaluation) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("state", state.name());
+        m.put("endedAt", endedAt);
+        m.put("reason", reason);
+        m.put("declarations", declarations);
+        m.put("evaluation", evaluation);
+        return m;
+    }
+
+    /** How each attempt ended, by its identifier; nothing for one whose end was not recorded. */
+    private static Map<String, Map<String, Object>> ends(Connection c, List<Attempt> attempts) throws SQLException {
+        Map<String, Map<String, Object>> out = new HashMap<>();
+        try (PreparedStatement s = c.prepareStatement("SELECT l.target_id, l.event_type, l.occurred_at, l.payload, e.evaluation_sequence, "
+                + "e.declarations_version, e.declarations_digest FROM ledger_event l "
+                + "LEFT JOIN governance_evaluation e ON e.ledger_event_id = l.event_id "
+                + "WHERE l.event_id = ANY (?) AND l.target_type = ? AND l.event_type IN (?, ?, ?)")) {
+            s.setArray(1, c.createArrayOf("uuid", attempts.stream().map(a -> GovernanceAttempts.endOf(UUID.fromString(a.id()))).toArray()));
+            s.setString(2, GovernanceAttempts.TARGET);
+            s.setString(3, GovernanceHistory.EVENT_TYPE);
+            s.setString(4, GovernanceAttempts.REFUSED);
+            s.setString(5, GovernanceAttempts.FAILED);
+            try (ResultSet r = s.executeQuery()) {
+                while (r.next()) {
+                    String type = r.getString("event_type");
+                    String at = time(r, "occurred_at");
+                    Map<String, Object> end;
+                    if (type.equals(GovernanceHistory.EVENT_TYPE)) {
+                        if (r.getString("declarations_digest") == null) {
+                            throw new SQLException("an evaluation of the ledger is not in the history", "XX001");
+                        }
+                        end = end(AttemptState.RECORDED, at, null, declared(r.getInt("declarations_version"), r.getString("declarations_digest")),
+                                r.getLong("evaluation_sequence"));
+                    } else {
+                        JsonNode payload = JSON.readTree(r.getString("payload"));
+                        end = end(type.equals(GovernanceAttempts.REFUSED) ? AttemptState.REFUSED : AttemptState.FAILED, at,
+                                payload.get("reason").asString(), payload.has("declarations_digest") ? declared(
+                                        payload.get("declarations_version").asInt(), payload.get("declarations_digest").asString()) : null, null);
+                    }
+                    out.put(r.getString("target_id"), end);
+                }
+            }
+        }
+        return out;
+    }
+
+    private static Map<String, Object> declared(int version, String digest) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("version", version);
+        m.put("digest", digest);
+        return m;
     }
 
     private static Optional<Long> last(Connection c) throws SQLException {

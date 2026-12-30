@@ -2,8 +2,11 @@ package io.identivyr.app.core.access;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
+import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import io.identivyr.access.ItemTypes;
+import io.identivyr.access.Reads;
 import io.identivyr.app.core.access.SourceLoader.Bounds;
 import io.identivyr.app.core.access.SourceLoader.CoverageSummary;
 import io.identivyr.app.core.access.SourceLoader.Fitted;
@@ -14,6 +17,7 @@ import io.identivyr.app.core.access.SourceLoader.PagingContractException;
 import io.identivyr.app.core.access.SourceLoader.Refusal;
 import io.identivyr.app.core.access.SourceLoader.Refused;
 import io.identivyr.app.core.access.SourceLoader.Selection;
+import io.identivyr.app.core.access.SourceLoader.SourceFacts;
 import io.identivyr.observation.projection.CurrentStateProjection;
 import io.identivyr.observation.projection.CurrentStateProjection.ObjectKey;
 import io.identivyr.observation.projection.CurrentStateProjection.ProjectionSession;
@@ -111,7 +115,7 @@ class SourceLoaderTest {
 
         @Override
         public List<RelationshipState> relationships(String source, Optional<RelationshipKey> after, int limit) {
-            return page(relationships.get(source), after.map(RelationshipKey::fromNativeId), limit, r -> r.from().nativeId());
+            return page(relationships.get(source), after.map(k -> k.type() + "\0" + k.fromNativeId()), limit, r -> r.type() + "\0" + r.from().nativeId());
         }
 
         private <T> List<T> page(List<T> all, Optional<String> after, int limit, java.util.function.Function<T, String> id) {
@@ -131,7 +135,11 @@ class SourceLoaderTest {
     }
 
     private static RelationshipState relationship(String source, String id) {
-        return new RelationshipState(source, "t", new EndpointState("t", id, true, Applicability.CONTEMPORARY, "p", null),
+        return relationship(source, "t", id);
+    }
+
+    private static RelationshipState relationship(String source, String type, String id) {
+        return new RelationshipState(source, type, new EndpointState("t", id, true, Applicability.CONTEMPORARY, "p", null),
                 new EndpointState("t", "to", true, Applicability.CONTEMPORARY, "p", null), "p", Applicability.CONTEMPORARY,
                 List.of(), "OBSERVED", null, null, null, null, null, null, null);
     }
@@ -205,6 +213,124 @@ class SourceLoaderTest {
         assertThat(load(m, 100, 10, "a", "b", "c", "d")).isEqualTo(refused(Refusal.TOO_MANY_SOURCES, null, 100, 10));
         assertThat(m.sessions.get()).isZero();
         assertThatIllegalArgumentException().isThrownBy(() -> load(m, 100, 10));
+    }
+
+    @Test
+    @DisplayName("Of a source read in part only one type of object counts, wherever it is among the others, and no relationship")
+    void onlyOneType() {
+        for (int pageSize : new int[] {1, 2, 3, 7, 1000}) {
+            for (String type : List.of("a", "m", "z", "none")) {
+                Memory m = new Memory().with("whole", 2, 1).with("part", 0, 30);
+                List<ObjectState> all = new java.util.ArrayList<>();
+                for (String t : List.of("a", "m", "z")) {
+                    IntStream.range(0, t.equals("m") ? 7 : 20).forEach(i -> all.add(object("part", t, i == 0 ? "!" : "o%05d".formatted(i))));
+                }
+                m.objects.put("part", all);
+                List<ObjectState> expected = all.stream().filter(o -> o.type().equals(type)).toList();
+                Bounds exact = new Bounds(3, 3 + expected.size(), 50, pageSize, Duration.ofMinutes(1));
+                // "whole" comes last: what is left for it shows what was counted.
+                Loaded loaded = (Loaded) new SourceLoader(m, exact).load(List.of("whole"), Map.of("part", type));
+                assertThat(loaded.sources().get("part").objects()).as("%s, page %s", type, pageSize).containsExactlyElementsOf(expected);
+                assertThat(m.objectsRead.get("part")).as("the read ends with the type").isLessThanOrEqualTo(expected.size() + pageSize);
+                assertThat(loaded.sources().get("part").relationships()).isEmpty();
+                assertThat(loaded.sources().get("part").coverage()).isEqualTo(m.coverage);
+                assertThat(loaded.sources().get("whole").objects()).hasSize(2);
+                assertThat(loaded.sources().get("whole").relationships()).hasSize(1);
+                if (!expected.isEmpty()) {
+                    Bounds below = new Bounds(3, 2 + expected.size(), 50, pageSize, Duration.ofMinutes(1));
+                    assertThat(new SourceLoader(m, below).load(List.of("whole"), Map.of("part", type)))
+                            .isEqualTo(new Refused(Refusal.TOO_MANY_ITEMS, "whole", below));
+                }
+            }
+        }
+        Memory m = new Memory().with("s", 1, 1);
+        assertThatIllegalArgumentException().isThrownBy(() -> new SourceLoader(m, new Bounds(3, 10, 50, 5, Duration.ofMinutes(1)))
+                .load(List.of("s"), Map.of("s", "t")));
+        assertThat(new SourceLoader(m, new Bounds(1, 10, 50, 5, Duration.ofMinutes(1))).load(List.of("s"), Map.of("p", "t")))
+                .isInstanceOfSatisfying(Refused.class, r -> assertThat(r.reason()).isEqualTo(Refusal.TOO_MANY_SOURCES));
+    }
+
+    @Test
+    @DisplayName("Of a source read in part several types can be asked for; each is whole, and together they count")
+    void someTypes() {
+        Memory m = new Memory();
+        List<ObjectState> all = new java.util.ArrayList<>();
+        for (String t : List.of("a", "m", "m-more", "z")) {
+            IntStream.range(0, 5).forEach(i -> all.add(object("part", t, "o%05d".formatted(i))));
+        }
+        m.objects.put("part", all);
+        for (int pageSize : new int[] {1, 2, 5, 1000}) {
+            Map<String, java.util.SortedSet<String>> types = Map.of("part", new java.util.TreeSet<>(List.of("m", "z", "none")));
+            Loaded loaded = (Loaded) new SourceLoader(m, new Bounds(1, 10, 50, pageSize, Duration.ofMinutes(1))).loadTypes(types);
+            assertThat(loaded.sources().get("part").objects())
+                    .containsExactlyElementsOf(all.stream().filter(o -> o.type().equals("m") || o.type().equals("z")).toList());
+            Bounds below = new Bounds(1, 9, 50, pageSize, Duration.ofMinutes(1));
+            assertThat(new SourceLoader(m, below).loadTypes(types)).isEqualTo(new Refused(Refusal.TOO_MANY_ITEMS, "part", below));
+        }
+    }
+
+    /** Two objects of each of a, b and c, and three relationships of each of x, y and z. */
+    private static Memory sixTypes() {
+        Memory m = new Memory();
+        m.objects.put("s", Stream.of("a", "b", "c").flatMap(t -> Stream.of(object("s", t, "1"), object("s", t, "2"))).toList());
+        m.relationships.put("s", Stream.of("x", "y", "z").flatMap(t -> IntStream.range(0, 3).mapToObj(i -> relationship("s", t, "" + i))).toList());
+        return m;
+    }
+
+    @Test
+    @DisplayName("The bound counts the types that are read, whatever the page size: at it loaded, one above it refused, whatever else the source holds")
+    void boundOnTheTypesRead() {
+        Reads reads = Reads.of(ItemTypes.of(Set.of("b", "c", "none"), Set.of("x", "z")));
+        for (int page : List.of(1, 2, 3, 500)) {
+            Loaded loaded = (Loaded) new SourceLoader(sixTypes(), new Bounds(1, 10, 10, page, Duration.ofMinutes(1))).loadOnly(List.of("s"), s -> Optional.of(reads));
+            assertThat(loaded.sources().get("s").objects()).extracting(o -> o.type() + o.nativeId()).containsExactly("b1", "b2", "c1", "c2");
+            assertThat(loaded.sources().get("s").relationships()).extracting(r -> r.type() + r.from().nativeId()).containsExactly("x0", "x1", "x2", "z0", "z1", "z2");
+            assertThat(((Refused) new SourceLoader(sixTypes(), new Bounds(1, 9, 10, page, Duration.ofMinutes(1))).loadOnly(List.of("s"), s -> Optional.of(reads))).reason())
+                    .isEqualTo(Refusal.TOO_MANY_ITEMS);
+        }
+        // Whole it is 15.
+        assertThat(new SourceLoader(sixTypes(), new Bounds(1, 15, 10, 4, Duration.ofMinutes(1))).load(List.of("s"))).isInstanceOf(Loaded.class);
+        assertThat(new SourceLoader(sixTypes(), new Bounds(1, 14, 10, 4, Duration.ofMinutes(1))).load(List.of("s"))).isInstanceOf(Refused.class);
+    }
+
+    @Test
+    @DisplayName("Of a source read in part, an evaluator that needs more fails: it does not take what was not read for absent")
+    void readInPart() {
+        SourceLoader loader = new SourceLoader(sixTypes(), new Bounds(1, 100, 10, 4, Duration.ofMinutes(1)));
+        ItemTypes read = ItemTypes.of(Set.of("a", "b"), Set.of("x"));
+        SourceFacts part = ((Loaded) loader.loadOnly(List.of("s"), s -> Optional.of(Reads.of(read)))).sources().get("s");
+        assertThat(part.with(read)).isSameAs(part);
+        assertThat(part.with(ItemTypes.of(Set.of("a"), Set.of()))).isSameAs(part);
+        assertThatIllegalStateException().isThrownBy(() -> part.with(ItemTypes.of(Set.of("a", "c"), Set.of("x"))));
+        assertThatIllegalStateException().isThrownBy(() -> part.with(ItemTypes.of(Set.of("a"), Set.of("x", "y"))));
+        assertThatIllegalStateException().isThrownBy(part::whole);
+        assertThatIllegalStateException().isThrownBy(part::summary);
+        SourceFacts whole = ((Loaded) loader.load(List.of("s"))).sources().get("s");
+        assertThat(whole.with(ItemTypes.of(Set.of("a", "c"), Set.of("y")))).isSameAs(whole.whole());
+    }
+
+    @Test
+    @DisplayName("A reader takes every item once, a new one for each load, and then the lists cannot be asked for")
+    void reader() {
+        record Taken(List<String> items) implements Reads.Reader {
+            @Override
+            public void object(ObjectState o) {
+                items.add(o.type() + o.nativeId());
+            }
+
+            @Override
+            public void relationship(RelationshipState r) {
+                items.add(r.type() + r.from().nativeId());
+            }
+        }
+        Reads reads = new Reads(ItemTypes.of(Set.of("a", "c"), Set.of("y")), Optional.of(() -> new Taken(new ArrayList<>())));
+        SourceLoader loader = new SourceLoader(sixTypes(), new Bounds(1, 7, 10, 3, Duration.ofMinutes(1)));
+        for (int i = 0; i < 2; i++) {
+            SourceFacts facts = ((Loaded) loader.loadOnly(List.of("s"), s -> Optional.of(reads))).sources().get("s");
+            assertThat(((Taken) facts.reader().orElseThrow()).items()).containsExactly("a1", "a2", "c1", "c2", "y0", "y1", "y2");
+            assertThatIllegalStateException().isThrownBy(facts::objects);
+            assertThatIllegalStateException().isThrownBy(facts::relationships);
+        }
     }
 
     @Test
@@ -435,6 +561,20 @@ class SourceLoaderTest {
         Fitted all = (Fitted) new SourceLoader(m, new Bounds(5, 5005, 50, 500, Duration.ofMinutes(1))).loadWhatFits(everything("small", "large"), "none");
         assertThat(all.leftOut()).isEmpty();
         assertThat(all.loaded().sources().get("large").objects()).hasSize(5000);
+    }
+
+    @Test
+    @DisplayName("What fits: of a source read in part only the types asked for count and are kept, also when another one is left out")
+    void inPartBesideALargeOne() {
+        Memory m = sixTypes().with("large", 50, 0);
+        Map<String, Selection> sources = Map.of("s", Selection.only(Set.of("b", "c", "none"), Set.of("x", "z")), "large", Selection.EVERYTHING);
+        // Whole, the first one would have 15 items.
+        Fitted f = (Fitted) new SourceLoader(m, new Bounds(2, 10, 10, 4, Duration.ofMinutes(1))).loadWhatFits(sources, "none");
+        assertThat(limits(f)).isEqualTo(Map.of("large", Refusal.TOO_MANY_ITEMS));
+        SourceFacts part = f.loaded().sources().get("s");
+        assertThat(part.objects()).extracting(o -> o.type() + o.nativeId()).containsExactly("b1", "b2", "c1", "c2");
+        assertThat(part.relationships()).extracting(r -> r.type() + r.from().nativeId()).containsExactly("x0", "x1", "x2", "z0", "z1", "z2");
+        assertThatIllegalStateException().isThrownBy(part::whole);
     }
 
     @Test

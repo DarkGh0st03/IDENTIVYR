@@ -114,7 +114,11 @@ public record KubernetesRequest(String verb, String apiGroup, String resource, S
      * is a resource, whatever comes before it is not.
      */
     private static boolean namesAResource(String url) {
-        String[] parts = url.replaceAll("^/+|/+$", "").split("/", -1);
+        int start = 0;
+        while (start < url.length() && url.charAt(start) == '/') {
+            start++;
+        }
+        String[] parts = RbacRule.withoutLast('/', url.substring(start)).split("/", -1);
         return parts[0].equals("api") && parts.length > 2 || parts[0].equals("apis") && parts.length > 3;
     }
 
@@ -194,6 +198,11 @@ public record KubernetesRequest(String verb, String apiGroup, String resource, S
      */
     boolean couldNameAnObject() {
         return name == null && !ON_MANY_OBJECTS.contains(underlying(verb));
+    }
+
+    /** The request for a whole collection that is never compared with a name, not even with one in its selector. */
+    static boolean neverNamed(String verb) {
+        return ON_MANY_OBJECTS.contains(underlying(verb)) && NAME_NOT_SEEN.contains(underlying(verb));
     }
 
     /** Nothing says whether the resource is namespaced. */

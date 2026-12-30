@@ -13,6 +13,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 import javax.net.ssl.SSLException;
 import tools.jackson.core.JacksonException;
@@ -31,7 +32,8 @@ import tools.jackson.databind.json.JsonMapper;
  *
  * <p>Failures are classified: 401 and TLS failures stop discovery (the credential or the server's
  * identity is wrong, so nothing else can be trusted either); 403 is a target-side denial
- * ({@link ErrorClass#AUTHORIZATION}); 404 is reported to the caller; 429 and 5xx are retried, then
+ * ({@link ErrorClass#AUTHORIZATION}); 404 is reported to the caller; 429 and 5xx are retried, not before
+ * the time that the server asks for in {@code Retry-After} nor after the run's deadline, then
  * reported as {@link ErrorClass#UNAVAILABLE}; time-outs as {@link ErrorClass#TIMEOUT}; connection
  * failures as {@link ErrorClass#UNAVAILABLE}. Response bodies are parsed and dropped: none is kept
  * or logged.
@@ -81,13 +83,13 @@ final class KubernetesApi {
     }
 
     /** A whole list: its items, the resource version of the snapshot, and whether every page agreed on it. */
-    sealed interface ListRead permits Listed, ListFailed {
+    sealed interface ListRead<T> permits Listed, ListFailed {
     }
 
-    record Listed(List<JsonNode> items, String resourceVersion, boolean consistent, int restarts) implements ListRead {
+    record Listed<T>(List<T> items, String resourceVersion, boolean consistent, int restarts) implements ListRead<T> {
     }
 
-    record ListFailed(Failure failure) implements ListRead {
+    record ListFailed<T>(Failure failure) implements ListRead<T> {
     }
 
     GetRead get(String path) throws ConnectorException, InterruptedException {
@@ -100,19 +102,24 @@ final class KubernetesApi {
         };
     }
 
-    ListRead list(String path) throws ConnectorException, InterruptedException {
+    ListRead<JsonNode> list(String path) throws ConnectorException, InterruptedException {
+        return list(path, Function.identity());
+    }
+
+    /** The list, of which only what {@code keep} returns stays in memory: it is called on each item as its page arrives. */
+    <T> ListRead<T> list(String path, Function<JsonNode, T> keep) throws ConnectorException, InterruptedException {
         for (int attempt = 1; attempt <= LIST_ATTEMPTS; attempt++) {
-            ListRead read = listOnce(path, attempt - 1);
+            ListRead<T> read = listOnce(path, keep, attempt - 1);
             if (read != null) {
                 return read;
             }
         }
-        return new ListFailed(new Failure(ErrorClass.UNAVAILABLE, "kubernetes.list-expired"));
+        return new ListFailed<>(new Failure(ErrorClass.UNAVAILABLE, "kubernetes.list-expired"));
     }
 
     /** One pass over the pages, or {@code null} if the continue token expired (restart). */
-    private ListRead listOnce(String path, int restarts) throws ConnectorException, InterruptedException {
-        List<JsonNode> items = new ArrayList<>();
+    private <T> ListRead<T> listOnce(String path, Function<JsonNode, T> keep, int restarts) throws ConnectorException, InterruptedException {
+        List<T> items = new ArrayList<>();
         String version = null;
         boolean consistent = true;
         String token = null;
@@ -123,16 +130,16 @@ final class KubernetesApi {
                 if (s.status == 410 && token != null) {
                     return null;
                 }
-                return new ListFailed(classify(s.status));
+                return new ListFailed<>(classify(s.status));
             }
             if (o instanceof Failed f) {
-                return new ListFailed(f.failure);
+                return new ListFailed<>(f.failure);
             }
             JsonNode body = ((Ok) o).body;
             JsonNode pageItems = body.path("items");
             String pageVersion = text(body.path("metadata").path("resourceVersion")).orElse(null);
             if (!pageItems.isArray() || pageVersion == null || !RESOURCE_VERSION.matcher(pageVersion).matches()) {
-                return new ListFailed(new Failure(ErrorClass.INVALID_SOURCE_DATA, "kubernetes.invalid-response"));
+                return new ListFailed<>(new Failure(ErrorClass.INVALID_SOURCE_DATA, "kubernetes.invalid-response"));
             }
             if (version == null) {
                 version = pageVersion;
@@ -141,20 +148,20 @@ final class KubernetesApi {
             }
             for (JsonNode item : pageItems.values()) {
                 if (items.size() >= maxItems) {
-                    return new ListFailed(new Failure(ErrorClass.LIMIT_EXCEEDED, "kubernetes.too-many-items"));
+                    return new ListFailed<>(new Failure(ErrorClass.LIMIT_EXCEEDED, "kubernetes.too-many-items"));
                 }
-                items.add(item);
+                items.add(keep.apply(item));
             }
             Optional<String> next = text(body.path("metadata").path("continue"));
             if (next.isEmpty()) {
-                return new Listed(List.copyOf(items), version, consistent, restarts);
+                return new Listed<>(List.copyOf(items), version, consistent, restarts);
             }
             if (next.get().length() > 4096) {
-                return new ListFailed(new Failure(ErrorClass.INVALID_SOURCE_DATA, "kubernetes.invalid-response"));
+                return new ListFailed<>(new Failure(ErrorClass.INVALID_SOURCE_DATA, "kubernetes.invalid-response"));
             }
             token = next.get();
         }
-        return new ListFailed(new Failure(ErrorClass.LIMIT_EXCEEDED, "kubernetes.too-many-pages"));
+        return new ListFailed<>(new Failure(ErrorClass.LIMIT_EXCEEDED, "kubernetes.too-many-pages"));
     }
 
     private sealed interface Outcome permits Ok, Status, Failed {
@@ -172,12 +179,19 @@ final class KubernetesApi {
     /** Sends one request, retrying 429, 5xx and connection failures; stops discovery on 401 and TLS failures. */
     private Outcome request(String pathAndQuery) throws ConnectorException, InterruptedException {
         Failure last = null;
+        Duration asked = Duration.ZERO;
         for (int attempt = 1; attempt <= REQUEST_ATTEMPTS; attempt++) {
             if (!clock.instant().isBefore(deadline)) {
                 return new Failed(new Failure(ErrorClass.TIMEOUT, "discovery.deadline-reached"));
             }
             if (attempt > 1) {
-                Thread.sleep(backoff.multipliedBy(attempt - 1L).toMillis());
+                Duration own = backoff.multipliedBy(attempt - 1L);
+                Duration wait = asked.compareTo(own) > 0 ? asked : own;
+                if (!clock.instant().plus(wait).isBefore(deadline)) {
+                    return new Failed(last); // The time that is left ends before the wait does.
+                }
+                Thread.sleep(wait);
+                asked = Duration.ZERO;
             }
             KubernetesTransport.Response response;
             try {
@@ -200,6 +214,7 @@ final class KubernetesApi {
             }
             if (status == 429 || status >= 500) {
                 last = classify(status);
+                asked = response.retryAfter();
                 continue;
             }
             if (status != 200) {

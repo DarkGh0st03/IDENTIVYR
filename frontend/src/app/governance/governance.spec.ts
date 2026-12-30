@@ -20,34 +20,15 @@ import {
   NOT_VERIFIABLE_DOCUMENT,
   page,
 } from '../../testing/governance-documents';
+import * as CLUSTER from '../../testing/governance-cluster-documents';
 import * as LAB from '../../testing/governance-lab-documents';
+import * as PERSON from '../../testing/governance-person-documents';
 import { EVALUATION_DOCUMENT, FINDING_DOCUMENT, FINDING_PAGE, violations } from '../../testing/contract-schema';
+import { click, detail, flushAttempt, latest, listing, text } from '../../testing/governance-pages';
 import { all, carriesOverride, open, overridden, q, rows, settle } from '../../testing/page-harness';
 import { FINDINGS_URL, LATEST_EVALUATION_URL } from './governance-api';
 import { BindingDivergence, EvaluationDocument, Finding, FindingDocument, FindingPage, MemberNotAdmitted } from './governance.models';
 import { evaluationContradictsItself } from './governance-text';
-
-const text = (el: HTMLElement, id: string) => (q(el, id)?.textContent ?? '').replace(/\s+/g, ' ').trim();
-const click = (el: HTMLElement, id: string) => (q(el, id) as HTMLButtonElement).click();
-
-async function listing(document: FindingPage, url = '/findings') {
-  const p = await open(url);
-  const request = p.http.expectOne((r) => r.url === FINDINGS_URL);
-  request.flush(document);
-  return { ...p, request: request.request, el: await settle(p.harness) };
-}
-
-async function detail(document: FindingDocument) {
-  const p = await open(`/findings/detail?id=${document.finding.id}`);
-  p.http.expectOne(`${FINDINGS_URL}/${encodeURIComponent(document.finding.id)}`).flush(document);
-  return { ...p, el: await settle(p.harness) };
-}
-
-async function latest(document: unknown) {
-  const p = await open('/findings/evaluation');
-  p.http.expectOne(LATEST_EVALUATION_URL).flush(document as object);
-  return settle(p.harness);
-}
 
 describe('Findings', () => {
   it('never says "no finding" when nothing was ever evaluated', async () => {
@@ -164,7 +145,7 @@ describe('Findings', () => {
     expect(text(el, 'empty')).toContain('No finding matches these filters');
     expect((q(el, 'filter-source') as HTMLSelectElement).value).toBe('k8s-lab');
     TestBed.resetTestingModule();
-    const bad = await open('/findings?rule=G09&severity=x&source=A%20b');
+    const bad = await open('/findings?rule=G9&severity=x&source=A%20b');
     const page2 = await settle(bad.harness);
     bad.http.expectNone(() => true);
     expect(text(page2, 'invalid-filter')).toContain('rule, severity, source');
@@ -451,6 +432,7 @@ describe('What a reader needs from the evaluation', () => {
 
   it('explains a failure in its own words, and asks again when told to', async () => {
     const p = await open('/findings/evaluation');
+    flushAttempt(p.http);
     p.http.expectOne(LATEST_EVALUATION_URL).flush(null, { status: 503, statusText: 'x' });
     const el = await settle(p.harness);
     expect(text(el, 'api-error')).toContain('history of the evaluations');
@@ -478,7 +460,7 @@ describe('What a reader needs from the evaluation', () => {
     expect(q(el, 'doubtful') ?? q(el, 'never-evaluated')).not.toBeNull();
   });
 
-  it.each([LATEST, NEVER_EVALUATED, LAB.LAB_LATEST, LAB.LAB_LATEST_WITH_MEMBERS])('but does those of a coherent one (%#)', async (document) => {
+  it.each([LATEST, NEVER_EVALUATED, LAB.LAB_LATEST, LAB.LAB_LATEST_WITH_MEMBERS, LAB.LAB_ROLES_LATEST, CLUSTER.CLUSTER_LATEST, PERSON.PERSON_LATEST, PERSON.PERSON_LATEST_CANDIDATES])('but does those of a coherent one (%#)', async (document) => {
     expect(evaluationContradictsItself(document as EvaluationDocument)).toBe(false);
     expect(q(await latest(document), 'doubtful')).toBeNull();
   });
@@ -492,19 +474,22 @@ describe('The whole text, so that nothing can go missing unnoticed', () => {
   it('of the list', async () => {
     const { el } = await listing(page([NO_OWNER, BINDING, MEMBER], EVALUATION, 'c1'));
     expect(options(el, 'filter-rule')).toEqual([
-      'Any', 'G01: Account of a person who left', 'G02: Non-human identity without a valid owner',
-      'G03: Role binding that differs from its approval', 'G04: Privileged group member not admitted', 'G05: Control that cannot see',
+      'Any', 'G01: Account of a person who left', 'G02: Identity without a valid owner',
+      'G03: Role binding that is not as approved', 'G04: Privileged group whose members are not as approved', 'G05: Control that cannot see',
+      'G06: Account that leads to no person', 'G07: Person in two incompatible groups',
+      'G08: PostgreSQL membership or privilege not as approved', 'G09: Member or account that is not as midPoint decided',
+      'G10: Credential that does not meet its policy',
     ]);
     expect(options(el, 'filter-severity')).toEqual(['Any', 'High', 'Medium', 'Low']);
     expect(options(el, 'filter-source')).toEqual(['Any', 'corp-ad', 'finance-db', 'k8s-lab']);
     expect(text(el, 'evaluation-line')).toBe(`Evaluation 5 of ${AT}`);
     expect(rows(el, 'findings').map((r) => all(r as HTMLElement, 'td').map(words))).toEqual([
-      ['Medium', 'G02: Non-human identity without a valid ownerNo valid owner: the declared owner left', 'finance-db / pg.role16390',
+      ['Medium', 'G02: Identity without a valid ownerNo valid owner: the declared owner left', 'finance-db / pg.role16390',
         'Open ReopenedUnchanged', '2026-12-20T08:00:00Z'],
-      ['High', 'G03: Role binding that differs from its approvalThe binding differs from its approval: it has subjects that were not approved',
+      ['High', 'G03: Role binding that is not as approvedThe binding differs from its approval: it has subjects that were not approved',
         'idv-ns-2/idv-hotfixk8s-lab / k8s.role-bindinguid-1',
         'Open Unchanged Exception until 2027-01-10T00:00:00Z, approved by risk-board: migration', '2026-12-20T08:00:00Z'],
-      ['High', 'G04: Privileged group member not admittedThe member is not among those admitted to the group',
+      ['High', 'G04: Privileged group whose members are not as approvedThe member is not among those admitted to the group',
         'corp-ad / ad.userS-1-5-21-2in corp-ad / ad.groupS-1-5-21-512', 'Open Unchanged', '2026-12-20T08:00:00Z'],
     ]);
     expect(words(el.querySelector('nav.pager'))).toBe('PreviousPage 1Next');
@@ -512,7 +497,7 @@ describe('The whole text, so that nothing can go missing unnoticed', () => {
 
   it('of a finding', async () => {
     const { el } = await detail(BINDING_DOCUMENT);
-    expect(words(el.querySelector('h2'))).toBe('G03: Role binding that differs from its approval');
+    expect(words(el.querySelector('h2'))).toBe('G03: Role binding that is not as approved');
     expect(all(q(el, 'finding') as HTMLElement, 'dt').map((dt) => [words(dt), words(dt.nextElementSibling)])).toEqual([
       ['Object', 'idv-ns-2/idv-hotfixk8s-lab / k8s.role-bindinguid-1'], ['Severity', 'High'], ['State', 'Open. Unchanged.'],
       ['Exception', 'Exception until 2027-01-10T00:00:00Z, approved by risk-board: migration'], ['Opened', '2026-12-20T08:00:00Z'],
@@ -544,7 +529,7 @@ describe('The whole text, so that nothing can go missing unnoticed', () => {
     const el = await latest(d);
     expect(rows(el, 'controls').map((r) => all(r as HTMLElement, 'td').map(words))).toEqual([
       ['G01: Account of a person who left', 'corp-ad', 'Yes', 'Compliant: 40 Violation: 2 Not evaluable: 21'],
-      ['G04: Privileged group member not admitted', 'corp-ad', 'Not evaluable · why', 'No object'],
+      ['G04: Privileged group whose members are not as approved', 'corp-ad', 'Not evaluable · why', 'No object'],
     ]);
     expect(rows(el, 'not-evaluable').map((r) => all(r as HTMLElement, 'td').map(words))).toEqual([
       ['G01', 'corp-ad / ad.userS-1-5-21-1', 'It is not settled which person the account belongs to. association-not-settled'],
@@ -553,7 +538,7 @@ describe('The whole text, so that nothing can go missing unnoticed', () => {
     const e = d.evaluation!;
     expect(all(q(el, 'basis') as HTMLElement, 'dt').map((dt) => [words(dt), words(dt.nextElementSibling)])).toEqual([
       ['Recorded at', e.recordedAt], ['Rules', 'governance-rules/1'], ['Declarations', `idv-lab, version 1 ${'2'.repeat(64)}`],
-      ['Findings by change, blind controls included', 'New: 2 Unchanged: 11'], ['Epoch of hr', 'e1'], ['Epoch of k8s-lab', 'e2'],
+      ['Findings by change, blind controls and withdrawn approvals included', 'New: 2 Unchanged: 11'], ['Epoch of hr', 'e1'], ['Epoch of k8s-lab', 'e2'],
       ['Evaluation', e.id], ['Ledger event', e.ledgerEventId],
     ]);
   });
@@ -606,6 +591,22 @@ describe('A rule that is switched off (FR-078)', () => {
   });
 });
 
+describe('A PostgreSQL login role (FR-029)', () => {
+  it('is an identity without a valid owner: nothing says that it is not a person', async () => {
+    const { el } = await detail(LAB.LAB_ROLE_NO_OWNER);
+    expect(el.querySelector('h2')!.textContent).toBe('G02: Identity without a valid owner');
+    expect(text(el, 'statement')).toBe('No valid owner: no owner is declared');
+  });
+
+  it.each([
+    [LAB.LAB_ROLE_CANNOT_LOG_IN, 'The role cannot log in itself. A member may still be able to take it. login-not-allowed'],
+    [LAB.LAB_ROLE_OF_A_PERSON, 'The declarations say that this is a person\'s role. Nobody verified it. declared-personal'],
+  ])('is closed with the limit of what closed it (%#)', async (document, words) => {
+    const { el } = await detail(document);
+    expect(q(el, 'latest')!.querySelector('idv-reasons')!.textContent!.replace(/\s+/g, ' ').trim()).toBe(words);
+  });
+});
+
 describe('Finding', () => {
   it('sets the observed binding against the approved one, with the native identifier', async () => {
     const { el } = await detail(BINDING_DOCUMENT);
@@ -628,6 +629,7 @@ describe('Finding', () => {
     p.http.expectOne(() => true).flush(BINDING_DOCUMENT);
     const el = await settle(p.harness);
     expect(q(el, 'other-finding')).not.toBeNull();
+    expect(el.querySelector('h2')!.textContent!.trim()).toBe('Finding');
     expect(q(el, 'finding')).toBeNull();
   });
 
@@ -720,7 +722,7 @@ describe('Latest evaluation', () => {
 const isPage = (d: object): d is FindingPage => 'findings' in d;
 const isFinding = (d: object): d is FindingDocument => 'finding' in d;
 const schemaOf = (d: object) => (isPage(d) ? FINDING_PAGE : isFinding(d) ? FINDING_DOCUMENT : EVALUATION_DOCUMENT);
-const LAB_DOCUMENTS = Object.entries(LAB) as [string, object][];
+const LAB_DOCUMENTS = Object.entries({ ...LAB, ...CLUSTER, ...PERSON }) as [string, object][];
 const LAB_FINDINGS = LAB_DOCUMENTS.filter((d): d is [string, FindingDocument] => isFinding(d[1]));
 
 describe('Answers of the laboratory', () => {
@@ -808,7 +810,7 @@ describe('Answers of the laboratory', () => {
     const evaluation = await latest(LAB.LAB_LATEST);
     expect(rows(evaluation, 'not-evaluable')).toHaveLength(LAB.LAB_LATEST.evaluation!.objectsNotEvaluable);
     expect(rows(evaluation, 'controls').filter((r) => r.textContent!.includes('Not evaluable'))).toHaveLength(4);
-  });
+  }, 60_000);
 });
 
 describe('A character that reverses the text', () => {

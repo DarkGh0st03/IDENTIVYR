@@ -3,7 +3,9 @@ package io.identivyr.app.core.security;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.EnumSet;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import org.springframework.security.authorization.AuthorizationDecision;
@@ -31,7 +33,9 @@ import org.springframework.security.web.access.intercept.RequestAuthorizationCon
  * outlives sign-out, account disabling and role removal until it expires.
  *
  * <ul>
- *   <li>No authentication or no required role in the token: denied ({@code 403 insufficient_scope}).
+ *   <li>No authentication, or no role that acts in the token: denied ({@code 403 insufficient_scope}).
+ *   <li>A role that acts together with the one that checks the ledger, in the token or at the IdP by now:
+ *       {@link RolesNotSeparatedException} ({@code 403} too, recorded with its reason, ADR-062).
  *   <li>Role granted, but {@code auth_time} missing, in the future beyond the clock skew, or too old,
  *       or {@code acr} not the required level: {@link StepUpRequiredException} ({@code 401
  *       insufficient_user_authentication}, RFC 9470).
@@ -47,7 +51,6 @@ public final class StepUpAuthorizationManager implements AuthorizationManager<Re
 
     static final String AUTH_TIME = "auth_time";
 
-    private final String requiredAuthority;
     private final String requiredAcr;
     private final Duration maxAge;
     private final Duration decisionLifetime;
@@ -55,9 +58,8 @@ public final class StepUpAuthorizationManager implements AuthorizationManager<Re
     private final Clock clock;
     private final Function<Jwt, AdminSessionLiveness.Result> liveness;
 
-    public StepUpAuthorizationManager(String requiredRole, AdminOidcProperties oidc, AdminStepUpProperties stepUp, Clock clock,
+    public StepUpAuthorizationManager(AdminOidcProperties oidc, AdminStepUpProperties stepUp, Clock clock,
             Function<Jwt, AdminSessionLiveness.Result> liveness) {
-        this.requiredAuthority = "ROLE_" + requiredRole;
         this.requiredAcr = oidc.requiredAcr();
         this.maxAge = stepUp.maxAge();
         this.decisionLifetime = stepUp.decisionLifetime();
@@ -69,9 +71,15 @@ public final class StepUpAuthorizationManager implements AuthorizationManager<Re
     @Override
     public AuthorizationResult authorize(Supplier<? extends Authentication> authentication, RequestAuthorizationContext context) {
         Authentication current = authentication.get();
-        if (!(current instanceof JwtAuthenticationToken token) || !current.isAuthenticated()
-                || current.getAuthorities().stream().noneMatch(a -> requiredAuthority.equals(a.getAuthority()))) {
+        if (!(current instanceof JwtAuthenticationToken token) || !current.isAuthenticated()) {
             return new AuthorizationDecision(false);
+        }
+        Set<AdminRole> roles = roles(token);
+        if (!AdminRole.anyActs(roles)) {
+            return new AuthorizationDecision(false);
+        }
+        if (!AdminRole.mayAct(roles)) {
+            throw new RolesNotSeparatedException();
         }
         Jwt jwt = token.getToken();
         Optional<Instant> authTime = recentAuthentication(jwt);
@@ -87,9 +95,20 @@ public final class StepUpAuthorizationManager implements AuthorizationManager<Re
                 yield new AuthorizationDecision(true);
             }
             case ROLE_NOT_GRANTED -> new AuthorizationDecision(false);
+            case ROLES_NOT_SEPARATED -> throw new RolesNotSeparatedException();
             case SESSION_NOT_ACTIVE -> throw new AdminSessionNotActiveException();
             case UNAVAILABLE -> throw new AdminSessionUnverifiableException();
         };
+    }
+
+    private static Set<AdminRole> roles(Authentication authentication) {
+        Set<AdminRole> roles = EnumSet.noneOf(AdminRole.class);
+        for (AdminRole role : AdminRole.values()) {
+            if (authentication.getAuthorities().stream().anyMatch(a -> role.authority().equals(a.getAuthority()))) {
+                roles.add(role);
+            }
+        }
+        return roles;
     }
 
     /** The decision's lifetime: the shortest of its own, the step-up window's and the token's. */

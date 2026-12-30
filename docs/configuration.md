@@ -10,15 +10,24 @@ A property such as `identivyr.projection.max-page-size` can be given in an addit
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `IDENTIVYR_BIND_ADDRESS` | `127.0.0.1` | Address of the administration port |
+| `IDENTIVYR_BIND_ADDRESS` | `127.0.0.1` | Address of the administration port. Only an address of this computer; with another the program does not start ([guide](channels.md)) |
 | `IDENTIVYR_CORE_PORT` | `8080` | Its port |
-| `IDENTIVYR_CORE_SECRETS_DIR` | `/run/secrets/identivyr-core` | `identivyr_app_db_password`, `database_certificate.pem` (the only certificate accepted from the database); with ingest, also `identivyr_ingest_keystore_password` and `identivyr_ingest_truststore_password` |
+| `IDENTIVYR_CORE_SECRETS_DIR` | `/run/secrets/identivyr-core` | `identivyr_app_db_password`, `database_certificate.pem` (the only certificate accepted from the database), `identity_provider_ca.pem`; with ingest, also `identivyr_ingest_keystore_password` and `identivyr_ingest_truststore_password` |
+| `IDENTIVYR_VIEWED_OBJECT_KEYS_FILE` | `/run/secrets/identivyr-viewed-objects/viewed_object_keys` | The keys with which the ledger names a viewed account. Not in the directory above. Without it the core does not start; the commands do not need it ([guide](who-looked-at-an-account.md)) |
 | `IDENTIVYR_PLATFORM_DB_HOST`, `IDENTIVYR_PLATFORM_DB_PORT` | `127.0.0.1`, `15432` | Platform database |
-| `IDENTIVYR_ADMIN_OIDC_ISSUER_URI` | `http://localhost:8180/realms/identivyr-admin` | Issuer of the tokens. Plain HTTP on loopback only |
+| `IDENTIVYR_ADMIN_OIDC_ISSUER_URI` | `https://localhost:8180/realms/identivyr-admin` | Issuer of the tokens. HTTPS |
+| `IDENTIVYR_IDENTITY_PROVIDER_CA_FILE` | `identity_provider_ca.pem` in the directory of the program's secrets | The only certificate authority accepted from Keycloak, one certificate ([guide](channels.md#3-keycloak)). Also for the authority |
+| `IDENTIVYR_IDENTITY_PROVIDER_PLAIN_HTTP` | not set | **Takes the protection away:** `loopback` accepts Keycloak over HTTP on this computer. For tests only. Also for the authority |
 | `IDENTIVYR_ADMIN_OIDC_JWK_SET_URI`, `IDENTIVYR_ADMIN_OIDC_USERINFO_URI` | Derived from the issuer | Signing keys; check of a live session |
+| `IDENTIVYR_IDP_EVENTS_SECRETS_DIR`, `IDENTIVYR_IDP_EVENTS_CLIENT_ID`, `IDENTIVYR_IDP_EVENTS_ADMIN_LIFETIME` | [Its guide](administrative-roles.md#4-configuration-of-the-collection) | For the command `idp-events-collect` only |
 | `IDENTIVYR_CONSOLE_DIRECTORY` | None | A production build of the console, served at this port ([guide](hardening.md#5-the-console-in-production-form)) |
 | `IDENTIVYR_METRICS_PORT` | None | Port of the metrics, on 127.0.0.1. Also for the authority ([guide](hardening.md#7-logs-and-metrics)) |
-| `IDENTIVYR_GOVERNANCE_DECLARATIONS` | None | File of the declarations, for the command `governance-evaluate` only |
+| `IDENTIVYR_GOVERNANCE_DECLARATIONS` | None | File of the declarations, for the commands `governance-evaluate`, `owners-report`, `privileged-report` and `workloads-report` |
+| `IDENTIVYR_OWNERS_REPORT` | Standard output | File that the command `owners-report` writes |
+| `IDENTIVYR_PRIVILEGED_REPORT` | Standard output | File that the command `privileged-report` writes |
+| `IDENTIVYR_TRUST_REPORT` | Standard output | File that the command `trust-report` writes |
+| `IDENTIVYR_WORKLOADS_REPORT` | Standard output | File that the command `workloads-report` writes |
+| `IDENTIVYR_CREDENTIALS_REPORT` | Standard output | File that the command `credentials-report` writes |
 | `IDENTIVYR_INGEST_ENABLED` | `false` | Port for the read planes |
 | `IDENTIVYR_INGEST_ADDRESS`, `IDENTIVYR_INGEST_PORT` | `127.0.0.1`, `8443` | Its address |
 | `IDENTIVYR_INGEST_LAB_NETWORK_BIND` | `false` | Allows one private IPv4 address instead of loopback, for a disposable lab |
@@ -37,21 +46,74 @@ A property such as `identivyr.projection.max-page-size` can be given in an addit
 | `observation-publication.retry-pause` | 10 s | 100 ms–10 min |
 | `observation-publication.max-attempts` | 3 | 1–10 |
 | `projection.freshness.default` | 1 day | 1 min–30 days |
-| `projection.freshness.connector-types.<type>` | HR 1 day, Kubernetes 1 h, PostgreSQL 6 h, Active Directory 6 h | 1 min–30 days |
+| `projection.freshness.connector-types.<type>` | HR 1 day, Kubernetes 1 h, PostgreSQL 6 h, Active Directory 6 h, Keycloak 6 h, midPoint 6 h | 1 min–30 days |
 | `projection.freshness.sources.<source>` | None | 1 min–30 days. The most specific wins: source, type, default |
 | `projection.max-page-size` | 500 | 1–1000 |
 | `projection.max-runs-per-source` | 200 | 1–1000 |
 | `identity.authoritative-source`, `identity.laboratory`, `identity.rules` | None | Without them, accounts are classified and never associated with a person |
+| `identity.bounds.max-anchors` | 20,000 | Employees of the authoritative source |
+| `identity.bounds.max-principals` | 100,000 | Accounts, groups and roles, and each subject in the list of a Kubernetes binding |
+| `identity.bounds.max-claims` | 100,000 | Identifiers by which an account names an employee |
+| `identity.bounds.max-objects-scanned`, `.max-relationships-scanned` | 200,000 | Items read by one evaluation: of all the configured sources together, and in an evaluation of the rules of each directory with the people. Only the types used are read. Beyond any of these bounds that evaluation is refused as a whole, with the name of the bound |
+| `identity.bounds.max-result-entries` | 250,000 | Entries of the answer |
 | `identity.api.max-evaluation-time` | 30 s | |
 | `identity.api.max-concurrent-evaluations` | 2 | 1–16 |
 | `identity.api.max-listing-entries` | 5000 | from 1 |
 | `access.api.max-waiting` | 8 | 0–50. Questions about access that wait for their turn, one for each account. 0: refused at once |
 | `access.api.max-wait` | 30 s | 100 ms–1 min |
-| `access.loading.max-items` | 100,000 | 1–1,000,000. The objects and relationships that one question about access or one evaluation of the rules reads, all its sources together. Beyond it a question is refused, and an evaluation [leaves out the largest sources and says so](using-governance-and-remediation.md#a-source-that-exceeds-a-limit) |
+| `access.loading.max-items` | 100,000 | 1–1,000,000. The objects and relationships that one question about access or one evaluation of the rules reads, all its sources together. **A question about Kubernetes counts only the types that its evaluator uses**; the check of what remains after a removal counts everything. Beyond it a question is refused, and an evaluation [leaves out the largest sources and says so](using-governance-and-remediation.md#a-source-that-exceeds-a-limit). A higher value needs [more memory](#large-sources) |
 | `access.loading.max-duration` | 60 s | 1 s–10 min. For one question, and in an evaluation for each source |
-| `identity.bounds.max-objects-scanned`, `identity.bounds.max-relationships-scanned` | 200,000 | from 1. What one correlation reads. In an evaluation of the rules, each directory with the people |
+| `governance.database-servers.max-items` | 100,000 | 1–1,000,000. Of all the PostgreSQL servers in `desiredDatabaseServers` together, which an evaluation loads apart. Beyond it the largest of them are left out, with the limit `database-servers-too-many-items` |
+| `governance.midpoints.max-items` | 300,000 | 1–1,000,000. Of all the midPoints in `midpointGroups` together, which an evaluation loads apart. Beyond it the largest of them are left out, with the limit `midpoints-too-many-items` |
 
-**Commands.** `migrate` applies the migrations with a role of its own (`IDENTIVYR_PLATFORM_DB_URL`, `IDENTIVYR_MIGRATION_SECRETS_DIR`). `verify-ledger` checks the whole ledger. `projection-report`, `identity-report` and `access-report` read the database, answer in JSON and exit. So do the classes `InverseAccessReport` and `DirectoryMembershipReport`. **Write the report to a file,** named in `IDENTIVYR_PROJECTION_REPORT`, `IDENTIVYR_IDENTITY_REPORT`, `IDENTIVYR_ACCESS_REPORT`, `IDENTIVYR_INVERSE_ACCESS_REPORT` or `IDENTIVYR_DIRECTORY_MEMBERSHIP_REPORT`: if the write fails, the exit status is 1, and the file that is left must not be used. On standard output, a full disk or a closed pipe is not noticed: the report can be incomplete although the exit status is 0.
+### Limits on requests
+
+Of the core and of the authority, each in its own configuration, under `identivyr.requests.`. What they mean: [limits on requests](request-limits.md).
+
+| Property | Core | Authority | Limits |
+| --- | --- | --- | --- |
+| `trusted-intermediary` (`IDENTIVYR_TRUSTED_INTERMEDIARY`) | None | None | One address of this computer |
+| `limits.stranger.per-minute`, `.at-once` | 1,200, 200 | 600, 100 | More than 0 to 60,000; 1–10,000 |
+| `limits.probe.per-minute`, `.at-once` | 600, 50 | 600, 50 | The same |
+| `limits.person.per-minute`, `.at-once` | 3,000, 500 | 600, 100 | The same |
+| `limits.not-allowed.per-minute`, `.at-once` | 1, 10 | 1, 10 (not used) | The same |
+| `limits.strangers-at-once` | 50 | 50 | 1–100 |
+| `limits.person-at-once` | 50 | 50 | 1–100 |
+| `limits.returns-at-once` | 8 (not used) | 8 | 1–50 |
+| `limits.connections` | 1,000 | 1,000 | 1–4,096 |
+
+With 200 threads the program starts only if twice `strangers-at-once`, a fifth of it, `returns-at-once` and `person-at-once` are together at most 180 ([why](request-limits.md#1-the-limits)). `strangers-at-once` is also the number of files at the same time, and a fifth of it that of the questions about the state.
+
+`server.forward-headers-strategy` must stay `none`: with another value the program does not start, because anybody could then choose the address they count for.
+
+**Commands.** `migrate` applies the migrations with a role of its own (`IDENTIVYR_PLATFORM_DB_URL`, `IDENTIVYR_MIGRATION_SECRETS_DIR`). `verify-ledger` checks the whole ledger, and with `--identivyr.verify-ledger.positions=FILE` compares it with the positions that the authority keeps. `idp-events-collect` copies into the ledger the changes made in Keycloak ([both](administrative-roles.md#3-check-it-periodically)). `projection-report`, `identity-report` and `access-report` read the database, answer in JSON and exit. So do the classes `InverseAccessReport` and `DirectoryMembershipReport`. [`owners-report`](reports.md#who-answers-for-what) does too, also as text; its options `identivyr.owners-report.format` and `.person` are arguments only. [`privileged-report`](reports.md#who-holds-a-privileged-access) reads the database and answers in JSON or text, with the options `identivyr.privileged-report.format`, `.source` and `.system`. [`credentials-report`](credentials-report.md) does too, with the options `identivyr.credentials-report.format`, `.source` and `.system`, listing credential metadata only. [`workloads-report`](kubernetes-workloads.md) does too, with the options `identivyr.workloads-report.format` and `.source`. [`trust-report`](enterprise-keycloak.md#6-the-trust-report) says whom the observed Keycloak realms trust, with the options `identivyr.trust-report.format` and `.source`. The document goes to standard output, or to the file named by `IDENTIVYR_PROJECTION_REPORT`, `IDENTIVYR_IDENTITY_REPORT`, `IDENTIVYR_ACCESS_REPORT`, `IDENTIVYR_OWNERS_REPORT`, `IDENTIVYR_PRIVILEGED_REPORT`, `IDENTIVYR_TRUST_REPORT`, `IDENTIVYR_CREDENTIALS_REPORT`, `IDENTIVYR_WORKLOADS_REPORT`, `IDENTIVYR_INVERSE_ACCESS_REPORT` or `IDENTIVYR_DIRECTORY_MEMBERSHIP_REPORT`. If it cannot be written whole, because the disk is full or the reader closed the pipe before it took the whole report, the exit status is 1: do not use what was written.
+
+### Memory of the core
+
+**Give the core a heap of at least 512 MiB** (`-Xmx512m`). Without `-Xmx`, Java takes a quarter of the memory of the machine or of the container: 512 MiB need 2 GiB there, and with 1 GiB the heap is only 256 MiB.
+
+```bash
+java -Xmx512m -XX:+ExitOnOutOfMemoryError -jar backend/apps/core-app/target/core-app-0.1.0-SNAPSHOT-exec.jar
+```
+
+With `-XX:+ExitOnOutOfMemoryError` a core that runs out of memory ends with status 3. Without it, it can go on in part: running, but without an answer to any request. Use the option only together with something that starts the core again, such as `--restart on-failure` of Docker. Requests under way at that moment fail, and if the memory is too small for the load, the core starts and ends again and again.
+
+**512 MiB are for the default limits.** With them, two evaluations of the identities and a question about access at the same time were answered. For sources of the Large profile raise the limits and the heap together: [what to set](#large-sources).
+
+This holds for the core as a service, not for its commands ([`governance-evaluate`](#memory-of-governance-evaluate) can need more), the authority or the executor. What was measured, and what was not: [load that was measured](architecture.md#load-that-was-measured).
+
+### Memory of governance-evaluate
+
+`governance-evaluate` is a process of its own: its heap comes on top of that of the core. Set it in its own command.
+
+| What it evaluates | Heap |
+| --- | --- |
+| Complete collections, up to 8 pairs of incompatible groups (G07) and 8 groups entrusted to midPoint (G09) | 512 MiB; 1 GiB if the sources are close to the default limits |
+| Complete collections, more pairs or groups, up to the maximum of 64 and 64 | 1 GiB (`-Xmx1g`) |
+| Memberships that can be read only in part, up to 8 pairs and 8 groups | 1 GiB (`-Xmx1g`) |
+| Memberships that can be read only in part, more pairs or groups | 2 GiB (`-Xmx2g`) |
+
+With too little memory the command ends with status 1 and records nothing: the findings stay as the evaluation before left them. Give it more memory and start it again. Measured on 2026-12-30 with generated data on one machine with four processors: six kinds of source together, 7,500 people, 101,827 objects and more, one run for most sizes. With the most pairs and groups, 512 MiB ran out for complete collections, and 1 GiB for memberships read only in part. Not measured: limits above the defaults, and sources of the Large profile.
 
 ### Removal and verification
 
@@ -107,11 +169,17 @@ The core does not start with a partial or contradictory configuration. The servi
 | Type | Settings, with the prefix `connector.setting.` | Credential file |
 | --- | --- | --- |
 | `hr-csv` | `directory`, absolute | None |
-| `kubernetes` | `api-server`, `ca-file`, `namespaces`; optional `cluster-uid`, `page-size` (100), `max-items` (20,000), `request-timeout` (15 s) | `kubernetes_token` |
+| `kubernetes` | `api-server`, `ca-file`, `namespaces`; optional `cluster-uid`, `page-size` (100), `max-items` (20,000), `request-timeout` (15 s), `workloads` (false; true needs more rights, see [its guide](kubernetes-workloads.md)) | `kubernetes_token` |
 | `postgresql` | `host`, `user`, `ca-file`, `databases`; optional `port` (5432), `schemas`, `system-identifier`, `max-objects` (50,000), `connect-timeout` (10 s), `statement-timeout` (60 s) | `postgresql_client.pem`, `postgresql_client.pk8` |
-| `active-directory` | `host`, `user`, `ca-file`, `base-dns`; optional `port` (636), `domain-sid`, `max-objects` (50,000), `page-size` (200), `member-range` (1000), `max-lookups` (1000), `connect-timeout` (10 s), `timeout` (60 s) | `active_directory_password` |
+| `active-directory` | `host`, `user`, `ca-file`, `base-dns`; optional `port` (636), `domain-sid`, `max-objects` (50,000), `page-size` (200), `member-range` (1000), `max-lookups` (1000), `connect-timeout` (10 s), `timeout` (60 s), `collect-account-dates` (false) | `active_directory_password` |
+| `keycloak` | `server`, `realm`, `client-id`, `ca-file`; optional `read-trusts`, `read-accounts` and `read-clients` (all off by default), `realm-identity`, `page-size` (200), `max-observations` (500,000), `max-requests` (20,000), `request-timeout` (30 s) ([guide](enterprise-keycloak.md)) | `keycloak_client_secret` |
+| `midpoint` | `server`, `user`, `ca-file`, `directory-resource`; optional `instance-identity`, `page-size` (500), `max-observations` (500,000), `max-requests` (20,000), `request-timeout` (60 s) ([guide](midpoint.md)) | `midpoint_password` |
 
-A property that is not in these two tables, or a setting of another connector type, stops the command with exit status 2 before the source or the core is contacted. The message gives the name, never the value. `cluster-uid`, `system-identifier` and `domain-sid` stop the discovery of a source that is not the expected one before its objects are read. They are optional: if one is left out, only the core makes this check, with the `source-identity` of its policy, when it receives the run.
+**Memory of the read plane.** It holds the whole collection until it is delivered. For a Kubernetes source of the Large profile (276,622 objects, 501,387 relationships) give it a heap of 768 MiB (`-Xmx768m`). With 512 MiB it ran out of memory before it delivered anything, and ended with status 1. Its run then stays open at the core, and a new collection of the same source is refused (status 5, `delivery.conflict`) until the core abandons the old run (`observation-ingest.abandon-open-runs-after`, 15 minutes). [Measurements](architecture.md#large-sources).
+
+For a midPoint near `max-observations` (500,000) give it 512 MiB (`-Xmx512m`). Measured on 2026-12-30 with generated midPoints, one run each: with a heap of about 230 MiB, 15,000 people (76,004 objects, 180,503 relationships) were read and published in 148 s. With the same heap, 28,500 people ran out of memory, with status 1. With 512 MiB they were published in 277 s (143,504 objects, 342,503 relationships). At these two sizes what was published was not compared object by object with the midPoint; with 7,500 people it was, without differences. `governance-evaluate` leaves out a midPoint of that size: its default limit, `governance.midpoints.max-items`, is 300,000 objects and relationships together ([what happens then](midpoint.md)).
+
+A property that is not in these two tables, or a setting of another connector type, stops the command with exit status 2 before the source or the core is contacted. The message gives the name, never the value. `cluster-uid`, `system-identifier`, `domain-sid`, `realm-identity` and `instance-identity` stop the discovery of a source that is not the expected one before its objects are read. They are optional: if one is left out, only the core makes this check, with the `source-identity` of its policy, when it receives the run.
 
 | Exit status | Meaning |
 | --- | --- |
@@ -122,6 +190,23 @@ A property that is not in these two tables, or a setting of another connector ty
 | 5 | Delivery failed or refused: no publication is confirmed |
 | 6 | The connector broke its contract: not published |
 | 7 | The core received everything and has not decided yet |
+
+### When a source refuses
+
+| Source | Refusal of the moment, asked again | What the run says if it goes on |
+| --- | --- | --- |
+| `kubernetes` | 429, 5xx, no answer in time, no connection: 3 attempts for each request, after 0.25 and 0.5 s, or after the time that the server asks for in `Retry-After`. If that would pass `discovery.timeout`, the request fails at once | `kubernetes.throttled`, `kubernetes.server-error`, `kubernetes.timeout`, `kubernetes.unreachable` |
+| `postgresql` | No free connection (53300), starting or stopping (57P03), nobody on the port: when a connection is opened | `postgresql.too-many-connections`, `postgresql.starting-or-stopping`, `postgresql.unavailable` |
+| `active-directory` | Busy (51) or unavailable (52): the bind, each read, each page. Nobody on the port: the bind | `active-directory.busy`, `active-directory.service-unavailable`, `active-directory.unavailable` |
+| `keycloak` | 429, 5xx, no answer in time, no connection: 3 attempts for each request, after 1 and 2 s, or after the time in `Retry-After`. Any of them that lasts stops the run | `keycloak.throttled`, `keycloak.server-error`, `keycloak.timeout`, `keycloak.unreachable` |
+| `midpoint` | The same as `keycloak` | `midpoint.throttled`, `midpoint.server-error`, `midpoint.timeout`, `midpoint.unreachable` |
+| `hr-csv` | None: it is a local file, without a limit of requests | |
+
+- **PostgreSQL and Active Directory: at most 4 attempts, after 1, 4 and 9 seconds.** A wait that would pass `discovery.timeout` is not begun. An answer starts the count again; once all attempts are refused, nothing else in that run waits.
+- **Asked once only:** a wrong credential, a denied permission, a server whose certificate is not trusted, another cluster or domain than the expected one. The health check in front of a discovery asks once too, so a wrong password reaches the directory twice for each `discover`: mind the lockout threshold.
+- **Not asked again:** a PostgreSQL connection lost while reading, because its snapshot is gone, and a page of the directory refused after some of its entries. That part fails.
+- **Whatever was not read is `FAILED`, never absent.**
+- If nothing could be read, the run names no source. A core whose policy or binding expects one refuses it (exit status 5). If the policy pins the identity, the core also shows it as in conflict until the source is read again: nothing says that the source has changed. The cause is on the read plane, in the line `the source could not be read`.
 
 ## Approval authority
 
@@ -248,3 +333,19 @@ rules:
     resources: [subjectaccessreviews]
     verbs: [create]
 ```
+
+## Large sources
+
+What to set for sources of the Large profile:
+
+| Setting | Large | Default |
+| --- | --- | --- |
+| Heap of the core | 1.5 GiB (`-Xmx1536m`); 512 MiB if nobody evaluates the identities there | 512 MiB, the least |
+| Heap of the read plane, for this cluster | 768 MiB | – |
+| `identivyr.access.loading.max-items` | 1,000,000 | 100,000 |
+| `identivyr.identity.bounds.max-anchors` | 60,000 | 20,000 |
+| `identivyr.identity.bounds.max-principals`, `.max-claims` | 400,000 | 100,000 |
+| `identivyr.identity.bounds.max-result-entries` | 2,000,000 | 250,000 |
+| `identivyr.identity.bounds.max-objects-scanned`, `.max-relationships-scanned` | 1,000,000 | 200,000 |
+
+Large is the profile of 275,440 objects in one Kubernetes cluster and 50,000 employees; [what was measured](architecture.md#large-sources). These are the values of the measurement, and not the smallest that would do. **A higher limit without the memory is worse than a refusal:** with 1 GiB some requests ended with an error. An evaluation of the identities may take 30 s (`identity.api.max-evaluation-time`), and a question may wait 30 s for its turn (`access.api.max-wait`). With several people asking at Large both are close.

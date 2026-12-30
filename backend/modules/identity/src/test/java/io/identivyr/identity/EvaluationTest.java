@@ -57,7 +57,7 @@ class EvaluationTest {
             return this;
         }
 
-        /** The most objects the session gives in a page, whatever is asked for. */
+        /** The most items the session gives in a page, whatever is asked for. */
         int cap = Integer.MAX_VALUE;
 
         FakeSession objects(String source, List<ObjectState> list) {
@@ -91,6 +91,7 @@ class EvaluationTest {
         public List<ObjectState> objects(String source, Optional<ObjectKey> after, int limit) {
             List<ObjectState> all = objects.getOrDefault(source, List.of());
             List<ObjectState> out = new ArrayList<>();
+            limit = Math.min(limit, cap);
             for (ObjectState o : all) {
                 if (after.isPresent()) {
                     int c = o.type().compareTo(after.get().type());
@@ -108,12 +109,15 @@ class EvaluationTest {
 
         @Override
         public List<RelationshipState> relationships(String source, Optional<RelationshipKey> after, int limit) {
-            List<RelationshipState> all = relationships.getOrDefault(source, List.of());
-            if (after.isPresent()) {
+            // By type, as the projection; within a type in the order in which a test put them, so that a test can shuffle them.
+            if (after.isPresent() && !after.get().fromType().isEmpty()) {
                 return List.of();
             }
+            String from = after.map(RelationshipKey::type).orElse("");
+            List<RelationshipState> all = relationships.getOrDefault(source, List.of()).stream().filter(r -> r.type().compareTo(from) >= 0)
+                    .sorted(Comparator.comparing(RelationshipState::type)).toList();
             if (all.size() > limit) {
-                throw new IllegalStateException("the fake session serves relationships in one page only");
+                throw new IllegalStateException("the fake session serves the relationships of a type in one page only");
             }
             return all;
         }
@@ -151,6 +155,43 @@ class EvaluationTest {
                 .containsExactly("source-not-configured");
         assertThat(r.context().enabledRules()).containsExactly("ad-employee-identifier");
         assertThat(r.authoritativeSource().configured()).isTrue();
+    }
+
+    @Test
+    void onlyWhatIsUsedIsReadAndCounted() {
+        Duration t = Duration.ofMinutes(1);
+        List<ObjectState> tables = new ArrayList<>();
+        for (int i = 0; i < 50; i++) {
+            tables.add(obj("db", "pg.relation", "r" + i, Applicability.CONTEMPORARY));
+        }
+        // Three employees, three users and one role: of the organizational unit and of the tables nothing is read.
+        FakeSession s = lab(3).source("db", "postgresql", true);
+        tables.add(obj("db", "pg.role", "1", Applicability.CONTEMPORARY));
+        s.objects("db", tables);
+        CorrelationResult r = IdentityCorrelation.evaluate(s, bounded(bounds(8, 7, 100, 100, 100, 100, t, 2)));
+        assertThat(r.context().evaluatorVersion()).isEqualTo("identity-correlation/3");
+        assertThat(r.scan().objectsScanned()).isEqualTo(7);
+        assertThat(r.principals()).hasSize(4);
+        assertThatThrownBy(() -> IdentityCorrelation.evaluate(s, bounded(bounds(8, 6, 100, 100, 100, 100, t, 2))))
+                .hasMessageStartingWith("bound:max-objects-scanned");
+    }
+
+    @Test
+    void ofTheRelationshipsOnlyTwoTypesAreReadAndCounted() {
+        String k8s = ReferenceProvenanceTest.K8S;
+        FakeSession s = lab(1).source(k8s, "kubernetes", true).objects(k8s, List.of(obj(k8s, "k8s.binding-subject", "rb:0", Applicability.CONTEMPORARY, "kind", "ServiceAccount")));
+        s.relationships.put(k8s, List.of(
+                ReferenceProvenanceTest.rel("k8s.has-rule", "k8s.role", "r", "k8s.policy-rule", "r:0", Applicability.CONTEMPORARY, true, Applicability.CONTEMPORARY),
+                ReferenceProvenanceTest.rel("k8s.has-subject", "k8s.role-binding", "rb", "k8s.binding-subject", "rb:0", Applicability.CONTEMPORARY, true, Applicability.CONTEMPORARY),
+                ReferenceProvenanceTest.rel("k8s.in-namespace", "k8s.role", "r", "k8s.namespace", "n", Applicability.CONTEMPORARY, true, Applicability.CONTEMPORARY),
+                ReferenceProvenanceTest.rel("k8s.subject-service-account", "k8s.binding-subject", "rb:0", "k8s.service-account", "sa", Applicability.CONTEMPORARY, true,
+                        Applicability.CONTEMPORARY)));
+        CorrelationResult r = IdentityCorrelation.evaluate(s, bounded(bounds(8, 100, 100, 100, 100, 100, Duration.ofMinutes(1), 500)));
+        assertThat(r.scan().relationshipsScanned()).isEqualTo(2);
+        assertThat(r.references()).singleElement().satisfies(x -> {
+            assertThat(x.reference().bindings()).extracting(b -> b.binding().nativeId()).containsExactly("rb");
+            assertThat(x.reference().serviceAccounts()).hasSize(1);
+        });
     }
 
     @Test

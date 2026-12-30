@@ -3,6 +3,7 @@ package io.identivyr.app.core.observation;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import io.identivyr.app.core.api.CoreApiWitness;
 import io.identivyr.app.core.persistence.PlatformTestDatabase;
 import io.identivyr.app.core.security.LocalIssuer;
 import io.identivyr.observation.CanonicalJson;
@@ -37,6 +38,8 @@ import io.identivyr.testsupport.TestServicePki;
 import io.identivyr.testsupport.TestServicePki.Store;
 import io.identivyr.testsupport.TestServicePki.Usage;
 import io.identivyr.testsupport.TestServicePki.Validity;
+import io.identivyr.testsupport.api.ApiDescription;
+import io.identivyr.testsupport.api.ShowsApi;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -98,6 +101,11 @@ import tools.jackson.databind.json.JsonMapper;
  * <p>Each test uses its own source system (one connector instance each), so tests do not share
  * runs or published objects.
  */
+@ShowsApi(value = {"PUT /service/v1/observation-runs/{run}",
+        "PUT /service/v1/observation-runs/{run}/batches/{sequence}",
+        "PUT /service/v1/observation-runs/{run}/completion"},
+        also = {"PUT /service/v1/observation-runs/* 4*", "PUT /service/v1/observation-runs/* 503"},
+        except = "PUT /service/v1/observation-runs/{run}/*403")
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @ExtendWith(OutputCaptureExtension.class)
 class ObservationIngestIT {
@@ -654,7 +662,9 @@ class ObservationIngestIT {
         for (Store certificate : List.of(PKI.issue("spiffe://identivyr.lab/read-plane/rogue", Usage.CLIENT),
                 PKI.issue(null, Usage.CLIENT), PKI.issue("spiffe://identivyr.lab/read-plane/default/extra", Usage.CLIENT))) {
             RunId run = RunId.random();
-            assertResponse(put(certificate, RUNS + "/" + run, json(start(run, "hr-auth"))), 401, "");
+            for (String path : List.of(RUNS + "/" + run, RUNS + "/" + run + "/batches/0", RUNS + "/" + run + "/completion")) {
+                assertResponse(put(certificate, path, json(start(run, "hr-auth"))), 401, "");
+            }
         }
         assertThat(sql("SELECT count(*) FROM identivyr.observation_run WHERE source_system = 'hr-auth'")).isEqualTo("0");
     }
@@ -682,7 +692,7 @@ class ObservationIngestIT {
     @DisplayName("SR-015: deny by default on the ingest port: admin API, actuator and other methods are refused")
     void ingestPortDeniesEverythingElse() throws Exception {
         String token = ISSUER.adminToken();
-        for (String path : List.of("/api/v1/admin/session", "/actuator/health", RUNS + "/" + RunId.random())) {
+        for (String path : List.of("/api/v1/admin/session", "/api/v1/sign-in", "/actuator/health", RUNS + "/" + RunId.random())) {
             var response = http(client(CLIENT), HttpRequest.newBuilder(ingest(path)).header("Authorization", "Bearer " + token).GET());
             assertThat(response.statusCode()).as(path).isEqualTo(403);
         }
@@ -732,6 +742,57 @@ class ObservationIngestIT {
         // Version 1 (M1.1) is no longer accepted: it has no boundary to authorize.
         assertResponse(put(CLIENT, path, start.replace("\"format\":2", "\"format\":1")), 422, "{\"error\":\"contract-violation\"}");
         assertThat(sql("SELECT count(*) FROM identivyr.observation_run WHERE source_system = '" + source + "'")).isEqualTo("0");
+
+        String batch = json(batch(run, 0, List.of(employee(source, "E1", "Ada Example")), List.of()));
+        String completion = json(completion(run, 1, 1, 0, CoverageStatus.COMPLETE, 0));
+        for (var later : Map.of(path + "/batches/0", batch, path + "/completion", completion).entrySet()) {
+            String at = later.getKey();
+            String body = later.getValue();
+            assertResponse(put(CLIENT, at, " ".repeat(MAX_REQUEST_BYTES + 1)), 413, "{\"error\":\"too-large\"}");
+            assertResponse(send(CLIENT, at, BodyPublishers.ofInputStream(() -> stream(body)), "application/json", Map.of()),
+                    411, "{\"error\":\"length-required\"}");
+            assertResponse(send(CLIENT, at, BodyPublishers.ofString(body), "text/plain", Map.of()), 415, "{\"error\":\"json-required\"}");
+            assertResponse(put(CLIENT, at, "{"), 400, "{\"error\":\"malformed-json\"}");
+            assertResponse(put(CLIENT, at.replace(run.toString(), RunId.random().toString()), body), 400, "{\"error\":\"path-mismatch\"}");
+            assertResponse(put(CLIENT, at, "{\"format\":2}"), 422, "{\"error\":\"contract-violation\"}");
+            assertResponse(put(CLIENT, at, body), 404, "{\"error\":\"unknown-run\"}");
+        }
+    }
+
+    @Test
+    @DisplayName("NFR-018: a delivery is taken only with the fields that the description permits, in both directions")
+    void onlyTheDescribedFields() throws Exception {
+        ApiDescription api = ApiDescription.read(CoreApiWitness.FILE);
+        RunId run = RunId.random();
+        String source = "hr-not-of-this-client";
+        String path = RUNS + "/" + run;
+        Cursor cursor = new Cursor("x");
+        RunCompletion failed = completion(run, 1, 1, 1, CoverageStatus.PARTIAL, 1);
+        for (String[] r : new String[][] {{"", json(start(run, source, DiscoveryMode.INCREMENTAL, Optional.of(cursor), List.of(EMPLOYEE, REPORTS_TO)))},
+            {"/batches/{sequence}", json(batch(run, 0, List.of(employee(source, "E1", "Ada Example", Set.of(Uncertainty.values()[0]))),
+                    List.of(reportsTo(source, "E1", "E2"))))}, {"/completion", json(failed)}}) {
+            for (var variant : api.variants("PUT " + RUNS + "/{run}" + r[0], r[1]).entrySet()) {
+                HttpResponse<String> answer = put(CLIENT, path + r[0].replace("{sequence}", "0"), variant.getKey());
+                assertThat(answer.statusCode()).as(answer.body()).isIn(403, 404, 422);
+                assertThat(answer.statusCode() != 422).as(variant.getKey()).isEqualTo(variant.getValue());
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("Without the database nothing is taken: every delivery is answered 503, to be sent again")
+    void withoutTheDatabaseNothingIsTaken() throws Exception {
+        RunId run = RunId.random();
+        String path = RUNS + "/" + run;
+        DB.superuser("ALTER TABLE identivyr.observation_run RENAME TO hidden");
+        try {
+            for (var delivery : Map.of(path, json(start(run, "hr-limits")), path + "/batches/0", json(batch(run, 0, List.of(employee("hr-limits", "E1", "Ada Example")), List.of())),
+                    path + "/completion", json(completion(run, 1, 1, 0, CoverageStatus.COMPLETE, 0))).entrySet()) {
+                assertThat(put(CLIENT, delivery.getKey(), delivery.getValue()).statusCode()).as(delivery.getKey()).isEqualTo(503);
+            }
+        } finally {
+            DB.superuser("ALTER TABLE identivyr.hidden RENAME TO observation_run");
+        }
     }
 
     @Test

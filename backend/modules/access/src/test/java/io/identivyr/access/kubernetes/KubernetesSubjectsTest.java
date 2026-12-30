@@ -201,8 +201,8 @@ class KubernetesSubjectsTest {
     @DisplayName("A derivation counts for twenty steps more than the subject and the rule it was found with")
     void weight() {
         RbacWorld w = world(bound("b", "User", null, "ann"));
-        // Two evaluations, the first with the coverage; one step for the subject that nobody observed, three for ann, the role and the rule.
-        int least = 2 * 50 + w.facts().entries().size() / 2 + 1 + 3 + 20;
+        // Two evaluations, the first with the coverage; three for ann, the role and the rule.
+        int least = 2 * 50 + w.facts().entries().size() / 2 + 3 + 20;
         assertThat(whoCan(w, READ, least).confirmed()).hasSize(1);
         assertThat(whoCan(w, READ, least - 1).notEvaluated()).containsExactly(user("ann"));
     }

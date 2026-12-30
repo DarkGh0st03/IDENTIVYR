@@ -6,12 +6,14 @@ import io.identivyr.access.EvaluationProvenance;
 import io.identivyr.access.Reason;
 import io.identivyr.governance.Assessment.Outcome;
 import io.identivyr.governance.Declarations.ApprovedBinding;
+import io.identivyr.governance.Declarations.BindingName;
 import io.identivyr.governance.Declarations.GroupName;
 import io.identivyr.governance.Facts.Account;
 import io.identivyr.governance.Facts.Binding;
 import io.identivyr.governance.Facts.Coverage;
 import io.identivyr.governance.Facts.Group;
 import io.identivyr.governance.Facts.Link;
+import io.identivyr.governance.Facts.LoginRole;
 import io.identivyr.governance.Facts.NonHuman;
 import io.identivyr.governance.Facts.Person;
 import io.identivyr.governance.Facts.Subject;
@@ -20,6 +22,7 @@ import io.identivyr.governance.Finding.BindingProblem;
 import io.identivyr.governance.Finding.Detail;
 import io.identivyr.governance.Finding.Evidence;
 import io.identivyr.governance.Finding.OwnerProblem;
+import io.identivyr.governance.Finding.PersonProblem;
 import io.identivyr.governance.Observed.Age;
 import io.identivyr.governance.Observed.Standing;
 import java.util.ArrayList;
@@ -36,9 +39,10 @@ import java.util.SortedSet;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
- * The rules G01 to G05 (ADR-051 §4) as one pure function of the declarations and the facts.
+ * The rules G01 to G09 (ADR-051 §4) as one pure function of the declarations and the facts.
  *
  * <p>Every rule goes through the same gate: an object that is not observed now is never judged. What cannot be
  * judged is counted by G05, per control and source, together with the coverage the control depends on, so that a
@@ -59,18 +63,47 @@ public final class GovernanceRules {
     /** Why nothing is said about the objects of a rule that the declarations disable: no answer, so nothing closes. */
     public static final String DISABLED = "rule-disabled";
 
-    private final Declarations declared;
-    private final Facts facts;
-    private final Optional<Memberships> memberships;
-    private final Map<EntityRef, Person> people = new HashMap<>();
+    /** Why a finding about a missing binding ends although the binding never came back: nobody approves it any more. */
+    public static final String WITHDRAWN = "approval-withdrawn";
+
+    /** Why a finding about two incompatible groups ends although nobody left either: the pair is no longer declared. */
+    public static final String PAIR_WITHDRAWN = "pair-withdrawn";
+
+    /** Why a finding of G09 ends although nothing changed: the group is no longer entrusted to a midPoint. */
+    public static final String ENTRUSTMENT_WITHDRAWN = "entrustment-withdrawn";
+
+    /** The approval of a RoleBinding or of a ClusterRoleBinding, as an object: it is what a finding about a missing one is about. */
+    static final String APPROVED_ROLE_BINDING = "governance.approved-role-binding";
+    static final String APPROVED_CLUSTER_ROLE_BINDING = "governance.approved-cluster-role-binding";
+
+    /** The approvals of G08, as objects, and that of a member of a group whose members are all listed. */
+    static final String APPROVED_MEMBERSHIP = "governance.approved-database-membership";
+    static final String APPROVED_GRANT = "governance.approved-database-grant";
+    static final String APPROVED_MEMBER = "governance.approved-member";
+
+    /** A finding that an earlier evaluation left open. */
+    public record OpenFinding(FindingKey key, EntityRef object) {
+    }
+
+    /** What the membership of a person's account rests on. */
+    static final Set<String> MEMBERSHIP = Set.of(Declarations.GROUP, Declarations.USER, "ad.member-of", "ad.primary-group");
+
+    final Declarations declared;
+    final Facts facts;
+    final Optional<Memberships> memberships;
+    final Map<EntityRef, Person> people = new HashMap<>();
+    private final boolean somebodyInHr;
     private final List<Assessment> assessments = new ArrayList<>();
     private final List<Finding> findings = new ArrayList<>();
+    /** Of the rules before the one that asks first. */
+    private Set<FindingKey> violations;
 
     private GovernanceRules(Declarations declared, Facts facts, Optional<Memberships> memberships) {
         this.declared = declared;
         this.facts = facts;
         this.memberships = memberships;
         facts.people().forEach(p -> people.put(p.ref(), p));
+        somebodyInHr = facts.people().stream().anyMatch(p -> p.observed().current());
     }
 
     /**
@@ -88,6 +121,85 @@ public final class GovernanceRules {
         return new EntityRef(source, "governance.control", rule.name());
     }
 
+    /** The object of a finding about an approved binding that is not there; {@code namespace} is empty for a ClusterRoleBinding. */
+    public static EntityRef approval(String source, String namespace, String name) {
+        return namespace.isEmpty() ? new EntityRef(source, APPROVED_CLUSTER_ROLE_BINDING, name)
+                : new EntityRef(source, APPROVED_ROLE_BINDING, namespace + "/" + name);
+    }
+
+    /** The object of a finding about an approved membership of a PostgreSQL role that is not there, or not whole. */
+    public static EntityRef approvedMembership(String source, String role, String member) {
+        return new EntityRef(source, APPROVED_MEMBERSHIP, quoted(role) + " to " + quoted(member));
+    }
+
+    /** The object of a finding about approved privileges that are not there, or not all; {@code grantee} is empty for PUBLIC. */
+    public static EntityRef approvedGrant(String source, DatabaseFacts.ObjectName on, String grantee) {
+        String name = Stream.of(on.database(), on.schema(), on.name()).filter(s -> !s.isEmpty()).map(GovernanceRules::quoted)
+                .collect(Collectors.joining("."));
+        return new EntityRef(source, APPROVED_GRANT, on.kind().name().toLowerCase(Locale.ROOT) + " " + name + " to "
+                + (grantee.isEmpty() ? "public" : quoted(grantee)));
+    }
+
+    /** As PostgreSQL writes a name: it can hold any character, and two names never give one text. */
+    private static String quoted(String name) {
+        return "\"" + name.replace("\"", "\"\"") + "\"";
+    }
+
+    /** The object of a finding about an approved member that is not in its group. */
+    public static EntityRef approvedMember(String source, String group, String type, String id) {
+        return new EntityRef(source, APPROVED_MEMBER, group + "/" + type + "/" + id);
+    }
+
+    /**
+     * Adds what only the open findings show: an approval, or a pair of incompatible groups, that a finding is about and that the
+     * declarations no longer contain. Withdrawing it is a decision; without this, nothing would ever look at the finding again.
+     * A rule that is disabled, a cluster, a server or a group that is no longer listed in full, or a document without the pairs is not an answer: then nothing
+     * is added.
+     */
+    public static Evaluation withWithdrawn(Declarations declared, Evaluation evaluation, Collection<OpenFinding> open) {
+        Set<FindingKey> judged = evaluation.assessments().stream().map(Assessment::key).collect(Collectors.toSet());
+        List<Assessment> assessments = new ArrayList<>(evaluation.assessments());
+        for (OpenFinding f : open) {
+            boolean approval = f.key().rule() == Rule.G03
+                    && Set.of(APPROVED_ROLE_BINDING, APPROVED_CLUSTER_ROLE_BINDING).contains(f.object().type());
+            if (approval && declared.enabled(Rule.G03) && declared.desiredClusters().contains(f.object().source()) && judged.add(f.key())) {
+                assessments.add(withdrawn(f, WITHDRAWN));
+            }
+            boolean ofServer = f.key().rule() == Rule.G08 && Set.of(APPROVED_MEMBERSHIP, APPROVED_GRANT).contains(f.object().type());
+            if (ofServer && declared.enabled(Rule.G08) && declared.desiredDatabaseServers().contains(f.object().source()) && judged.add(f.key())) {
+                assessments.add(withdrawn(f, WITHDRAWN));
+            }
+            boolean member = f.key().rule() == Rule.G04 && f.object().type().equals(APPROVED_MEMBER);
+            if (member && declared.enabled(Rule.G04) && declared.complete(new GroupName(f.object().source(), groupOf(f.object())))
+                    && judged.add(f.key())) {
+                assessments.add(withdrawn(f, WITHDRAWN));
+            }
+            if (f.key().rule() == Rule.G07 && declared.enabled(Rule.G07) && declared.pairWithdrawn(f)) {
+                // A pair that is declared is judged for everybody, and one that is not for nobody.
+                assessments.add(withdrawn(f, PAIR_WITHDRAWN));
+            }
+            if (f.key().rule() == Rule.G09 && declared.enabled(Rule.G09) && declared.entrustmentWithdrawn(f) && judged.add(f.key())) {
+                assessments.add(withdrawn(f, ENTRUSTMENT_WITHDRAWN));
+            }
+        }
+        if (assessments.size() == evaluation.assessments().size()) {
+            return evaluation;
+        }
+        assessments.sort(Comparator.comparing(Assessment::key));
+        return new Evaluation(evaluation.evaluatedAt(), evaluation.rulesVersion(), evaluation.declarationsId(),
+                evaluation.declarationsVersion(), evaluation.declarationsDigest(), evaluation.projectionConfigurationDigest(),
+                evaluation.epochs(), evaluation.findings(), assessments);
+    }
+
+    /** The declared name of the group in the identifier of {@link #approvedMember}: it has no slash. */
+    private static String groupOf(EntityRef approval) {
+        return approval.nativeId().substring(0, Math.max(0, approval.nativeId().indexOf('/')));
+    }
+
+    private static Assessment withdrawn(OpenFinding f, String why) {
+        return new Assessment(f.key(), f.key().rule(), f.object(), Optional.empty(), Outcome.ABSENT, Set.of(Reason.of(why)), List.of(), List.of());
+    }
+
     private Evaluation evaluate() {
         checkPerimeter();
         if (declared.enabled(Rule.G01)) {
@@ -95,12 +207,30 @@ public final class GovernanceRules {
         }
         if (declared.enabled(Rule.G02)) {
             facts.nonHumans().forEach(this::responsiblePerson);
+            facts.loginRoles().forEach(this::answeredRole);
         }
         if (declared.enabled(Rule.G03)) {
             facts.bindings().forEach(this::approvedBinding);
+            approvals();
         }
         if (declared.enabled(Rule.G04)) {
             declared.privilegedGroups().keySet().forEach(this::privilegedGroup);
+        }
+        if (declared.enabled(Rule.G06)) {
+            new AccountsWithoutPerson(this).judge();
+        }
+        if (declared.enabled(Rule.G07)) {
+            new IncompatibleMemberships(this).judge();
+        }
+        if (declared.enabled(Rule.G08)) {
+            new DatabasePrivileges(this).judge();
+        }
+        if (declared.enabled(Rule.G09)) {
+            // After the rules whose findings already say the same.
+            new EntrustedGroups(this).judge();
+        }
+        if (declared.enabled(Rule.G10)) {
+            new CredentialRules(this).judge();
         }
         controls();
         assessments.sort(Comparator.comparing(Assessment::key));
@@ -115,7 +245,18 @@ public final class GovernanceRules {
         facts.people().forEach(x -> expect(x.ref(), Set.of(declared.people()), Declarations.PERSON));
         facts.accounts().forEach(x -> expect(x.ref(), directories, Declarations.USER));
         facts.groups().forEach(x -> expect(x.ref(), directories, Declarations.GROUP));
-        facts.bindings().forEach(x -> expect(x.ref(), clusters, Declarations.ROLE_BINDING));
+        facts.bindings().forEach(x -> {
+            if (x.ref().type().equals(Declarations.CLUSTER_ROLE_BINDING)) {
+                expect(x.ref(), declared.desiredClusters(), Declarations.CLUSTER_ROLE_BINDING);
+            } else {
+                expect(x.ref(), clusters, Declarations.ROLE_BINDING);
+            }
+        });
+        facts.loginRoles().forEach(x -> expect(x.ref(), declared.databaseServers(), Declarations.DATABASE_ROLE));
+        if (!declared.desiredDatabaseServers().containsAll(facts.databases().sources())
+                || !declared.midpoints().containsAll(facts.midpoints().sources())) {
+            throw new IllegalArgumentException("a fact is outside the declared perimeter");
+        }
         facts.nonHumans().forEach(x -> {
             if (clusters.contains(x.ref().source())) {
                 expect(x.ref(), clusters, Declarations.SERVICE_ACCOUNT);
@@ -172,7 +313,7 @@ public final class GovernanceRules {
         }
     }
 
-    private static Evidence employment(String role, Person p) {
+    static Evidence employment(String role, Person p) {
         return Evidence.of(role, p.ref(), p.observed(), Map.of("employment", p.employment().name().toLowerCase(Locale.ROOT)));
     }
 
@@ -187,8 +328,72 @@ public final class GovernanceRules {
             s.notApplicable("no-owner-required");
             return;
         }
-        Evidence own = Evidence.of("non-human", n.ref(), n.observed(), Map.of());
-        EntityRef owner = declared.owner(n.ref(), n.namespace(), n.name());
+        owned(s, Evidence.of("non-human", n.ref(), n.observed(), Map.of()), declared.owner(n.ref(), n.namespace(), n.name()));
+    }
+
+    /**
+     * A PostgreSQL role is a person's only if the declarations say so: no observation does. Both answers without an owner
+     * are compliant and not "not applicable", which would leave a finding open after what it reported was corrected.
+     */
+    private void answeredRole(LoginRole r) {
+        Case s = new Case(Rule.G02, r.ref(), null);
+        if (!present(s, r.ref(), r.observed())) {
+            return;
+        }
+        Evidence own = Evidence.of("role", r.ref(), r.observed(), Map.of("can_login", Boolean.toString(r.canLogin())));
+        if (!r.canLogin()) {
+            s.compliant("login-not-allowed", List.of(own));
+        } else if (declared.personal(r.ref(), r.name())) {
+            declared.personOf(r.ref(), r.name()).ifPresentOrElse(p -> personalRole(s, own, p),
+                    () -> s.compliant("declared-personal", List.of(own)));
+        } else {
+            owned(s, own, declared.owner(r.ref(), "", r.name()));
+        }
+    }
+
+    /**
+     * A role that is declared to be this person's. That somebody left, or is not there, is said only after a complete reading of
+     * the HR data that still has somebody: an empty delivery must not accuse everybody.
+     */
+    private void personalRole(Case s, Evidence own, EntityRef person) {
+        Person p = people.get(person);
+        if (p != null && p.observed().standing() != Standing.NOT_OBSERVED) {
+            if (!p.observed().current()) {
+                s.notEvaluable("person-not-current");
+                return;
+            }
+            if (p.employment() == Facts.Employment.UNRECOGNIZED) {
+                s.notEvaluable("employment-status-not-recognized");
+                return;
+            }
+            if (p.employment() != Facts.Employment.TERMINATED) {
+                s.compliant("declared-person-employed", List.of(own, employment("declared-person", p)));
+                return;
+            }
+        }
+        if (!clean(person.source(), Declarations.PERSON)) {
+            s.notEvaluable("people-not-completely-read");
+            return;
+        }
+        if (!somebodyInHr) {
+            s.notEvaluable("no-person-in-hr");
+            return;
+        }
+        List<Evidence> evidence = new ArrayList<>(List.of(own));
+        PersonProblem problem = PersonProblem.UNKNOWN_PERSON;
+        if (p != null) {
+            evidence.add(employment("declared-person", p));
+            problem = p.observed().current() ? PersonProblem.PERSON_TERMINATED : PersonProblem.PERSON_NO_LONGER_IN_HR;
+        }
+        // HR drops the record of who left after a while: that does not make the open login less serious. It is in the
+        // condition too, or an exception given to a missing record would cover somebody who left.
+        boolean left = p != null && p.employment() == Facts.Employment.TERMINATED;
+        s.violation(left ? Severity.HIGH : Severity.MEDIUM,
+                new Finding.PersonalRoleWithoutPerson(problem, person), List.of(problem, person.nativeId(), left), evidence, Set.of(),
+                coverage(Map.of(s.object().source(), Set.of(s.object().type()), person.source(), Set.of(Declarations.PERSON))));
+    }
+
+    private void owned(Case s, Evidence own, EntityRef owner) {
         if (owner == null) {
             s.violation(Severity.MEDIUM, new Finding.NoValidOwner(OwnerProblem.NOT_DECLARED, Optional.empty()),
                     List.of(OwnerProblem.NOT_DECLARED), List.of(own), Set.of());
@@ -257,7 +462,78 @@ public final class GovernanceRules {
                 new Finding.BindingDivergence(problem, judged, Optional.ofNullable(approved)), condition, evidence, qualifications);
     }
 
-    private static boolean holds(Observed link) {
+    /** Whether every approved binding of the listed clusters is there. What it says was judged by {@link #approvedBinding}. */
+    private void approvals() {
+        if (declared.desiredClusters().isEmpty()) {
+            return;
+        }
+        Map<EntityRef, Assessment> judged = new HashMap<>();
+        assessments.stream().filter(a -> a.rule() == Rule.G03).forEach(a -> judged.put(a.object(), a));
+        Map<EntityRef, List<Binding>> named = new HashMap<>();
+        List<Binding> nameless = new ArrayList<>();
+        for (Binding b : facts.bindings()) {
+            boolean wide = b.ref().type().equals(Declarations.CLUSTER_ROLE_BINDING);
+            if (!b.name().isEmpty() && b.namespace().isEmpty() == wide) {
+                named.computeIfAbsent(approval(b.ref().source(), b.namespace(), b.name()), k -> new ArrayList<>()).add(b);
+            } else if (b.observed().standing() != Standing.NOT_OBSERVED) {
+                nameless.add(b);
+            }
+        }
+        declared.approvals().forEach((name, approved) -> {
+            if (declared.desiredClusters().contains(name.source())) {
+                approval(name, approved, named.getOrDefault(approval(name.source(), name.namespace(), name.name()), List.of()), nameless, judged);
+            }
+        });
+    }
+
+    private void approval(BindingName name, ApprovedBinding approved, List<Binding> named, List<Binding> nameless,
+            Map<EntityRef, Assessment> judged) {
+        boolean wide = name.namespace().isEmpty();
+        String type = wide ? Declarations.CLUSTER_ROLE_BINDING : Declarations.ROLE_BINDING;
+        String partition = wide ? "cluster" : "namespace:" + name.namespace();
+        List<Coverage> reading = facts.coverage().stream().filter(c -> c.source().equals(name.source())
+                && c.partition().equals(partition) && c.type().equals(type)).toList();
+        Case s = new Case(Rule.G03, approval(name.source(), name.namespace(), name.name()), null, reading);
+        List<Binding> there = named.stream().filter(b -> b.observed().standing() != Standing.NOT_OBSERVED).toList();
+        if (!there.isEmpty()) {
+            List<Assessment> said = there.stream().map(b -> judged.get(b.ref())).toList();
+            if (said.stream().allMatch(a -> a.outcome() == Outcome.COMPLIANT)) {
+                s.compliant("as-approved", said.stream().flatMap(a -> a.evidence().stream()).toList());
+            } else if (said.stream().anyMatch(a -> a.outcome() == Outcome.VIOLATION)) {
+                // The finding about the binding says it. This one opens nothing, and an open one waits for what was approved.
+                s.notApplicable("judged-as-observed");
+            } else {
+                s.notEvaluable(said.stream().flatMap(a -> a.reasons().stream()).collect(Collectors.toSet()));
+            }
+            return;
+        }
+        if (nameless.stream().anyMatch(b -> b.ref().source().equals(name.source()) && b.ref().type().equals(type)
+                && (b.observed().partition() == null || b.observed().partition().equals(partition)))) {
+            // It could be the one that is looked for.
+            s.notEvaluable("binding-name-not-observed");
+            return;
+        }
+        if (reading.isEmpty()) {
+            s.notEvaluable(Set.of(new Reason("coverage-not-reported", name.source() + "/" + partition + "/" + type)));
+            return;
+        }
+        if (!reading.stream().allMatch(Coverage::clean)) {
+            Set<Reason> why = new TreeSet<>(Set.of(Reason.of("absence-not-established")));
+            reading.forEach(c -> {
+                why.addAll(c.blocking());
+                why.addAll(c.qualifying());
+            });
+            s.notEvaluable(why);
+            return;
+        }
+        List<Object> condition = new ArrayList<>(List.of("MISSING", approved.roleRef().kind(), approved.roleRef().name()));
+        approved.subjects().forEach(x -> condition.addAll(List.of(x.kind(), x.namespace(), x.name())));
+        List<Evidence> seen = named.stream().max(Comparator.comparing((Binding b) -> b.observed().since()).thenComparing(Binding::ref, Facts.REF))
+                .map(b -> Evidence.of("last-seen", b.ref(), b.observed(), Map.of())).stream().toList();
+        s.violation(Severity.LOW, new Finding.ApprovedBindingMissing(type, name.namespace(), name.name(), approved), condition, seen, Set.of());
+    }
+
+    static boolean holds(Observed link) {
         // Fresh and with its reservations named: an unexplained doubt is a doubt.
         return link.current() || link.standing() == Standing.QUALIFIED && link.age() == Age.FRESH && !link.reasons().isEmpty()
                 && ONE_LIST.containsAll(link.reasons().stream().map(Reason::code).toList());
@@ -265,7 +541,7 @@ public final class GovernanceRules {
 
     // --- G04 ------------------------------------------------------------------------------------------
 
-    private record Principal(EntityRef ref, String name, Observed observed) {
+    record Principal(EntityRef ref, String name, Observed observed) {
     }
 
     private void privilegedGroup(GroupName name) {
@@ -276,9 +552,7 @@ public final class GovernanceRules {
             new Case(Rule.G04, new EntityRef(name.source(), "governance.privileged-group", name.name()), null)
                     .notEvaluable("privileged-group-not-current");
         }
-        SortedMap<EntityRef, Principal> principals = new TreeMap<>(Facts.REF);
-        facts.nonHumans().forEach(n -> principals.put(n.ref(), new Principal(n.ref(), n.name(), n.observed())));
-        facts.accounts().forEach(a -> principals.put(a.ref(), new Principal(a.ref(), a.name(), a.observed())));
+        SortedMap<EntityRef, Principal> principals = principals();
         for (Group g : named) {
             Set<EntityRef> unseen = unseen(g, principals);
             unseen.forEach(m -> new Case(Rule.G04, m, g.ref()).notEvaluable("member-not-observed"));
@@ -288,13 +562,23 @@ public final class GovernanceRules {
                 }
             }
         }
+        if (declared.complete(name)) {
+            new ApprovedMembers(this).judge(name, named, principals);
+        }
+    }
+
+    SortedMap<EntityRef, Principal> principals() {
+        SortedMap<EntityRef, Principal> principals = new TreeMap<>(Facts.REF);
+        facts.nonHumans().forEach(n -> principals.put(n.ref(), new Principal(n.ref(), n.name(), n.observed())));
+        facts.accounts().forEach(a -> principals.put(a.ref(), new Principal(a.ref(), a.name(), a.observed())));
+        return principals;
     }
 
     /**
      * The members that the group names and that nobody observed, outside the subtrees read or of a type that is not
      * read. No question is ever asked about them, and an account that left the subtree is not absent from the group.
      */
-    private Set<EntityRef> unseen(Group g, Map<EntityRef, Principal> principals) {
+    Set<EntityRef> unseen(Group g, Map<EntityRef, Principal> principals) {
         Set<EntityRef> out = new TreeSet<>(Facts.REF);
         if (memberships.isEmpty() || !g.observed().current()) {
             return out;
@@ -329,17 +613,7 @@ public final class GovernanceRules {
             s.notEvaluable("no-membership-evaluator");
             return;
         }
-        AccessResult answer = memberships.get().membership(p.ref(), g.ref());
-        if (!answer.query().subject().ref().equals(p.ref()) || !answer.query().resource().ref().equals(g.ref())
-                || !answer.query().action().equals(Memberships.MEMBER) || answer.layer() != AccessResult.Layer.L1) {
-            throw new IllegalArgumentException("the membership evaluator answered another question");
-        }
-        // An older answer may be definitive and no longer true: it would close a finding that is still there.
-        EvaluationProvenance from = answer.provenance();
-        if (!from.evaluatedAt().equals(facts.evaluatedAt()) || !from.configurationDigest().equals(facts.projectionConfigurationDigest())
-                || !facts.epochs().entrySet().containsAll(from.epochs().entrySet())) {
-            throw new IllegalArgumentException("the membership evaluator answered from another evaluation");
-        }
+        AccessResult answer = membership(p.ref(), g.ref());
         if (!answer.definitive()) {
             Set<Reason> why = new TreeSet<>(answer.reasons());
             why.add(Reason.of("membership-not-established"));
@@ -350,6 +624,30 @@ public final class GovernanceRules {
             s.violation(Severity.HIGH, new Finding.MemberNotAdmitted(g.ref(), answer), List.of(g.ref().nativeId()),
                     evidence, Set.of());
         }
+    }
+
+    /** The answer of the evaluator, checked: to this question, and from this evaluation. */
+    AccessResult membership(EntityRef principal, EntityRef group) {
+        AccessResult answer = memberships.orElseThrow().membership(principal, group);
+        if (!answer.query().subject().ref().equals(principal) || !answer.query().resource().ref().equals(group)
+                || !answer.query().action().equals(Memberships.MEMBER) || answer.layer() != AccessResult.Layer.L1) {
+            throw new IllegalArgumentException("the membership evaluator answered another question");
+        }
+        // An older answer may be definitive and no longer true: it would close a finding that is still there.
+        EvaluationProvenance from = answer.provenance();
+        if (!from.evaluatedAt().equals(facts.evaluatedAt()) || !from.configurationDigest().equals(facts.projectionConfigurationDigest())
+                || !facts.epochs().entrySet().containsAll(from.epochs().entrySet())) {
+            throw new IllegalArgumentException("the membership evaluator answered from another evaluation");
+        }
+        return answer;
+    }
+
+    /** Whether this rule already has a finding about these objects. */
+    boolean violated(Rule rule, EntityRef object, EntityRef related) {
+        if (violations == null) {
+            violations = assessments.stream().filter(a -> a.outcome() == Outcome.VIOLATION).map(Assessment::key).collect(Collectors.toSet());
+        }
+        return violations.contains(FindingKey.of(rule, object, related));
     }
 
     // --- G05 ------------------------------------------------------------------------------------------
@@ -364,36 +662,77 @@ public final class GovernanceRules {
         }
         for (String c : declared.clusters()) {
             control(Rule.G02, c, Declarations.SERVICE_ACCOUNT);
-            control(Rule.G03, c, Declarations.ROLE_BINDING, "k8s.binding-subject", "k8s.has-subject");
+            List<String> bindings = List.of(Declarations.ROLE_BINDING, "k8s.binding-subject", "k8s.has-subject");
+            List<String> wide = List.of(Declarations.CLUSTER_ROLE_BINDING, "k8s.binding-subject", "k8s.has-subject");
+            control(Rule.G03, c, declared.desiredClusters().contains(c) ? List.of(bindings, wide) : List.of(bindings));
+        }
+        for (String s : declared.databaseServers()) {
+            control(Rule.G02, s, Declarations.DATABASE_ROLE);
+        }
+        for (String s : declared.desiredDatabaseServers()) {
+            control(Rule.G08, s, DatabasePrivileges.READ);
         }
         if (!declared.directories().isEmpty()) {
             control(Rule.G01, declared.people(), Declarations.PERSON);
         }
         control(Rule.G02, declared.people(), Declarations.PERSON);
+        for (String d : declared.directoriesOfPeople()) {
+            control(Rule.G06, d, Declarations.USER);
+        }
+        if (!declared.directoriesOfPeople().isEmpty()) {
+            control(Rule.G06, declared.people(), Declarations.PERSON);
+        }
+        SortedSet<String> compared = declared.incompatibleGroups().stream().flatMap(g -> Stream.of(g.first().source(), g.second().source()))
+                .collect(Collectors.toCollection(TreeSet::new));
+        for (String d : compared) {
+            control(Rule.G07, d, Declarations.GROUP, Declarations.USER, "ad.member-of", "ad.primary-group");
+        }
+        if (!compared.isEmpty()) {
+            control(Rule.G07, declared.people(), Declarations.PERSON);
+        }
+        SortedSet<String> entrusted = declared.entrustedGroups().stream().map(e -> e.group().source()).collect(Collectors.toCollection(TreeSet::new));
+        for (String d : entrusted) {
+            control(Rule.G09, d, Declarations.GROUP, Declarations.USER, "ad.member-of", "ad.primary-group");
+        }
+        for (String m : declared.midpoints()) {
+            control(Rule.G09, m, EntrustedGroups.READ.toArray(String[]::new));
+        }
+        SortedMap<String, SortedSet<String>> credentialTypes = new TreeMap<>();
+        for (Declarations.CredentialPolicyKey k : declared.credentialPolicies()) {
+            credentialTypes.computeIfAbsent(k.source(), x -> new TreeSet<>()).add(k.type());
+        }
+        credentialTypes.forEach((source, types) -> control(Rule.G10, source, types.toArray(String[]::new)));
     }
 
-    /** {@code types}: the first is the type of the objects; the others are needed in every partition that has it. */
     private void control(Rule rule, String source, String... types) {
+        control(rule, source, List.of(List.of(types)));
+    }
+
+    /** Of each kind of object, its types: the first is that of the objects; the others are needed in every partition that has it. */
+    private void control(Rule rule, String source, List<List<String>> kinds) {
         Case s = new Case(Rule.G05, control(rule, source), null);
         if (!declared.enabled(rule)) {
             s.notApplicable(DISABLED);
             return;
         }
-        List<Coverage> relevant = relevant(source, types);
         Set<Reason> problems = new TreeSet<>();
-        if (rule == Rule.G04 && memberships.isEmpty()) {
+        if ((rule == Rule.G04 || rule == Rule.G07 && !source.equals(declared.people())
+                || rule == Rule.G09 && declared.directories().contains(source)) && memberships.isEmpty()) {
             // Also with no account to judge, or with all of them admitted: nobody looked.
             problems.add(Reason.of("no-membership-evaluator"));
         }
-        if (relevant.isEmpty()) {
-            problems.add(new Reason("coverage-not-reported", source + "/" + types[0]));
-        }
-        for (Coverage c : relevant) {
-            problems.addAll(c.blocking());
-            problems.addAll(c.qualifying());
-            for (String type : types) {
-                if (relevant.stream().noneMatch(o -> o.partition().equals(c.partition()) && o.type().equals(type))) {
-                    problems.add(new Reason("coverage-not-reported", source + "/" + c.partition() + "/" + type));
+        for (List<String> types : kinds) {
+            List<Coverage> relevant = relevant(source, types);
+            if (relevant.isEmpty()) {
+                problems.add(new Reason("coverage-not-reported", source + "/" + types.getFirst()));
+            }
+            for (Coverage c : relevant) {
+                problems.addAll(c.blocking());
+                problems.addAll(c.qualifying());
+                for (String type : types) {
+                    if (relevant.stream().noneMatch(o -> o.partition().equals(c.partition()) && o.type().equals(type))) {
+                        problems.add(new Reason("coverage-not-reported", source + "/" + c.partition() + "/" + type));
+                    }
                 }
             }
         }
@@ -413,11 +752,31 @@ public final class GovernanceRules {
         s.violation(Severity.MEDIUM, new Finding.ControlNotEvaluable(rule, problems, objects), condition, List.of(), Set.of());
     }
 
-    private List<Coverage> relevant(String source, String... types) {
-        Set<String> partitions = facts.coverage().stream().filter(c -> c.source().equals(source) && c.type().equals(types[0]))
+    private List<Coverage> relevant(String source, List<String> types) {
+        Set<String> partitions = facts.coverage().stream().filter(c -> c.source().equals(source) && c.type().equals(types.getFirst()))
                 .map(Coverage::partition).collect(Collectors.toSet());
         return facts.coverage().stream().filter(c -> c.source().equals(source) && partitions.contains(c.partition())
-                && List.of(types).contains(c.type())).toList();
+                && types.contains(c.type())).toList();
+    }
+
+    /** The coverage entries of these types, by source. */
+    List<Coverage> coverage(Map<String, Set<String>> types) {
+        return facts.coverage().stream().filter(c -> types.getOrDefault(c.source(), Set.of()).contains(c.type())).toList();
+    }
+
+    /** Whether everything of this type that is read of the source was read completely, and just now. */
+    boolean clean(String source, String type) {
+        List<Coverage> entries = coverage(Map.of(source, Set.of(type)));
+        return !entries.isEmpty() && entries.stream().allMatch(Coverage::clean);
+    }
+
+    boolean clean(String source, String partition, String type) {
+        return coverage(Map.of(source, Set.of(type))).stream().anyMatch(c -> c.partition().equals(partition) && c.clean());
+    }
+
+    /** Whether a complete and fresh reading of where the object was no longer contains it. */
+    boolean absent(EntityRef ref, Observed o) {
+        return o.standing() == Standing.NOT_OBSERVED && clean(ref.source(), o.partition(), ref.type());
     }
 
     // --- The common gate --------------------------------------------------------------------------------
@@ -426,7 +785,7 @@ public final class GovernanceRules {
      * Whether the object is observed now. If not, the assessment is written here: absent if its coverage entry is
      * clean now, otherwise not evaluable. Nothing else ever turns a missing observation into an answer.
      */
-    private boolean present(Case s, EntityRef ref, Observed o) {
+    boolean present(Case s, EntityRef ref, Observed o) {
         if (o.current()) {
             return true;
         }
@@ -448,18 +807,29 @@ public final class GovernanceRules {
     }
 
     /** The object one rule is looking at, and the only way to say something about it. */
-    private final class Case {
+    final class Case {
 
         private final Rule rule;
         private final EntityRef object;
         private final EntityRef related;
         private final FindingKey key;
+        /** The reading that shows an object which no source has; null if the object is one of a source. */
+        private final List<Coverage> reading;
 
         Case(Rule rule, EntityRef object, EntityRef related) {
+            this(rule, object, related, null);
+        }
+
+        Case(Rule rule, EntityRef object, EntityRef related, List<Coverage> reading) {
+            this.reading = reading;
             this.rule = rule;
             this.object = object;
             this.related = related;
             this.key = FindingKey.of(rule, object, related);
+        }
+
+        EntityRef object() {
+            return object;
         }
 
         void notEvaluable(String code) {
@@ -475,15 +845,24 @@ public final class GovernanceRules {
         }
 
         void compliant(String code, List<Evidence> evidence) {
-            add(Outcome.COMPLIANT, Set.of(Reason.of(code)), evidence, coverage());
+            compliant(code, evidence, coverage());
+        }
+
+        void compliant(String code, List<Evidence> evidence, List<Coverage> proof) {
+            add(Outcome.COMPLIANT, Set.of(Reason.of(code)), evidence, proof);
         }
 
         void violation(Severity severity, Detail detail, Collection<?> condition, List<Evidence> evidence, Set<Reason> qualifications) {
+            violation(severity, detail, condition, evidence, qualifications, coverage());
+        }
+
+        void violation(Severity severity, Detail detail, Collection<?> condition, List<Evidence> evidence, Set<Reason> qualifications,
+                List<Coverage> proof) {
             add(Outcome.VIOLATION, Set.of(), List.of(), List.of());
             String digest = new Canonical("idv-governance-condition/1").value(rule).values(condition).hex();
             // What only grants less than approved is never more than that, whatever severity the rule was given.
             Severity chosen = severity == Severity.LOW ? severity : declared.severity(rule, severity);
-            findings.add(new Finding(key, rule, chosen, object, detail, digest, evidence, coverage(), qualifications,
+            findings.add(new Finding(key, rule, chosen, object, detail, digest, evidence, proof, qualifications,
                     Optional.ofNullable(declared.acceptance(key, digest, facts.evaluatedAt()))));
         }
 
@@ -493,7 +872,7 @@ public final class GovernanceRules {
 
         /** The entries of the object's type, and of the controlled source for G05. */
         private List<Coverage> coverage() {
-            return facts.coverage().stream().filter(c -> c.source().equals(object.source())
+            return reading != null ? reading : facts.coverage().stream().filter(c -> c.source().equals(object.source())
                     && (rule == Rule.G05 || c.type().equals(object.type()))).toList();
         }
     }

@@ -52,7 +52,7 @@ public final class KubernetesPotentialEvaluator implements AccessEvaluator<Kuber
 
     public static final String NAME = "kubernetes-rbac-potential";
     public static final String VERSION = "1";
-    public static final int DEFAULT_MAX_ACCOUNTS = 10_000;
+    public static final int DEFAULT_MAX_ACCOUNTS = 25_000;
     static final String CREATE_POD_AS = "create-pod-as";
     static final String IMPERSONATE = "impersonate-service-account";
     static final String NOT_DECIDED = "step-not-decided";

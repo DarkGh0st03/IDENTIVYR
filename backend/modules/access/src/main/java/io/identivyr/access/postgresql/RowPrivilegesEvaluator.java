@@ -78,13 +78,18 @@ public final class RowPrivilegesEvaluator extends RowLayer {
                 privileges.evaluate(q.privilege().askedFor(facts.source(), role), facts, own, work));
     }
 
+    /** Not held on the relation, but perhaps on every one of its columns. */
+    static boolean perhapsByColumn(AccessResult privilege) {
+        return privilege.reasons().stream().map(Reason::code).anyMatch(Set.of("granted-on-columns", "columns-not-observed")::contains);
+    }
+
     AccessResult combined(AccessQuery query, List<AccessResult> parts, EvaluationProvenance provenance) {
         Set<Reason> open = new TreeSet<>();
         AccessResult denied = null;
         List<Step> steps = new ArrayList<>();
         for (AccessResult part : parts) {
             switch (part) {
-                case Denied d when d.limits().stream().map(Reason::code).anyMatch(Set.of("granted-on-columns", "columns-not-observed")::contains) ->
+                case Denied d when perhapsByColumn(d) ->
                     // Every column could have been granted by itself: then the statement works without the privilege on the relation.
                     open.add(new Reason("columns-not-observed", query.resource().ref().type() + "/" + query.resource().ref().nativeId()));
                 case Denied d -> {

@@ -10,6 +10,7 @@ import io.identivyr.identity.IdentityId;
 import io.identivyr.observation.ConsistencyClass;
 import io.identivyr.observation.RunId;
 import io.identivyr.observation.Uncertainty;
+import io.identivyr.testsupport.api.ShowsApi;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
@@ -54,6 +55,45 @@ import tools.jackson.databind.node.ObjectNode;
  * {@code docs/api-reference.md}: this class compiles and runs in the source tree of that release, where
  * {@code -Didentivyr.admin-api.record=<release>@<commit>} writes it to {@code target/admin-api.json}.
  */
+// What this history does not show is in ApiRoutesIT.
+@ShowsApi(value = {"GET /api/v1/admin/audit-events",
+        "GET /api/v1/admin/identity/identity",
+        "GET /api/v1/admin/identity/inventory",
+        "GET /api/v1/admin/identity/principal",
+        "GET /api/v1/admin/identity/summary",
+        "GET /api/v1/admin/ledger/verification",
+        "GET /api/v1/admin/projection/sources",
+        "GET /api/v1/admin/projection/sources/{source}",
+        "GET /api/v1/admin/projection/sources/{source}/objects",
+        "GET /api/v1/admin/projection/sources/{source}/relationships",
+        "GET /api/v1/admin/session",
+        "POST /api/v1/admin/observation-runs/{run}/abandonment"},
+        except = {"Identity/properties/employment/properties/* as absent",
+                "CoverageEntry/properties/latest*/anyOf/1",
+                "CoverageEntry/properties/requestedByLatestAttempt as null",
+                "Freshness/* as null",
+                "Identity*/authoritativeSource*/anyOf/1",
+                "Session/* as null",
+                "SourceState/properties/latest*/anyOf/1",
+                "AuditEvent/properties/targetId as null",
+                "AuditEvents/properties/search",
+                "AuditSearch/*",
+                "AuditEvent/properties/targetType as null",
+                "CoveringEvidence/properties/consistency/anyOf/1",
+                "CoveringEvidence/properties/latestPositiveRun as null",
+                "EntryCoverage/properties/consistency/anyOf/1",
+                "EntryCoverage/properties/runOutcome/anyOf/1",
+                "ItemEvidence/properties/positiveConsistency/anyOf/1",
+                "ItemEvidence/properties/positiveEntryStatus/anyOf/1",
+                "ProjectedObject/properties/partition as null",
+                "ProjectedRelationship/properties/partition as null",
+                "IdentityEvidence/properties/latestRun as null",
+                "IdentityInventory/properties/sources/items/properties/connectorType as null",
+                "IdentitySummary/properties/sources/items/properties/connectorType as null",
+                "ProjectedObject/properties/applicableVersion as null",
+                "SourceState/properties/connectorInstance as null",
+                "SourceState/properties/connectorType as null",
+                "LedgerVerification/properties/lastHash/anyOf/1"})
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class AdminApiCompatibilityIT {
 

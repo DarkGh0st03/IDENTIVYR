@@ -100,13 +100,15 @@ class DeclarationsTest {
     @Test
     void theRulesAreOptional() {
         Declarations without = Declarations.decode(new World().declarations);
-        assertThat(Rule.values()).allMatch(without::enabled);
+        // Every rule is on by default except G10, which is off until a credential policy is declared.
+        assertThat(Rule.values()).filteredOn(r -> r != Rule.G10).allMatch(without::enabled);
+        assertThat(without.enabled(Rule.G10)).isFalse();
         assertThat(Rule.values()).allMatch(r -> without.severity(r, Severity.HIGH) == Severity.HIGH);
         // Computed with the build of M3-D: a document that was valid before keeps its digest.
         assertThat(without.digest()).isEqualTo("053806c4a6bbb21ada983885eac315e71371b77b31f6f141362a190ae1e9ac99");
 
         Declarations d = Declarations.decode(full().declarations);
-        assertThat(Rule.values()).filteredOn(r -> !d.enabled(r)).containsExactly(Rule.G01);
+        assertThat(Rule.values()).filteredOn(r -> !d.enabled(r)).containsExactly(Rule.G01, Rule.G10);
         assertThat(d.severity(Rule.G03, Severity.HIGH)).isEqualTo(Severity.MEDIUM);
         assertThat(d.severity(Rule.G01, Severity.HIGH)).isEqualTo(Severity.HIGH);
         World w = full();
@@ -119,7 +121,7 @@ class DeclarationsTest {
     void theConfigurationOfARuleIsChecked() {
         root("missing-key", "$.rules", "rules", null);
         root("not-a-list", "$.rules", "rules", Map.of());
-        at("rules", "unknown-value", ".rule", e -> e.put("rule", "G06"));
+        at("rules", "unknown-value", ".rule", e -> e.put("rule", "G11"));
         at("rules", "unknown-value", ".rule", e -> e.put("rule", "g03"));
         at("rules", "unknown-value", ".severity", e -> e.put("severity", "CRITICAL"));
         at("rules", "not-a-boolean", ".enabled", e -> e.put("enabled", "false"));
@@ -229,6 +231,44 @@ class DeclarationsTest {
         assertThat(catchThrowableOfType(JacksonException.class, () -> JSON.readValue("{\"id\":\"a\",\"id\":\"b\"}", Map.class))).isNotNull();
         assertThat(Declarations.decode(JSON.readValue(JSON.writeValueAsString(full().declarations), Map.class)).digest())
                 .isEqualTo(Declarations.decode(full().declarations).digest());
+    }
+
+    @Test
+    void theCredentialPolicyIsReadStrictly() {
+        // A declared policy must always mean something is judged, so the reader refuses anything it cannot act on (G10, corr. 6).
+        refused("unknown-source", "$.credentialPolicy[0].source",
+                w -> policy(w, map("source", "hr", "type", "ad.user", "expiryRequired", true, "reason", "r", "approvedBy", "o")));
+        refused("type-not-of-source", "$.credentialPolicy[0].type",
+                w -> policy(w, map("source", "ad", "type", "k8s.service-account", "expiryRequired", true, "reason", "r", "approvedBy", "o")));
+        refused("empty-policy", "$.credentialPolicy[0]",
+                w -> policy(w, map("source", "ad", "type", "ad.user", "reason", "r", "approvedBy", "o")));
+        refused("field-not-for-type", "$.credentialPolicy[0]",
+                w -> policy(w, map("source", "ad", "type", "ad.computer", "expiryRequired", true, "reason", "r", "approvedBy", "o")));
+        refused("invalid-number", "$.credentialPolicy[0].maxAgeDays",
+                w -> policy(w, map("source", "ad", "type", "ad.user", "maxAgeDays", 0, "reason", "r", "approvedBy", "o")));
+        // A key written with an explicit null is not the same as leaving it out: it is a value the reader cannot act on (corr. 8).
+        refused("invalid-number", "$.credentialPolicy[0].maxAgeDays",
+                w -> policy(w, map("source", "ad", "type", "ad.user", "maxAgeDays", null, "reason", "r", "approvedBy", "o")));
+        refused("invalid-boolean", "$.credentialPolicy[0].expiryRequired",
+                w -> policy(w, map("source", "ad", "type", "ad.user", "expiryRequired", null, "reason", "r", "approvedBy", "o")));
+        refused("invalid-text", "$.credentialPolicy[0].reason",
+                w -> policy(w, map("source", "ad", "type", "ad.user", "expiryRequired", true, "approvedBy", "o")));
+        refused("unknown-key", "$.credentialPolicy[0]",
+                w -> policy(w, map("source", "ad", "type", "ad.user", "expiryRequired", true, "reason", "r", "approvedBy", "o", "note", "x")));
+        refused("duplicate", "$.credentialPolicy[1]", w -> {
+            w.declarations.put("credentialPolicy", new java.util.ArrayList<>(List.of(
+                    map("source", "ad", "type", "ad.user", "expiryRequired", true, "reason", "r", "approvedBy", "o"),
+                    map("source", "ad", "type", "ad.user", "maxAgeDays", 30, "reason", "r", "approvedBy", "o"))));
+            return w.declarations;
+        });
+        // A computer may carry a maximum age neither, and a warning window alone is a real policy (it judges account expiry too).
+        assertThat(Declarations.decode(policy(full(), map("source", "ad", "type", "ad.user", "warnBeforeDays", 7, "reason", "r", "approvedBy", "o")))
+                .enabled(Rule.G10)).isTrue();
+    }
+
+    private static Object policy(World w, Map<String, Object> entry) {
+        w.declarations.put("credentialPolicy", new java.util.ArrayList<>(List.of(entry)));
+        return w.declarations;
     }
 
     // --- Helpers ----------------------------------------------------------------------------------------------

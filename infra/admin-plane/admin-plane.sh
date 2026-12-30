@@ -12,6 +12,13 @@
 #   admin-plane.sh smoke       start the core against the platform database, check readiness and that
 #                              the admin API rejects unauthenticated requests, stop it; then the same for
 #                              the Approval Authority: its own host name only, sign-in at Keycloak
+#   admin-plane.sh administration-checks
+#                              once: copy into the core's ledger what was changed in Keycloak, then compare that ledger with
+#                              the positions that the Approval Authority keeps (administration_checks.py, which repeats them)
+#   admin-plane.sh roles STEP...
+#                              change the roles of a realm that exists already, with a temporary administrator that is deleted
+#                              at the end; Keycloak is restarted. Steps, in order: prepare, auditor, give USER ROLE,
+#                              take USER ROLE; none only lists who has which role. See 'Separate roles' in administrative-roles.md
 #   admin-plane.sh service-pki create the lab's service CA and the core's and read plane's service
 #                              certificates in .secrets/ (once; kept while complete)
 #   admin-plane.sh hr-export   export the HR source system (two read-only CSV files) of the dataset
@@ -36,7 +43,8 @@
 #                              bootstrapped): fixtures, discovery identity, target-side denials, then discoveries
 #                              by the read-plane container on the target's network (new, unchanged, a recreated
 #                              table, a partial run, a narrower boundary) and refused ones (unauthorized partition,
-#                              wrong TLS name, a recreated database), compared with the evaluation manifest
+#                              wrong TLS name, a recreated database), compared with the evaluation manifest;
+#                              the governance findings about its login roles, compared with the server
 #   admin-plane.sh postgresql-lifecycle
 #                              bootstrap, up, migrate, seed, PostgreSQL target, postgresql-discover, teardown of
 #                              both: the PostgreSQL lab lifecycle, as CI runs it
@@ -57,6 +65,17 @@
 #                              inverse-access-report about two groups with the same (M2-9); teardown of both.
 #                              IDV_AD_GENERATED="SEED ACCOUNTS GROUPS" adds a generated directory, IDV_AD_MEMBERSHIP_OUT keeps
 #                              the counts of every state there, IDV_AD_FAULTS tries the faults of that directory (M2-13)
+#   admin-plane.sh keycloak-discover
+#                              FR-043 end to end against an enterprise Keycloak of its own (infra/enterprise-keycloak-lab)
+#                              federated with the Samba AD lab target (both already bootstrapped): the realm alone, with
+#                              whom it trusts, and with accounts and clients, compared with Keycloak's API and database
+#                              both ways; what reading changes in that database; trust-report; the reader's rights taken away and added one by one; changes while it is
+#                              read; a realm made again; every secret of the realm searched for in what was stored
+#   admin-plane.sh keycloak-volume [USERS GROUPS ROLES]
+#                              after 'reset', on the same labs: a generated realm (12,000 accounts by default), read with
+#                              512 MiB for the core and the report; times, requests and memory. Not run by CI
+#   admin-plane.sh keycloak-lifecycle
+#                              bootstrap, up, migrate, seed, both targets, keycloak-discover, teardown of all
 #   admin-plane.sh identity-discover
 #                              M1.4c end to end (Samba AD lab target already bootstrapped): HR and Active
 #                              Directory discovery into one core, then the identity derivation with the
@@ -83,6 +102,11 @@
 #                              the same findings read from the API (M3-C) by governance_api.py
 #   admin-plane.sh governance-lifecycle
 #                              bootstrap, up, migrate, seed, both targets, governance-discover, teardown of all
+#   admin-plane.sh cluster-bindings-lifecycle
+#                              bootstrap, up, migrate, seed, Kind cluster, then G03 on every binding of the cluster
+#                              (declarations with desiredClusters): cluster-admin given to a service account, approved
+#                              bindings deleted, restored and withdrawn, a failed discovery; compared with the API
+#                              server by cluster_bindings.py; teardown of both
 #   admin-plane.sh remediation-discover
 #                              M4-C end to end (Kind lab target already bootstrapped, a lab of its own: it signs in as
 #                              the two accounts of the realm and enrols their second factor): core, Approval
@@ -93,6 +117,18 @@
 #                              which observed changes came from this path, and which were made outside it
 #   admin-plane.sh remediation-lifecycle
 #                              bootstrap, up, migrate, seed, the Kind target, remediation-discover, teardown of both
+#   admin-plane.sh midpoint-discover
+#                              ADR-063 end to end against a midPoint that governs the Samba AD lab target (infra/midpoint-lab,
+#                              already up): discovery compared with midPoint's own database, which it leaves as it was; the
+#                              reader's rights taken away one by one, and widened; midPoint stopped while it is read; then
+#                              rule G09: what others changed in the directory, against what midPoint had decided, compared
+#                              with the two databases read apart; midPoint corrects it; the entrustment withdrawn; another
+#                              midPoint under the same name; a search for secrets and names
+#   admin-plane.sh midpoint-volume [PEOPLE ROLES]
+#                              a generated midPoint (infra/midpoint-lab/volume.py; 7,500 people, 500 roles by default) read twice with a
+#                              heap of 512 MiB for the core: times, requests and memory; equal to what was generated. Not run by CI
+#   admin-plane.sh midpoint-lifecycle
+#                              bootstrap, up, migrate, seed, midPoint with its Samba, midpoint-discover, teardown of all
 #   admin-plane.sh status      show service state
 #   admin-plane.sh down        stop; data is kept
 #   admin-plane.sh reset       delete this lab's data, then up, migrate and seed again
@@ -100,7 +136,7 @@
 #                              delete the accounts only and import the realm again: for a lab whose realm is older
 #                              than the Approval Authority. The platform's data are kept
 #   admin-plane.sh teardown    stop and delete this lab's data (secrets are kept)
-#   admin-plane.sh lifecycle   bootstrap, up, migrate, seed, verify, smoke, discover, reset (with a
+#   admin-plane.sh lifecycle   bootstrap, up, migrate, seed, verify, smoke, roles, administration-checks, discover, reset (with a
 #                              reproducibility check), verify, a restore killed at several moments, teardown: the full
 #                              lab lifecycle, as CI runs it
 #
@@ -113,7 +149,7 @@
 # discover also need Java 25 (java, keytool) and the jars
 # (cd backend && ./mvnw -pl apps/core-app,apps/read-plane-app,apps/approval-authority-app,apps/executor-app,apps/access-verifier-app -am package -DskipTests).
 # Works in Git Bash, WSL and Linux. Secrets are never printed.
-# Decisions: docs/05-architecture-design/adr/ADR-033-admin-plane-infrastructure.md (amended in M0.3),
+# Decisions: ADR-033 (amended in M0.3),
 #            ADR-035 (platform persistence), ADR-036 (synthetic organization and lab lifecycle),
 #            ADR-037 (observations) and ADR-038 (service identities and the ingest listener), accepted in M1.1;
 #            ADR-039 (Kubernetes discovery, coverage boundaries and connector authorization), accepted in M1.2;
@@ -143,6 +179,8 @@ SECRET_NAMES=(
   core-migration/identivyr_migrator_db_password
   core-runtime/identivyr_app_db_password
   initial_approver_password
+  initial_auditor_password
+  idp-events/idp_events_client_secret
   approval_db_superuser_password
   approval-migration/approval_migrator_db_password
   approval-runtime/approval_app_db_password
@@ -150,7 +188,10 @@ SECRET_NAMES=(
   executor_db_superuser_password
   executor-migration/executor_migrator_db_password
   executor-runtime/executor_db_password
+  core-viewed-objects/viewed_object_keys
 )
+# The keys with which the ledger names what somebody looked at (ADR-065): the core's server reads them, no report does.
+VIEWED_OBJECT_KEYS="$SECRETS_DIR/core-viewed-objects/viewed_object_keys"
 # The authority's Ed25519 signing key: a file of its own (0600), outside the directory that the authority reads
 # as configuration, mounted in no container.
 APPROVAL_SIGNING_KEY="$SECRETS_DIR/approval-signing/approval_signing_key.pem"
@@ -168,7 +209,9 @@ EXECUTOR_DB_PORT="$IDV_LAB_EXECUTOR_DB_PORT"
 for port in "$KEYCLOAK_PORT" "$PLATFORM_DB_PORT" "$APPROVAL_DB_PORT" "$EXECUTOR_DB_PORT"; do
   [[ "$port" =~ ^[1-9][0-9]{3,4}$ ]] || { echo "FAIL: invalid lab port '$port'" >&2; exit 2; }
 done
-ISSUER="http://localhost:$KEYCLOAK_PORT/realms/identivyr-admin"
+ISSUER="https://localhost:$KEYCLOAK_PORT/realms/identivyr-admin"
+# What signs the certificate of Keycloak (identity-tls.sh). Whoever calls Keycloak trusts this and nothing else.
+KEYCLOAK_CA="$SECRETS_DIR/identity-tls/ca.pem"
 
 # M1.1: service identities and HR discovery. The service CA and key stores are lab-only material in
 # .secrets/service-pki; each runtime reads its own store passwords from its own secrets directory.
@@ -255,19 +298,23 @@ read_plane_jar() {
 # other: there is no CA whose key could make a second one.
 database_certificates() {
   command -v openssl >/dev/null 2>&1 || fail "openssl is required"
-  local pair database client directory key
-  for pair in platform:core approval:approval executor:executor; do
+  local pair database client directory key names
+  for pair in platform:core approval:approval executor:executor keycloak:; do
     database="${pair%:*}" client="${pair#*:}"
+    # Keycloak reaches its database by the name of the service.
+    names="DNS:localhost,IP:127.0.0.1"
+    [[ "$database" != keycloak ]] || names="DNS:postgres"
     key="$SECRETS_DIR/database-tls/$database.key"
     if [[ ! -s "$key" ]]; then
       MSYS_NO_PATHCONV=1 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 365 -subj "/CN=$database-db" \
-        -addext "basicConstraints=critical,CA:FALSE" -addext "extendedKeyUsage=serverAuth" -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" \
+        -addext "basicConstraints=critical,CA:FALSE" -addext "extendedKeyUsage=serverAuth" -addext "subjectAltName=$names" \
         -keyout "$(native_path "$key")" -out "$(native_path "$SECRETS_DIR/database-tls/$database.pem")" 2>/dev/null \
         || fail "openssl could not create the certificate of $database-db"
       # As the passwords: the container's own user reads them, and the directory is private.
       chmod 644 "$key" "$SECRETS_DIR/database-tls/$database.pem"
       echo "Certificate of $database-db created. A database that already exists takes it with: python3 $HERE/maintenance.py database-tls"
     fi
+    [[ -n "$client" ]] || continue
     for directory in "$client-migration" "$client-runtime"; do
       cp "$SECRETS_DIR/database-tls/$database.pem" "$SECRETS_DIR/$directory/database_certificate.pem"
     done
@@ -275,13 +322,19 @@ database_certificates() {
 }
 
 cmd_bootstrap() {
-  local private=("$SECRETS_DIR" "$SECRETS_DIR"/{core-migration,core-runtime,approval-migration,approval-runtime,approval-signing,executor-migration,executor-runtime,database-tls})
+  local private=("$SECRETS_DIR" "$SECRETS_DIR"/{core-migration,core-runtime,core-viewed-objects,approval-migration,approval-runtime,approval-signing,executor-migration,executor-runtime,database-tls,idp-events})
   mkdir -p "${private[@]}"
   chmod 700 "${private[@]}"
   local name created=0
   umask 077
   for name in "${SECRET_NAMES[@]}"; do
     if [[ -s "$SECRETS_DIR/$name" ]]; then
+      continue
+    fi
+    if [[ "$SECRETS_DIR/$name" == "$VIEWED_OBJECT_KEYS" ]]; then
+      # Not without asking the ledger: with another key than before, nobody finds the rows that are there.
+      IDV_LAB_PROJECT="$PROJECT" "$(python_cmd)" "$(native_path "$HERE/maintenance.py")" create-viewed-key || fail "the key that names viewed objects was not created"
+      created=$((created + 1))
       continue
     fi
     random_secret > "$SECRETS_DIR/$name"
@@ -298,6 +351,10 @@ cmd_bootstrap() {
     echo "Signing key of the Approval Authority created in $APPROVAL_SIGNING_KEY."
   fi
   database_certificates
+  bash "$HERE/identity-tls.sh" "$SECRETS_DIR/identity-tls"
+  for name in core-runtime approval-runtime; do
+    cp "$KEYCLOAK_CA" "$SECRETS_DIR/$name/identity_provider_ca.pem"
+  done
   if [[ -e "$SECRETS_DIR/identivyr_core_db_password" ]]; then
     echo "Note: .secrets/identivyr_core_db_password belongs to the role retired in M0.3 and is no longer used."
   fi
@@ -306,6 +363,8 @@ cmd_bootstrap() {
   echo "  $SECRETS_DIR/initial_admin_password"
   echo "The first approver, for a second person, is 'idv-approver'. Its temporary password is in"
   echo "  $SECRETS_DIR/initial_approver_password"
+  echo "The first auditor, for a third person, is 'idv-auditor'. Its temporary password is in"
+  echo "  $SECRETS_DIR/initial_auditor_password"
   echo "At first login Keycloak requires a new password and TOTP enrolment."
 }
 
@@ -316,9 +375,11 @@ require_secrets() {
   done
   [[ -s "$APPROVAL_SIGNING_KEY" ]] || fail "the Approval Authority's signing key is missing: run '$0 bootstrap' first"
   local database
-  for database in platform approval executor; do
+  for database in platform approval executor keycloak; do
     [[ -s "$SECRETS_DIR/database-tls/$database.key" ]] || fail "the certificate of $database-db is missing: run '$0 bootstrap', then see 'Upgrading a lab' in admin-plane.md"
   done
+  [[ -s "$SECRETS_DIR/identity-tls/server/tls.pem" && -s "$SECRETS_DIR/core-runtime/identity_provider_ca.pem" && -s "$SECRETS_DIR/approval-runtime/identity_provider_ca.pem" ]] \
+    || fail "the certificate of Keycloak is missing: run '$0 bootstrap', then see 'Upgrading a lab' in admin-plane.md"
 }
 
 # FIPS mode of the container host, from three facts read in a container (it shares the host's kernel):
@@ -392,6 +453,10 @@ cmd_up() {
   require_secrets
   build_postgresql_image       # first: the check of the host runs in a container of this image
   require_non_fips_host
+  # Keycloak refuses a database without TLS. One made before TLS would only say so in Keycloak's log.
+  compose up --detach --wait --wait-timeout 300 postgres
+  [[ "$(compose exec -T -u postgres postgres psql --no-psqlrc -qtA -c 'show ssl')" == on ]] \
+    || fail "Keycloak's database has no TLS yet: run python3 $HERE/maintenance.py database-tls, then '$0 up' again"
   compose up --detach --wait --wait-timeout 300
   compose ps
 }
@@ -419,13 +484,19 @@ cmd_seed() {
   "$py" "$(native_path "$REPOSITORY/tools/synthetic-org/generate.py")" validate "$(native_path "$DATASET_DIR")"
 }
 
+certificate_days() { # certificate: whole days until it ends, negative afterwards
+  local end
+  end="$(MSYS_NO_PATHCONV=1 openssl x509 -enddate -noout -in "$(native_path "$1")")" || fail "$1 cannot be read"
+  "$(python_cmd)" -c 'import ssl, sys, time; print(int((ssl.cert_time_to_seconds(sys.argv[1]) - time.time()) // 86400))' "${end#notAfter=}"
+}
+
 container_id() {
   compose ps --quiet "$1"
 }
 
 http_get() {
   # Prints the body; fails on a non-2xx status.
-  curl --silent --show-error --fail --max-time 10 "$1"
+  curl --cacert "$(native_path "$KEYCLOAK_CA")" --silent --show-error --fail --max-time 10 "$1"
 }
 
 # psql inside the platform-db container as the superuser, through the Unix socket (the only way it can log in).
@@ -468,8 +539,8 @@ cmd_verify() {
   platform_ports="$(docker port "$(container_id platform-db)")"
   [[ -z "$pg_ports" ]] || fail "postgres publishes ports: $pg_ports"
   pass "admin postgres publishes no ports"
-  [[ "$kc_ports" == "8080/tcp -> 127.0.0.1:$KEYCLOAK_PORT" ]] || fail "unexpected keycloak port mapping: $kc_ports"
-  pass "keycloak publishes 8080 on 127.0.0.1:$KEYCLOAK_PORT only"
+  [[ "$kc_ports" == "8443/tcp -> 127.0.0.1:$KEYCLOAK_PORT" ]] || fail "unexpected keycloak port mapping: $kc_ports"
+  pass "keycloak publishes 8443 on 127.0.0.1:$KEYCLOAK_PORT only"
   [[ "$platform_ports" == "5432/tcp -> 127.0.0.1:$PLATFORM_DB_PORT" ]] || fail "unexpected platform-db port mapping: $platform_ports"
   pass "platform-db publishes 5432 on 127.0.0.1:$PLATFORM_DB_PORT only"
   approval_ports="$(docker port "$(container_id approval-db)")"
@@ -489,16 +560,31 @@ cmd_verify() {
   discovery="$(http_get "$ISSUER/.well-known/openid-configuration")" || fail "discovery document not reachable"
   [[ "$discovery" == *"\"issuer\":\"$ISSUER\""* ]] || fail "discovery issuer differs from $ISSUER"
   pass "issuer is $ISSUER"
+  ! curl --silent --max-time 10 --output /dev/null "http://localhost:$KEYCLOAK_PORT/" || fail "Keycloak answers without TLS"
+  local with_others=0
+  curl --silent --max-time 10 --output /dev/null "$ISSUER" 2>/dev/null || with_others=$?
+  case "$with_others" in
+    60) pass "Keycloak answers with TLS only, and only the lab's authority accepts its certificate" ;;
+    0) pass "Keycloak answers with TLS only (the lab's authority is in this system's own list: every program here trusts it)" ;;
+    *) fail "Keycloak's certificate could not be tried against this system's authorities (curl: $with_others)" ;;
+  esac
+  local days
+  days="$(certificate_days "$KEYCLOAK_CA")"
+  [[ "$days" -gt 0 ]] || fail "the authority of Keycloak's certificate has expired: make a new one (docs/channels.md, section 3)"
+  pass "the authority of Keycloak's certificate is valid for $days more days$([[ "$days" -gt 30 ]] || echo ": make a new one (docs/channels.md, section 3)")"
+  days="$(certificate_days "$SECRETS_DIR/identity-tls/server/tls.pem")"
+  [[ "$days" -gt 0 ]] || fail "the certificate of Keycloak has expired: run '$0 bootstrap'"
+  pass "the certificate of Keycloak is valid for $days more days$([[ "$days" -gt 30 ]] || echo ": run '$0 bootstrap' for a new one, nothing needs a restart")"
   [[ "$discovery" == *'"S256"'* ]] || fail "PKCE S256 not advertised"
   [[ "$discovery" == *'"acr_values_supported":'*'"mfa"'* ]] || fail "acr value 'mfa' not advertised"
   pass "discovery advertises PKCE S256 and acr 'mfa'"
 
   # 4. The master realm has no administrator: nothing to log in with.
   local master_response
-  master_response="$(curl --silent --write-out ' %{http_code}' --max-time 10 \
+  master_response="$(curl --cacert "$(native_path "$KEYCLOAK_CA")" --silent --write-out ' %{http_code}' --max-time 10 \
     --data-urlencode grant_type=password --data-urlencode client_id=admin-cli \
     --data-urlencode username=admin --data-urlencode password=admin \
-    "http://localhost:$KEYCLOAK_PORT/realms/master/protocol/openid-connect/token")"
+    "https://localhost:$KEYCLOAK_PORT/realms/master/protocol/openid-connect/token")"
   [[ "$master_response" == *'"error":"invalid_grant"'*' 40'[01] ]] \
     || fail "master realm password grant was not rejected: $master_response"
   pass "no default master-realm administrator (admin/admin rejected with invalid_grant)"
@@ -510,7 +596,11 @@ cmd_verify() {
       sh "$2" "$3" "$4" "${5:-prefer}"
   }
   db_connect postgres keycloak keycloak keycloak_db_password || fail "keycloak cannot reach its database"
-  pass "keycloak -> keycloak allowed"
+  ! db_connect postgres keycloak keycloak keycloak_db_password disable || fail "Keycloak's database accepts a connection without TLS"
+  [[ "$(compose exec -T -u postgres postgres psql --no-psqlrc -qtA -c \
+    "select count(*) filter (where s.ssl) > 0 and count(*) = count(*) filter (where s.ssl and s.version = 'TLSv1.3') from pg_stat_activity a join pg_stat_ssl s using (pid) where a.usename = 'keycloak'")" == t ]] \
+    || fail "Keycloak reaches its database without TLS 1.3"
+  pass "keycloak -> keycloak allowed, with TLS only"
   ! db_connect postgres keycloak postgres keycloak_db_password || fail "keycloak can reach the postgres database"
   pass "keycloak -> postgres denied"
   [[ -z "$(compose exec -T -u postgres postgres psql --no-psqlrc -qtA -c "select 1 from pg_database where datname = 'identivyr'")" ]] \
@@ -612,6 +702,7 @@ cmd_smoke() {
   jar="$(core_jar)"
   log="$(mktemp)"
   IDENTIVYR_CORE_SECRETS_DIR="$(native_path "$SECRETS_DIR/core-runtime")" IDENTIVYR_CORE_PORT="$CORE_PORT" \
+    IDENTIVYR_VIEWED_OBJECT_KEYS_FILE="$(native_path "$VIEWED_OBJECT_KEYS")" \
     IDENTIVYR_PLATFORM_DB_PORT="$PLATFORM_DB_PORT" java -jar "$(native_path "$jar")" >"$log" 2>&1 &
   pid=$!
   local ready=""
@@ -642,6 +733,58 @@ cmd_smoke() {
   pass "no secret value in the core log"
   rm -f "$log"
   approval_smoke
+}
+
+# Each command with its own credential only: the collection has the database's and Keycloak's, the comparison one database each.
+cmd_administration_checks() {
+  require_secrets
+  local work="$REPOSITORY/.lab-data/$PROJECT/administration" status=0
+  mkdir -p "$work"
+  "$(python_cmd)" - "$(native_path "$work")" "$(native_path "$SECRETS_DIR")" "$(native_path "$(core_jar)")" "$(native_path "$(approval_jar)")" \
+    "$PLATFORM_DB_PORT" "$APPROVAL_DB_PORT" "$ISSUER" <<'EOF'
+import json, os, sys
+work, secrets, core, authority, core_port, authority_port, issuer = sys.argv[1:]
+directory = lambda name: os.path.join(secrets, name)
+core_env = ["env", f"IDENTIVYR_CORE_SECRETS_DIR={directory('core-runtime')}", f"IDENTIVYR_PLATFORM_DB_PORT={core_port}"]
+json.dump({"schema": "idv-administration/1", "interval_seconds": 3600, "timeout_seconds": 600, "work": os.path.join(work, "checks"),
+           "collect": [*core_env, f"IDENTIVYR_IDP_EVENTS_SECRETS_DIR={directory('idp-events')}", f"IDENTIVYR_ADMIN_OIDC_ISSUER_URI={issuer}",
+                       "java", "-jar", core, "idp-events-collect"],
+           "positions": ["env", f"IDENTIVYR_APPROVAL_DB_URL=jdbc:postgresql://127.0.0.1:{authority_port}/approval",
+                         f"IDENTIVYR_APPROVAL_SECRETS_DIR={directory('approval-runtime')}", "java", "-jar", authority, "core-positions"],
+           "verify": [*core_env, "java", "-jar", core, "verify-ledger", "--identivyr.verify-ledger.positions={positions}"]},
+          open(os.path.join(work, "plan.json"), "w"), indent=2)
+EOF
+  "$(python_cmd)" "$(native_path "$HERE/administration_checks.py")" "$(native_path "$work/plan.json")" --cycles 1 >/dev/null || status=$?
+  sed 's/^/     /' "$work/checks/report.json"
+  case "$status" in
+    0) pass "the changes made in Keycloak are in the ledger, and the ledger holds what the authority was told of" ;;
+    1) fail "the core's ledger DIFFERS from what the authority was told of: read $work/checks/verify.log" ;;
+    *) fail "a check was not done, or changes made in Keycloak may be missing: read $work/checks" ;;
+  esac
+  local name
+  for name in "${SECRET_NAMES[@]}"; do
+    ! grep -rqF -f "$SECRETS_DIR/$name" "$work" || fail "secret '$name' appears in $work"
+  done
+  pass "no secret value in the plan, the report or the output of the checks"
+}
+
+# There is no standing administrator of Keycloak (ADR-033): a temporary one is made for these steps, while Keycloak is stopped
+# as its own command asks, and it deletes itself. Its secret goes through pipes only.
+cmd_roles() {
+  require_secrets
+  local id secret status=0
+  id="identivyr-temporary-$(random_secret)"
+  id="${id:0:32}"
+  secret="$(random_secret)"
+  [[ -n "$(container_id keycloak)" ]] || fail "Keycloak is not running: run '$0 up' first"
+  require_non_fips_host        # before anything is stopped: on a refusal Keycloak goes on
+  compose stop keycloak
+  printf '%s\n' "$secret" | compose run --rm --no-deps -T --entrypoint /bin/bash keycloak /opt/identivyr/roles.sh administrator "$id" >/dev/null || status=$?
+  compose up --detach --wait --wait-timeout 300 keycloak \
+    || fail "Keycloak did not start again. The client '$id' of its realm master may be left: nobody has its secret, delete it"
+  [[ "$status" -eq 0 ]] || fail "the temporary administrator was not created: nothing was changed"
+  printf '%s\n' "$secret" | compose exec -T keycloak /bin/bash /opt/identivyr/roles.sh "$id" "$@" || fail "not every step was done: read above"
+  pass "the temporary administrator is deleted"
 }
 
 # The Approval Authority against its database and the lab's Keycloak, on the origin registered in the realm.
@@ -682,7 +825,7 @@ approval_smoke() {
   done
   [[ "$location" == "$ISSUER/protocol/openid-connect/auth?"*"acr_values=mfa"* ]] \
     || { stop_authority; rm -f "$log"; fail "sign-in does not lead to Keycloak with a second factor"; }
-  answer="$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 10 "$location")"
+  answer="$(curl --cacert "$(native_path "$KEYCLOAK_CA")" --silent --output /dev/null --write-out '%{http_code}' --max-time 10 "$location")"
   [[ "$answer" == 200 ]] || { stop_authority; rm -f "$log"; fail "Keycloak refuses the authority's sign-in request ($answer): an older realm needs '$0 renew-keycloak'"; }
   pass "sign-in leads to Keycloak, which knows the authority's client and redirect URI"
   stop_authority
@@ -860,6 +1003,7 @@ cmd_discover() {
   log="$(mktemp)"
   rp_out="$(mktemp)"
   IDENTIVYR_CORE_SECRETS_DIR="$(native_path "$SECRETS_DIR/core-runtime")" IDENTIVYR_CORE_PORT="$CORE_PORT" \
+    IDENTIVYR_VIEWED_OBJECT_KEYS_FILE="$(native_path "$VIEWED_OBJECT_KEYS")" \
     IDENTIVYR_PLATFORM_DB_PORT="$PLATFORM_DB_PORT" IDENTIVYR_INGEST_ENABLED=true IDENTIVYR_INGEST_PORT="$INGEST_PORT" \
     IDENTIVYR_INGEST_KEYSTORE="$(native_path "$SERVICE_PKI_DIR/core.p12")" \
     IDENTIVYR_INGEST_TRUSTSTORE="$(native_path "$SERVICE_PKI_DIR/core-truststore.p12")" \
@@ -970,6 +1114,11 @@ k8s_setting() { # name: from the connector settings the Kubernetes lab wrote (no
 # exactly; point-in-time per entry; the cluster identity pinned to this lab cluster's kube-system UID.
 kubernetes_connector_policy() {
   local partitions="" ns
+  local namespace_objects="$K8S_NAMESPACE_OBJECTS" namespace_relationships="$K8S_NAMESPACE_RELATIONSHIPS"
+  if [[ "$(k8s_setting workloads)" == true ]]; then
+    namespace_objects+=", k8s.workload, k8s.workload-reference"
+    namespace_relationships+=", k8s.runs-as, k8s.cites"
+  fi
   for ns in $(k8s_setting namespaces | tr ',' ' '); do partitions+="${partitions:+, }\"namespace:$ns\""; done
   cat <<EOF
           - id: $K8S_INSTANCE
@@ -981,8 +1130,8 @@ kubernetes_connector_policy() {
                 object-types: [$K8S_CLUSTER_OBJECTS]
                 relationship-types: [$K8S_CLUSTER_RELATIONSHIPS]
               - partitions: [$partitions]
-                object-types: [$K8S_NAMESPACE_OBJECTS]
-                relationship-types: [$K8S_NAMESPACE_RELATIONSHIPS]
+                object-types: [$namespace_objects]
+                relationship-types: [$namespace_relationships]
             consistency: [POINT_IN_TIME]
             capabilities: [FULL_DISCOVERY, PAGINATION, POINT_IN_TIME_READ]
             source-identity: "$(k8s_setting cluster-uid)"
@@ -1021,6 +1170,7 @@ tls.keystore=$(mixed_path "$SERVICE_PKI_DIR/read-plane.p12")
 tls.truststore=$(mixed_path "$SERVICE_PKI_DIR/read-plane-truststore.p12")
 delivery.batch-size=200
 EOF
+  if [[ "$(k8s_setting workloads)" == true ]]; then echo "connector.setting.workloads=true" >> "$READ_PLANE_WORK_DIR/read-plane.properties"; fi
 }
 
 CORE_PID=""
@@ -1030,7 +1180,7 @@ AUTHORITY_PID=""
 CORE_CONFIGURATION=""
 # A step that fails between start_core and stop_core must not leave its core on the port: the next lab
 # would refuse to start. The exit status is kept.
-trap 'status=$?; if [[ -n "$CORE_PID" ]]; then echo "note stopping the core left by the failed step" >&2; (stop_core) || true; fi; if [[ -n "$AUTHORITY_PID" ]]; then kill "$AUTHORITY_PID" 2>/dev/null || true; fi; exit "$status"' EXIT
+trap 'status=$?; if [[ -n "$CORE_PID" ]]; then echo "note stopping the core left by the failed step" >&2; (stop_core) || true; fi; if [[ -n "$AUTHORITY_PID" ]]; then kill "$AUTHORITY_PID" 2>/dev/null || true; fi; if [[ -n "${MP_SERVER_PID:-}" ]]; then kill "$MP_SERVER_PID" 2>/dev/null || true; fi; exit "$status"' EXIT
 INGEST_ADDRESS=127.0.0.1
 
 # The core log's line count, and its lines after a count: a refusal is checked only in what one step logged.
@@ -1052,6 +1202,7 @@ start_core() {
   ! core_answers || fail "a core already answers on port $CORE_PORT: stop it first"
   CORE_LOG="$(mktemp)"
   IDENTIVYR_CORE_SECRETS_DIR="$(native_path "$SECRETS_DIR/core-runtime")" IDENTIVYR_CORE_PORT="$CORE_PORT" \
+    IDENTIVYR_VIEWED_OBJECT_KEYS_FILE="$(native_path "$VIEWED_OBJECT_KEYS")" \
     IDENTIVYR_PLATFORM_DB_PORT="$PLATFORM_DB_PORT" IDENTIVYR_INGEST_ENABLED=true IDENTIVYR_INGEST_PORT="$INGEST_PORT" \
     IDENTIVYR_INGEST_ADDRESS="$INGEST_ADDRESS" IDENTIVYR_INGEST_LAB_NETWORK_BIND="$([[ "$INGEST_ADDRESS" == 127.0.0.1 ]] && echo false || echo true)" \
     IDENTIVYR_INGEST_KEYSTORE="$(native_path "$SERVICE_PKI_DIR/core.p12")" \
@@ -1139,7 +1290,10 @@ cmd_kubernetes_discover() {
                       from identivyr.observation_run where run_id = '$run1'")" == "PUBLISHED COMPLETE $cluster_uid true" ]] \
     || abort "run $run1 is not a published, complete run of cluster $cluster_uid with a boundary"
   pass "run $run1 published: COMPLETE, cluster identity $cluster_uid recorded, boundary digest recorded"
-  entries=$((8 + 11 * count))
+  # With the workloads (IDV_LAB_WORKLOADS=1) four more types in each namespace, all fuzzy.
+  local per_namespace=11
+  [[ "$(k8s_setting workloads)" != true ]] || per_namespace=15
+  entries=$((8 + per_namespace * count))
   [[ "$(platform_sql "select count(*) || ' ' || count(*) filter (where status = 'COMPLETE')
                       || ' ' || count(*) filter (where consistency = 'POINT_IN_TIME')
                       || ' ' || count(*) filter (where consistency = 'FUZZY' and observed_type in
@@ -1651,6 +1805,31 @@ cmd_postgresql_discover() {
   [[ "$(pg_versions)" == "$versions1" ]] || abort "the rotation of the certificate added fact versions"
   "$POSTGRESQL_LAB" denials >/dev/null || abort "the target-side denials differ after the rotation"
   pass "run $rotated with the new certificate: the same facts; the same operations denied as before"
+
+  # A server with no connection left for the role refuses (53300). For good: the run fails with that cause, and nothing
+  # is concluded from it. For a while: the same run is complete once a connection is allowed.
+  local crowded crowded_status=0 absent_crowded waited=0
+  absent_crowded="$(pg_not_observed)"
+  "$POSTGRESQL_LAB" connections none || abort "the connections were not limited"
+  pg_discover_once "$rp_out" || crowded_status=$?
+  [[ "$crowded_status" == 5 ]] && grep -q 'the source could not be read: UNAVAILABLE postgresql.too-many-connections' "$rp_out" \
+    || abort "a discovery without any connection did not fail with its cause (exit $crowded_status)"
+  [[ "$(source_latest_published "$PG_SOURCE")" == "$rotated" && "$(pg_not_observed)" == "$absent_crowded" && "$(pg_versions)" == "$versions1" ]] \
+    || abort "a discovery without any connection changed what is known of the source"
+  pass "no connection left: the run failed as too-many-connections; nothing published, nothing marked not observed"
+  : > "$rp_out"
+  pg_discover_once "$rp_out" &
+  crowded=$!
+  until grep -q 'health DOWN (UNAVAILABLE)' "$rp_out"; do # The health check asks once; the discovery comes after it.
+    (( waited < 300 )) && kill -0 "$crowded" 2>/dev/null || { "$POSTGRESQL_LAB" connections usual; abort "the discovery did not meet the limit"; }
+    sleep 0.2; waited=$((waited + 1))
+  done
+  sleep 1
+  "$POSTGRESQL_LAB" connections usual || abort "the connections are still limited"
+  wait "$crowded" || abort "the discovery did not succeed once a connection was allowed (exit $?)"
+  crowded="$(pg_latest_run)"
+  [[ "$(source_latest_published "$PG_SOURCE")" == "$crowded" && "$(pg_versions)" == "$versions1" ]] || abort "run $crowded is not published, or added versions"
+  pass "run $crowded: refused at first, then complete with the same facts"
   projection_verify pg-discovered "$PG_SOURCE" "source health == SUCCEEDING" "source identityConfidence == CONFIRMED" \
     "limitation snapshot-per-database" "limitation cluster-partition-not-atomic-with-databases" \
     "objects applicability=CONTEMPORARY count >= 1" "objects applicability=UNKNOWN count == 0" \
@@ -1658,6 +1837,9 @@ cmd_postgresql_discover() {
     "relationships snapshot=DIFFERENT_SCOPES_SAME_RUN applicability=UNCERTAIN findings~cross-consistency-scope count >= 1" \
     || abort "the projection of the PostgreSQL source does not match the lab's expectations"
   pass "projection: $PG_SOURCE SUCCEEDING, identity CONFIRMED; relationships across database snapshots UNCERTAIN (cross-consistency-scope)"
+
+  # G02 on the login roles (M3, ADR-051 §15), while the source is complete. It adds one run, without a login.
+  pg_governance "$crowded"
 
   # Run 3: a table dropped and recreated under the same name is a new object (new OID); the old one is not
   # observed in a complete run of its partition. Its links were read point-in-time too, so each link is
@@ -1790,7 +1972,7 @@ cmd_postgresql_discover() {
   [[ "$status" == "5" ]] && grep -q 'health DOWN' "$rp_out" && grep -q 'Server name validation failed' "$rp_out" \
     && core_logged_since "$wrong_mark" 'rejected: 403 source-identity-(mismatch|changed)' \
     || abort "discovery through a name the certificate does not carry did not fail TLS (exit $status)"
-  [[ "$(platform_sql "select count(*) from identivyr.observation_run where source_system = '$PG_SOURCE' and status = 'PUBLISHED' and run_id <> all (array['$run1','$run2','$rotated','$run3','$run4','$run5']::uuid[])")" == "0" ]] \
+  [[ "$(platform_sql "select count(*) from identivyr.observation_run where source_system = '$PG_SOURCE' and status = 'PUBLISHED' and run_id <> all (array['$run1','$run2','$PG_GOVERNANCE_RUN','$PG_PEOPLE_RUN','$rotated','$crowded','$run3','$run4','$run5']::uuid[])")" == "0" ]] \
     || abort "a run through the wrong name was published"
   pass "discovery through idv-pg-wrongname (not in the target's certificate) failed TLS verification; nothing published"
 
@@ -1813,6 +1995,196 @@ cmd_postgresql_discover() {
   pass "no store password, private key or canary value (row, function body, policy expression) in a log; none stored"
   rm -f "$RP_LOGS"
   echo "M1.3a discovery verified: PostgreSQL target -> in-network read plane (client certificate) -> mTLS -> core policy -> observations (project $PROJECT)."
+}
+
+# Who answers for every identity (owners-report, FR-028), against the evaluation that was just recorded on the same evidence.
+owners_report() { # working directory, label, declarations file, core configuration [person]
+  local work="$1" label="$2" declarations="$3" config="$4" person before status=0
+  person="${5:-}"
+  [[ -n "$person" ]] || person="$("$(python_cmd)" -c 'import collections,json,sys
+print(collections.Counter(o["owner"] for o in json.load(open(sys.argv[1], encoding="utf-8"))["nonHumanOwners"]).most_common(1)[0][0])' "$(native_path "$declarations")")" || return 1
+  before="$(observation_state) $(platform_sql "select count(*) from identivyr.governance_evaluation")"
+  one() { # output file [option...]
+    IDENTIVYR_CORE_SECRETS_DIR="$(native_path "$SECRETS_DIR/core-runtime")" IDENTIVYR_PLATFORM_DB_PORT="$PLATFORM_DB_PORT" \
+      IDENTIVYR_GOVERNANCE_DECLARATIONS="$(native_path "$declarations")" IDENTIVYR_OWNERS_REPORT="$(native_path "$1")" \
+      java -jar "$(native_path "$(core_jar)")" owners-report "--spring.config.additional-location=$config" "${@:2}" >"$work/$label.owners.log" 2>&1
+  }
+  one "$work/$label.owners.json" && one "$work/$label.owner.json" "--identivyr.owners-report.person=$person" \
+    && one "$work/$label.owners.txt" --identivyr.owners-report.format=text || { cat "$work/$label.owners.log" >&2; return 1; }
+  [[ "$(observation_state) $(platform_sql "select count(*) from identivyr.governance_evaluation")" == "$before" ]] || return 1
+  platform_sql "with e as (select evaluation_sequence as n, document::json as d from identivyr.governance_evaluation order by 1 desc limit 1)
+    select json_build_object('evaluation', e.d,
+      'findings', coalesce((select json_agg(json_build_object('source', f.object_source, 'type', f.object_type, 'object', f.object_id,
+          'problem', f.document::json #>> '{detail,problem}', 'owner', f.document::json #>> '{detail,declaredOwner,nativeId}',
+          'person', f.document::json #>> '{detail,declaredPerson,nativeId}'))
+        from identivyr.governance_finding f where f.rule = 'G02' and f.open and f.change <> 'NOT_VERIFIABLE' and f.evaluation_sequence = e.n), '[]'::json),
+      'names', (select coalesce(json_agg(distinct v.facts->>'display_name'), '[]'::json) from identivyr.source_object o
+        join identivyr.source_object_version v on v.object_id = o.object_id and v.version = o.current_version where o.object_type = 'hr.employee')) from e" \
+    > "$work/$label.owners-state.json"
+  "$(python_cmd)" "$(native_path "$HERE/owners_check.py")" "$(native_path "$work/$label.owners.json")" "$(native_path "$work/$label.owner.json")" \
+    "$(native_path "$work/$label.owners-state.json")" "$(native_path "$declarations")" | sed 's/^/     /'
+  return "${PIPESTATUS[0]}"
+}
+
+# The lists of the API (UIR-003, UIR-004) against the two commands: after owners_report with the same directory and label.
+# The core that is running ends: this one is a core of its own.
+reports_api() { # working directory, label, core configuration [option of reports_api.py...]
+  local work="$1" label="$2" config="$3"
+  stop_core
+  IDENTIVYR_CORE_SECRETS_DIR="$(native_path "$SECRETS_DIR/core-runtime")" IDENTIVYR_PLATFORM_DB_PORT="$PLATFORM_DB_PORT" \
+    IDENTIVYR_CREDENTIALS_REPORT="$(native_path "$work/$label.credentials.json")" \
+    java -jar "$(native_path "$(core_jar)")" credentials-report "--spring.config.additional-location=$config" >"$work/$label.credentials.log" 2>&1 \
+    || { cat "$work/$label.credentials.log" >&2; return 3; }
+  IDENTIVYR_CORE_SECRETS_DIR="$(native_path "$SECRETS_DIR/core-runtime")" IDENTIVYR_CORE_PORT="$CORE_PORT" IDENTIVYR_PLATFORM_DB_PORT="$PLATFORM_DB_PORT" \
+    IDENTIVYR_VIEWED_OBJECT_KEYS_FILE="$(native_path "$VIEWED_OBJECT_KEYS")" \
+    "$(python_cmd)" "$(native_path "$HERE/reports_api.py")" "$CORE_PORT" "$(native_path "$work/$label.owners.json")" \
+    "$(native_path "$work/$label.credentials.json")" "$(native_path "$SECRETS_DIR")" "$(native_path "$work/$label.api.log")" "${@:4}" \
+    -- java -jar "$(native_path "$(core_jar)")" "--spring.config.additional-location=$config" | sed 's/^/     /'
+  return "${PIPESTATUS[0]}"
+}
+
+reports_api_problem() { # exit status of reports_api
+  case "$1" in
+    2) echo "the core did not start, so the lists of the API were not compared" ;;
+    3) echo "credentials-report ended with an error, so the lists of the API were not compared" ;;
+    *) echo "the lists of the API differ from the commands, or could not be read" ;;
+  esac
+}
+
+# The findings about the login roles of the target, from the real discovery to the correction. The expected answer comes
+# from the server and the declarations (postgresql_governance.py), never from the product.
+pg_governance() { # the run that observed the roles
+  local work="$REPOSITORY/.lab-data/$PROJECT/postgresql-governance" config active left person app status=0
+  mkdir -p "$work"
+  restart_core() { stop_core; cat "$CORE_LOG" >> "$RP_LOGS"; rm -f "$CORE_LOG"; INGEST_ADDRESS="$1"; start_core; }
+  evaluate_roles() { # label run [option of declare and check...] -- [option of check...]
+    local label="$1" run="$2" options=()
+    shift 2
+    while [[ "$1" != -- ]]; do options+=("$1"); shift; done
+    shift
+    "$(python_cmd)" "$(native_path "$HERE/postgresql_governance.py")" declare "$(native_path "$work/$label.declarations.json")" "$PG_SOURCE" "${options[@]}"
+    IDENTIVYR_CORE_SECRETS_DIR="$(native_path "$SECRETS_DIR/core-runtime")" IDENTIVYR_PLATFORM_DB_PORT="$PLATFORM_DB_PORT" \
+      IDENTIVYR_GOVERNANCE_DECLARATIONS="$(native_path "$work/$label.declarations.json")" \
+      java -jar "$(native_path "$(core_jar)")" governance-evaluate "--spring.config.additional-location=$config" >"$work/$label.log" 2>&1 || status=$?
+    sed 's/^/     /' "$work/$label.log"
+    [[ "$status" == 0 ]] || abort "governance-evaluate failed (exit $status)"
+    "$POSTGRESQL_LAB" login-roles > "$work/$label.roles.tsv"
+    platform_sql "with e as (select evaluation_sequence as n, document::json as d from identivyr.governance_evaluation order by 1 desc limit 1)
+      select json_build_object('source', '$PG_SOURCE', 'sequence', e.n,
+        'controls', (select json_agg(c) from json_array_elements(e.d -> 'controls') c where c ->> 'source' = '$PG_SOURCE'),
+        'assessments', (select json_agg(a) from json_array_elements(e.d -> 'assessments') a where a ->> 'source' = '$PG_SOURCE' and a ->> 'rule' = 'G02'),
+        'findings', coalesce((select json_agg(json_build_object('object', f.object_id, 'open', f.open, 'change', f.change,
+            'sequence', f.evaluation_sequence, 'severity', f.severity, 'problem', f.document::json #>> '{detail,problem}',
+            'person', f.document::json #>> '{detail,declaredPerson,nativeId}',
+            'run', f.document::json #>> '{evidence,0,observed,runId}'))
+          from identivyr.governance_finding f where f.object_source = '$PG_SOURCE' and f.object_type = 'pg.role'), '[]'::json)) from e" > "$work/$label.json"
+    "$(python_cmd)" "$(native_path "$HERE/postgresql_governance.py")" check "$(native_path "$work/$label.roles.tsv")" "$(native_path "$work/$label.json")" \
+      "$label" --run "$run" "${options[@]}" "$@" | sed 's/^/     /'
+    [[ "${PIPESTATUS[0]}" == 0 ]] || abort "the findings about login roles differ from the server ($label)"
+  }
+
+  cmd_service_pki
+  cmd_hr_export
+  write_discovery_configuration
+  restart_core 127.0.0.1
+  run_read_plane_discovery >"$rp_out" 2>&1 || abort "HR discovery failed (exit $?)"
+  [[ "$(run_status hr)" == "PUBLISHED COMPLETE" ]] || abort "the HR run was not published complete"
+  cat > "$READ_PLANE_WORK_DIR/core-ingest.yml" <<EOF
+identivyr:
+  observation-ingest:
+    clients:
+      - identity: "$READ_PLANE_IDENTITY"
+        connector-instances:
+$(hr_connector_policy)
+      - identity: "$PG_READ_PLANE_IDENTITY"
+        connector-instances:
+$(postgresql_connector_policy)
+EOF
+  cat > "$work/core-identity.yml" <<EOF
+identivyr:
+  identity:
+    authoritative-source: hr
+EOF
+  config="file:$(mixed_path "$READ_PLANE_WORK_DIR/core-ingest.yml"),file:$(mixed_path "$work/core-identity.yml")"
+  restart_core "$(ingest_bind "$(pg_setting network)")"
+  employee() { # employment status
+    platform_sql "select o.native_id from identivyr.source_object o join identivyr.source_object_version v on v.object_id = o.object_id
+      and v.version = o.current_version where o.source_system = 'hr' and o.object_type = 'hr.employee'
+      and v.facts ->> 'employment_status' = '$1' order by 1 limit 1"
+  }
+  active="$(employee active)"
+  left="$(employee terminated)"
+  [[ -n "$active" && -n "$left" ]] || abort "the HR data lack an employee in service or one who left"
+  # Two login roles of the fixtures: one will be a person's, the other an application's.
+  read -r person app < <("$POSTGRESQL_LAB" login-roles | awk -F'\t' '$2 == "t" && $3 ~ /^idv_/ && $3 != "idv_discovery" {print $3}' | head -n 2 | xargs)
+  [[ -n "$app" ]] || abort "the fixtures have fewer than two login roles"
+
+  evaluate_roles undeclared "$1" --
+  pass "with nothing declared, every role that can log in is a finding, the first superuser included, and no other role is"
+  evaluate_roles declared "$1" --personal "$person" --owner "$app=$left" --owner "idv_discovery=$active" -- --left "$left" \
+    --change "$person=CLOSED_COMPLIANT" --change "idv_discovery=CLOSED_COMPLIANT" --change "$app=CHANGED"
+  pass "declared: $person (a person's) and idv_discovery (owner in service) closed on the observation of run $1; $app stays open, its owner left"
+  owners_report "$work" declared "$work/declared.declarations.json" "$config" || abort "owners-report differs from the evaluation"
+  pass "owners-report: the same answers for every role, the declared owners and no name of a person; nothing written"
+  reports_api "$work" declared "$config" || abort "$(reports_api_problem $?)"
+  pass "API: the register of owners and the credentials are those of the two commands; no secret of the lab in them"
+  restart_core "$INGEST_ADDRESS"
+  "$POSTGRESQL_LAB" role-login "$app" off >/dev/null
+  pg_discover_once "$rp_out" || abort "PostgreSQL discovery failed (exit $?)"
+  PG_GOVERNANCE_RUN="$(pg_latest_run)"
+  evaluate_roles corrected "$PG_GOVERNANCE_RUN" --personal "$person" --owner "$app=$left" --owner "idv_discovery=$active" -- --left "$left" \
+    --change "$app=CLOSED_COMPLIANT"
+  "$POSTGRESQL_LAB" role-login "$app" on >/dev/null
+  pass "$app without LOGIN: closed by run $PG_GOVERNANCE_RUN, which observed the correction"
+  pg_personal_roles
+  write_postgresql_configuration
+  restart_core "$INGEST_ADDRESS"
+}
+
+# The roles that are declared to be somebody's, while that person leaves, is deleted from HR and comes back. Called by
+# pg_governance, with its functions and variables. The expected answer comes from the server and from the files of HR.
+pg_personal_roles() {
+  local employees="$HR_EXPORT_DIR/employees.csv" before="$work/employees-before.csv" address="$INGEST_ADDRESS" someone
+  cp "$employees" "$before"
+  chmod u+w "$employees" # the export is read-only
+  someone="$("$(python_cmd)" -c 'import csv,sys
+rows = list(csv.DictReader(open(sys.argv[1], encoding="utf-8")))
+bosses = {r["manager_employee_number"] for r in rows}
+print(next(r["employee_number"] for r in rows if r["employment_status"] == "active" and r["employee_number"] not in {*bosses, sys.argv[2]}))' \
+    "$(native_path "$before")" "$active")"
+  [[ -n "$someone" ]] || abort "the HR data lack an employee in service whom nobody reports to"
+  people_changed() { # what, expected outcome of the run
+    [[ "$1" == none ]] || "$(python_cmd)" "$(native_path "$HERE/postgresql_governance.py")" hr "$(native_path "$employees")" "$someone" "$1"
+    restart_core 127.0.0.1
+    run_read_plane_discovery >"$rp_out" 2>&1 || [[ "$2" != COMPLETE ]] || abort "HR discovery failed (exit $?)"
+    [[ "$(run_status hr)" == "PUBLISHED $2" ]] || abort "the HR run is '$(run_status hr)', not PUBLISHED $2"
+    restart_core "$address"
+  }
+  of_people() { # label [option of check...]
+    evaluate_roles "$1" "$PG_PEOPLE_RUN" --person "$person=$someone" --person "$app=E-NOBODY" --owner "idv_discovery=$active" -- \
+      --hr "$(native_path "$employees")" --hr-before "$(native_path "$before")" "${@:2}"
+  }
+  pg_discover_once "$rp_out" || abort "PostgreSQL discovery failed (exit $?)"
+  PG_PEOPLE_RUN="$(pg_latest_run)"
+  of_people person-employed --change "$app=OPENED"
+  pass "$person is declared to be of an employee in service: compliant; $app of a number that HR never had: a finding"
+  people_changed terminated COMPLETE
+  of_people person-left --change "$person=OPENED"
+  pass "that employee left in the HR data: $person, which can still log in, is a finding"
+  owners_report "$work" person-left "$work/person-left.declarations.json" "$config" "$someone" || abort "owners-report differs from the evaluation"
+  pass "owners-report: the same answers, and the question about that employee gives $person"
+  people_changed deleted COMPLETE
+  of_people person-deleted --change "$person=CHANGED"
+  pass "HR deleted the record: the finding stays, as serious as before"
+  cp "$before" "$employees"
+  people_changed unreadable PARTIAL
+  of_people person-unreadable --hr-incomplete --change "$person=NOT_VERIFIABLE" --change "$app=NOT_VERIFIABLE"
+  pass "HR data that were not read whole: nothing closes and nobody is accused"
+  cp "$before" "$employees"
+  people_changed none COMPLETE
+  of_people person-back --change "$person=CLOSED_COMPLIANT"
+  chmod u-w "$employees"
+  pass "the employee is back in service: closed"
 }
 
 cmd_postgresql_lifecycle() {
@@ -1915,6 +2287,10 @@ source_latest_run() { # source
   platform_sql "select run_id from identivyr.observation_run where source_system = '$1' order by received_at desc limit 1"
 }
 
+source_latest_published() { # source
+  platform_sql "select run_id from identivyr.observation_run where source_system = '$1' and status = 'PUBLISHED' order by received_at desc limit 1"
+}
+
 source_runs() { # source
   platform_sql "select count(*) from identivyr.observation_run where source_system = '$1'"
 }
@@ -2003,6 +2379,43 @@ cmd_active_directory_discover() {
   [[ "$(source_versions "$AD_SOURCE")" == "$versions" ]] || abort "the rotation of the password added versions"
   "$AD_LAB" denials >/dev/null || abort "the target-side denials differ after the rotation"
   pass "run $rotated with the new password: the same facts; the same operations denied as before"
+
+  # A DC that answers busy (51): asked again, a bind, a read and a further page alike; always busy, the run fails with that
+  # cause and nothing is concluded from it. A wrong password is tried once, also when it could lock the account.
+  local busy asked absent_busy busy_status=0
+  absent_busy="$(source_not_observed "$AD_SOURCE")"
+  printf 'connector.setting.port=1636\n' >> "$AD_READ_PLANE_WORK_DIR/read-plane.properties"
+  "$AD_LAB" relay binds || abort "the relay did not start"
+  ad_discover_once "$rp_out" || busy_status=$?
+  asked="$("$AD_LAB" relay-stop | sort | uniq -c | xargs)"
+  [[ "$busy_status" == 5 && "$asked" == "5 bind busy" ]] && grep -q 'the source could not be read: UNAVAILABLE active-directory.busy' "$rp_out" \
+    || abort "a discovery of a busy DC did not fail with its cause after 1 + 4 binds (exit $busy_status, $asked)"
+  [[ "$(source_not_observed "$AD_SOURCE")" == "$absent_busy" && "$(source_versions "$AD_SOURCE")" == "$versions" \
+     && "$(source_latest_published "$AD_SOURCE")" == "$rotated" ]] \
+    || abort "a discovery of a busy DC changed what is known of the source"
+  pass "always busy: one bind of the health check and four of the run, then active-directory.busy; nothing published, nothing marked not observed"
+  "$AD_LAB" relay once || abort "the relay did not start"
+  ad_discover_once "$rp_out" || abort "the discovery of a DC that was busy for a while failed (exit $?)"
+  asked="$("$AD_LAB" relay-stop | sort | uniq -c | xargs)"
+  [[ "$asked" =~ ^"2 bind busy 1 bind passed 1 page busy "[0-9]+" page passed 1 search busy "[0-9]+" search passed"$ ]] \
+    || abort "the relay did not refuse a bind, a search and a page: $asked"
+  busy="$(source_latest_run "$AD_SOURCE")"
+  [[ "$busy" != "$rotated" && "$(source_versions "$AD_SOURCE")" == "$versions" && "$(ad_coverage "$busy")" == "COMPLETE BRACKETED" ]] \
+    || abort "run $busy of a DC that was busy for a while is not complete, or added versions"
+  ad_compare "run $busy"
+  pass "run $busy, busy at a bind, a search and a page: complete and bracketed, the same facts ($asked)"
+  "$AD_LAB" relay none || abort "the relay did not start"
+  mv "$AD_READ_PLANE_SECRETS_DIR/active_directory_password" "$AD_READ_PLANE_SECRETS_DIR/active_directory_password.kept"
+  (umask 077; printf 'not-the-password' > "$AD_READ_PLANE_SECRETS_DIR/active_directory_password")
+  busy_status=0
+  ad_discover_once "$rp_out" || busy_status=$?
+  mv "$AD_READ_PLANE_SECRETS_DIR/active_directory_password.kept" "$AD_READ_PLANE_SECRETS_DIR/active_directory_password"
+  asked="$("$AD_LAB" relay-stop | sort | uniq -c | xargs)"
+  [[ "$busy_status" == 5 && "$asked" == "2 bind passed" ]] \
+    && grep -q 'the source could not be read: AUTHENTICATION active-directory.authentication-failed' "$rp_out" \
+    || abort "a wrong password was not tried once by the health check and once by the run (exit $busy_status, $asked)"
+  pass "wrong password: one bind of the health check, one of the run"
+  write_active_directory_read_plane "$base"
 
   # Incremental discovery: what a USN query of the read identity would see after a deletion (evidence for
   # ADR-040 §4: deferred). The user, its tombstone and the membership values its deletion removed are all
@@ -2296,6 +2709,531 @@ cmd_active_directory_lifecycle() {
   echo "Active Directory lab lifecycle completed (project $PROJECT)."
 }
 
+# --- FR-043, ADR-061: an enterprise Keycloak realm, and whom it trusts (infra/enterprise-keycloak-lab) ----
+#
+# Same container model as M1.3 (ADR-040 §5): one read-plane container on the target's own network, with only this
+# target's client secret and the read plane's own Keycloak service identity mounted. The administrative Keycloak of this
+# lab is another one, and is neither read nor changed.
+
+KC_LAB="$REPOSITORY/infra/enterprise-keycloak-lab/keycloak-lab.sh"
+KC_WORK_DIR="$REPOSITORY/.lab-data/$PROJECT/keycloak"
+KC_SOURCE=corp-keycloak
+KC_INSTANCE=corp-keycloak-1
+KC_READ_PLANE_IDENTITY="spiffe://identivyr.lab/read-plane/keycloak"
+KC_READ_PLANE_SECRETS_DIR="$SECRETS_DIR/read-plane-keycloak"
+KC_READ_PLANE_WORK_DIR="$REPOSITORY/.lab-data/$PROJECT/read-plane-keycloak"
+# What each way of asking lets the core accept: the realm alone, whom it trusts, its accounts, and everything.
+KC_OBJECTS_REALM="keycloak.realm, keycloak.group, keycloak.realm-role"
+KC_RELATIONSHIPS_REALM="keycloak.subgroup-of, keycloak.includes-realm-role"
+KC_OBJECTS_TRUSTS="keycloak.identity-provider, keycloak.user-federation"
+KC_RELATIONSHIPS_TRUSTS="keycloak.trusts-identity-provider, keycloak.trusts-directory"
+KC_OBJECTS_ACCOUNTS="keycloak.user"
+KC_RELATIONSHIPS_ACCOUNTS="keycloak.linked-to-identity-provider, keycloak.from-directory, keycloak.member-of, keycloak.has-realm-role"
+KC_OBJECTS_ALL="keycloak.client, keycloak.client-role"
+KC_RELATIONSHIPS_ALL="keycloak.has-client-role, keycloak.includes-client-role, keycloak.role-of-client"
+
+kc_setting() { # name: from the connector settings the Keycloak lab wrote (no secrets)
+  sed -n "s/^$1=//p" "$KC_WORK_DIR/connector.properties"
+}
+
+# The core's policy for the realm: the whole source, its types named one by one; at most bracketed; the realm pinned.
+keycloak_connector_policy() { # realm|trusts|accounts|all [pinned source identity]
+  local objects="$KC_OBJECTS_REALM" relationships="$KC_RELATIONSHIPS_REALM"
+  if [[ "$1" != realm ]]; then
+    objects+=", $KC_OBJECTS_TRUSTS"
+    relationships+=", $KC_RELATIONSHIPS_TRUSTS"
+  fi
+  if [[ "$1" == accounts || "$1" == all ]]; then
+    objects+=", $KC_OBJECTS_ACCOUNTS"
+    relationships+=", $KC_RELATIONSHIPS_ACCOUNTS"
+  fi
+  if [[ "$1" == all ]]; then
+    objects+=", $KC_OBJECTS_ALL"
+    relationships+=", $KC_RELATIONSHIPS_ALL"
+  fi
+  cat <<EOF
+          - id: $KC_INSTANCE
+            source: $KC_SOURCE
+            connector-type: keycloak
+            modes: [FULL]
+            grants:
+              - partitions: [source]
+                object-types: [$objects]
+                relationship-types: [$relationships]
+            consistency: [BRACKETED]
+            capabilities: [FULL_DISCOVERY, PAGINATION, CHANGE_BRACKETING]
+            source-identity: "${2:-$(kc_setting source-identity)}"
+EOF
+}
+
+write_keycloak_configuration() { # realm|trusts|accounts|all [pinned source identity]
+  mkdir -p "$READ_PLANE_WORK_DIR"
+  cat > "$READ_PLANE_WORK_DIR/core-ingest.yml" <<EOF
+identivyr:
+  observation-ingest:
+    clients:
+      - identity: "$KC_READ_PLANE_IDENTITY"
+        connector-instances:
+$(keycloak_connector_policy "$@")
+      - identity: "$AD_READ_PLANE_IDENTITY"
+        connector-instances:
+$(active_directory_connector_policy)
+EOF
+}
+
+write_keycloak_read_plane() { # realm|trusts|accounts|all [setting=value...]; with 'realm' no setting asks for more
+  local setting
+  local -a more=()
+  [[ "$1" == realm ]] || more+=(read-trusts=true)
+  [[ "$1" != accounts && "$1" != all ]] || more+=(read-accounts=true)
+  [[ "$1" != all ]] || more+=(read-clients=true)
+  shift
+  set -- "${more[@]}" "$@"
+  mkdir -p "$KC_READ_PLANE_WORK_DIR"
+  cat > "$KC_READ_PLANE_WORK_DIR/read-plane.properties" <<EOF
+connector.instance=$KC_INSTANCE
+connector.type=keycloak
+connector.source=$KC_SOURCE
+connector.setting.realm=corp
+connector.setting.client-id=$(kc_setting client-id)
+connector.setting.ca-file=/etc/identivyr/target-ca.pem
+core.endpoint=https://host.docker.internal:$INGEST_PORT
+core.identity=$CORE_IDENTITY
+tls.keystore=/etc/identivyr/service.p12
+tls.truststore=/etc/identivyr/service-truststore.p12
+delivery.batch-size=200
+EOF
+  [[ " $*" == *" server="* ]] || set -- "server=$(kc_setting server)" "$@"
+  for setting in "$@"; do echo "connector.setting.$setting" >> "$KC_READ_PLANE_WORK_DIR/read-plane.properties"; done
+}
+
+kc_discover_once() { # output-file
+  read_plane_container_once "$1" "$(kc_setting network)" read-plane-keycloak "$KC_READ_PLANE_WORK_DIR/read-plane.properties" \
+    "$(kc_setting ca-file)" "$KC_READ_PLANE_SECRETS_DIR"
+}
+
+# The core, listening where the read-plane containers of the given network reach it.
+kc_core_on() { # network
+  if [[ -n "$CORE_PID" ]]; then
+    cat "$CORE_LOG" >> "$RP_LOGS"
+    stop_core
+  fi
+  INGEST_ADDRESS="$(ingest_bind "$1")"
+  start_core
+}
+
+kc_same() { # label [compare.py options...]: what was published, against Keycloak's API and against its database
+  local label="$1" reference
+  shift
+  store_dump "$KC_SOURCE" "$KC_WORK_DIR/store.json"
+  "$KC_LAB" dump > "$KC_WORK_DIR/dump.json" || abort "$label: the realm could not be read by its administrator"
+  "$KC_LAB" database > "$KC_WORK_DIR/database.json" || abort "$label: the realm's database could not be read"
+  for reference in dump database; do
+    "$(python_cmd)" "$(native_path "$REPOSITORY/infra/enterprise-keycloak-lab/compare.py")" "$(native_path "$KC_WORK_DIR/store.json")" \
+      "$(native_path "$KC_WORK_DIR/$reference.json")" "$@" | sed "s/^/     $reference: /"
+    [[ "${PIPESTATUS[0]}" == 0 ]] || abort "$label: what was published differs from Keycloak ($reference)"
+  done
+}
+
+kc_run() { # what [expected exit status: 0]: one discovery; its run is in KC_RUN
+  local status=0
+  kc_discover_once "$rp_out" || status=$?
+  [[ "$status" == "${2:-0}" ]] || abort "$1: the discovery ended with $status, not ${2:-0}"
+  KC_RUN="$(source_latest_run "$KC_SOURCE")"
+}
+
+# One discovery that asks only for addresses in the list and leaves Keycloak's database as it was.
+kc_unchanged() { # what [expected exit status: 0]
+  "$KC_LAB" fingerprint > "$KC_WORK_DIR/before.txt"
+  "$KC_LAB" mark
+  kc_run "$@"
+  "$KC_LAB" requests > "$KC_WORK_DIR/requests.txt"
+  "$KC_LAB" fingerprint > "$KC_WORK_DIR/after.txt"
+  cmp -s "$KC_WORK_DIR/before.txt" "$KC_WORK_DIR/after.txt" || abort "$1 changed Keycloak's database: $(diff "$KC_WORK_DIR/before.txt" "$KC_WORK_DIR/after.txt" | head -4)"
+  "$(python_cmd)" "$(native_path "$REPOSITORY/infra/enterprise-keycloak-lab/compare.py")" --requests "$(native_path "$KC_WORK_DIR/requests.txt")" \
+    || abort "$1 asked for an address that is not in the list"
+}
+
+# A discovery that must be refused by the connector, with the given code: nothing published, nothing held to be gone.
+kc_refused() { # what code
+  local published gone status=0
+  published="$(source_latest_published "$KC_SOURCE")"
+  gone="$(source_not_observed "$KC_SOURCE")"
+  "$KC_LAB" mark
+  kc_discover_once "$rp_out" || status=$?
+  [[ "$status" == 5 ]] && grep -q "the source could not be read: [A-Z_]* $2\$" "$rp_out" \
+    || abort "$1: not refused with $2 (exit $status)"
+  [[ "$(source_latest_published "$KC_SOURCE")" == "$published" && "$(source_not_observed "$KC_SOURCE")" == "$gone" ]] \
+    || abort "$1: something was published, or held to be gone"
+  "$KC_LAB" requests > "$KC_WORK_DIR/requests.txt"
+  ! grep -qE '/clients\?first=|/users\?[^ ]*createdAfter=0&first=|corp/groups\?' "$KC_WORK_DIR/requests.txt" \
+    || abort "$1: a list of accounts, groups or clients was asked for before the refusal"
+  pass "refused, $1: $2; no list was asked for, nothing published, nothing held to be gone"
+}
+
+kc_trust() { # label [report options...]
+  local label="$1"
+  shift
+  IDENTIVYR_CORE_SECRETS_DIR="$(native_path "$SECRETS_DIR/core-runtime")" IDENTIVYR_PLATFORM_DB_PORT="$PLATFORM_DB_PORT" \
+    IDENTIVYR_TRUST_REPORT="$(native_path "$KC_WORK_DIR/trust-$label")" \
+    java -jar "$(native_path "$(core_jar)")" trust-report "$@" \
+    "--spring.config.additional-location=file:$(mixed_path "$READ_PLANE_WORK_DIR/core-ingest.yml")" >&2 || abort "trust-report failed ($label)"
+}
+
+kc_trust_says() { # label python-expression over r (the report), T (its trusts by kind) and M (the reasons of what is missing)
+  "$(python_cmd)" -c 'import json,sys
+r=json.load(open(sys.argv[1],encoding="utf-8")); M=[m["reason"] for m in r["missing"]]
+T={k:[t for t in r["trusts"] if t["trusts"]==k] for k in ("identity-provider","directory","client-with-service-account")}
+sys.exit(0 if eval(sys.argv[2]) else 1)' "$(native_path "$KC_WORK_DIR/trust-$1")" "$2" || abort "trust-report ($1) does not say: $2"
+}
+
+kc_entries() { # run: "status consistency" of every entry, with how many
+  platform_sql "select string_agg(e || ' ' || n, ', ' order by e) from (select status || ' ' || consistency e, count(*) n
+                from identivyr.observation_coverage where run_id = '$1' group by 1) c"
+}
+
+kc_entry() { # run type
+  platform_sql "select status || ' ' || consistency from identivyr.observation_coverage where run_id = '$1' and observed_type = '$2'"
+}
+
+kc_presence() { # native id
+  platform_sql "select presence from identivyr.source_object where source_system = '$KC_SOURCE' and native_id = '$1'"
+}
+
+kc_id() { # kind name: the identifier in Keycloak's own database, from the last comparison
+  "$(python_cmd)" -c 'import json,sys
+print(next(o[1] for o in json.load(open(sys.argv[1]))["objects"] if o[0]==sys.argv[2] and o[2]==sys.argv[3]))' \
+    "$(native_path "$KC_WORK_DIR/database.json")" "$1" "$2"
+}
+
+cmd_keycloak_discover() {
+  require_secrets
+  read_plane_service_identity read-plane-keycloak "$KC_READ_PLANE_IDENTITY" "$KC_READ_PLANE_SECRETS_DIR"
+  ad_service_identity
+  read_plane_jar >/dev/null
+  build_read_plane_image
+  "$AD_LAB" fixtures
+  "$AD_LAB" identity
+  "$AD_LAB" credential
+  "$KC_LAB" realm
+  "$KC_LAB" credential
+  "$KC_LAB" denials
+  local rp_out identity versions network
+  identity="$(kc_setting source-identity)"
+  network="$(kc_setting network)"
+  rp_out="$(mktemp)"
+  RP_LOGS="$(mktemp)"
+  abort() { stop_core; tail -n 40 "$CORE_LOG" >&2; rm -f "$rp_out" "$RP_LOGS"; fail "$1"; }
+  write_keycloak_configuration realm
+  write_keycloak_read_plane realm
+  kc_core_on "$network"
+  pass "core ready; its policy for $KC_INSTANCE grants the realm, its groups and its roles, pinned to $identity"
+
+  # Nothing asked for: neither trusts nor accounts nor clients. Each is said to be not read, and never shown as none.
+  kc_unchanged "the first discovery"
+  [[ "$(kc_entries "$KC_RUN")" == "COMPLETE BRACKETED 5" ]] || abort "run $KC_RUN is not 5 complete, bracketed entries: $(kc_entries "$KC_RUN")"
+  ! grep -qE '/clients\?first=|/clients/[^ ]*/roles|/users\?[^ ]*createdAfter=0&first=|/users/count|/members\?|/roles/[^ ]*/users\?|/identity-provider/|/components' "$KC_WORK_DIR/requests.txt" \
+    || abort "trusts, accounts or clients were asked for without anybody wanting it"
+  kc_same "the realm alone" --read realm
+  kc_trust realm
+  kc_trust_says realm 'M == ["trusts-not-read", "accounts-not-read", "clients-not-read"] and r["trusts"] == [] and "effects" not in r["sources"][0]'
+  kc_trust realm-text --identivyr.trust-report.format=text
+  grep -q 'trusts NOT READ, accounts NOT READ, clients NOT READ' "$KC_WORK_DIR/trust-realm-text" || abort "the report as text does not say what was not read"
+  pass "run $KC_RUN, nothing asked for: groups and roles, complete and bracketed; trusts, accounts and clients said to be not read; Keycloak's database unchanged"
+
+  # Trusts alone: whom the realm trusts, with no count of accounts.
+  write_keycloak_configuration trusts
+  write_keycloak_read_plane trusts
+  kc_core_on "$network"
+  kc_unchanged "the discovery with trusts"
+  [[ "$(kc_entries "$KC_RUN")" == "COMPLETE BRACKETED 9" ]] || abort "run $KC_RUN is not 9 complete, bracketed entries: $(kc_entries "$KC_RUN")"
+  ! grep -qE '/users\?[^ ]*(createdAfter=0&first=|idpAlias=)|/users/count|/members\?|/roles/[^ ]*/users\?' "$KC_WORK_DIR/requests.txt" || abort "accounts were asked for without anybody wanting it"
+  kc_same "with trusts" --read trusts
+  kc_trust trusts
+  kc_trust_says trusts 'M == ["accounts-not-read", "clients-not-read", "provider-configuration-not-read"] and len(T["identity-provider"]) == 3 and not any("linked_accounts" in t for t in r["trusts"])'
+  pass "run $KC_RUN, trusts asked for: the providers, no account; Keycloak's database unchanged"
+
+  # The whole realm, against the API and the database.
+  write_keycloak_configuration all
+  write_keycloak_read_plane all
+  kc_core_on "$network"
+  kc_unchanged "the discovery of everything"
+  [[ "$(platform_sql "select status || ' ' || outcome || ' ' || consistency || ' ' || coalesce(source_identity, '-') || ' ' || delivered_by
+                      from identivyr.observation_run where run_id = '$KC_RUN'")" == "PUBLISHED COMPLETE BRACKETED $identity $KC_READ_PLANE_IDENTITY" ]] \
+    && [[ "$(kc_entries "$KC_RUN")" == "COMPLETE BRACKETED 19" ]] || abort "run $KC_RUN is not a published, complete, bracketed run of $identity with 19 entries"
+  kc_same "everything"
+  pass "run $KC_RUN: the whole realm, complete and bracketed; equal to Keycloak's API and to its database, both ways; the database of Keycloak unchanged"
+  versions="$(source_versions "$KC_SOURCE")"
+  kc_run "the discovery of an unchanged realm"
+  [[ "$(source_versions "$KC_SOURCE")" == "$versions" ]] || abort "an unchanged realm added versions"
+  pass "run $KC_RUN: unchanged realm, no version added ($versions)"
+
+  # The secret is not a fact that is read: the rotation adds no version. The old one is searched for at the end too.
+  (umask 077; cp "$KC_READ_PLANE_SECRETS_DIR/keycloak_client_secret" "$KC_WORK_DIR/client-secret-before")
+  "$KC_LAB" rotate || abort "the client secret was not rotated, or the old one still works"
+  ! cmp -s "$KC_WORK_DIR/client-secret-before" "$KC_READ_PLANE_SECRETS_DIR/keycloak_client_secret" || abort "the read plane still has the old client secret"
+  kc_unchanged "the discovery after the rotation"
+  [[ "$(source_versions "$KC_SOURCE")" == "$versions" ]] || abort "the rotation of the client secret added versions"
+  "$KC_LAB" denials >/dev/null || abort "what Keycloak refuses to the reader differs after the rotation"
+  pass "run $KC_RUN with the new client secret: the same facts; the same operations denied as before"
+
+  # A client that has lost its service account: a question about it would make Keycloak create it again. It is not asked.
+  "$KC_LAB" step delete-user service-account-nightly-report
+  kc_unchanged "the discovery with a lost service account"
+  [[ "$(kc_entries "$KC_RUN")" == "COMPLETE BRACKETED 19" ]] || abort "a lost service account: $(kc_entries "$KC_RUN")"
+  kc_same "with a lost service account"
+  pass "run $KC_RUN: a client that has lost its service account doesn't get it back; Keycloak's database unchanged"
+
+  # A reader for which Keycloak would keep a session at every sign-in.
+  "$KC_LAB" step refresh-token on
+  kc_refused "with refresh tokens turned on for the reader" keycloak.reader-keeps-sessions
+  "$KC_LAB" step refresh-token off
+
+  # Whom the realm trusts: a directory is an observed domain only by the identifiers of its accounts.
+  "$KC_LAB" federate
+  "$KC_LAB" crossing
+  kc_core_on "$network"
+  # As Keycloak makes a directory, listing its accounts deletes those it no longer has: none is asked for.
+  kc_unchanged "the discovery with a directory that deletes accounts" 3
+  grep -q 'keycloak.directory-deletes-accounts' "$rp_out" && [[ "$(kc_entry "$KC_RUN" keycloak.user)" == "PARTIAL "* \
+     && "$(kc_entry "$KC_RUN" keycloak.user-federation)" == "COMPLETE BRACKETED" && "$(kc_presence "$(kc_id user anna)")" == OBSERVED ]] \
+     && ! grep -qE '/users\?[^ ]*(createdAfter=0&first=|idpAlias=)|/users/count|/members\?|/roles/[^ ]*/users\?' "$KC_WORK_DIR/requests.txt" \
+    || abort "accounts of a directory that deletes them: $(kc_entries "$KC_RUN")"
+  kc_trust refused
+  kc_trust_says refused '"entry-partial" in M and T["directory"][0]["observed_directory"]["reason"] == "accounts-not-read-completely" and "imported_accounts" not in T["directory"][0]'
+  pass "run $KC_RUN with a directory that deletes accounts: none asked for, nothing held to be gone, the rest read; Keycloak's database unchanged"
+  "$KC_LAB" step delete-missing off
+  kc_unchanged "the discovery of the federated realm"
+  [[ "$(kc_entries "$KC_RUN")" == "COMPLETE BRACKETED 19" ]] || abort "run $KC_RUN of the federated realm: $(kc_entries "$KC_RUN")"
+  kc_same "the federated realm"
+  kc_trust unproven
+  kc_trust_says unproven 'len(T["directory"]) == 1 and T["directory"][0]["observed_directory"]["state"] == "not-proven" and T["directory"][0]["observed_directory"]["reason"] == "no-directory-observed"'
+  write_active_directory_read_plane "$(ad_setting base-dns)"
+  kc_core_on "$(ad_setting network)"
+  ad_discover_once "$rp_out" || abort "the discovery of the directory failed (exit $?)"
+  kc_trust proven
+  kc_trust_says proven "T['directory'][0]['observed_directory'] == {'state': 'proven', 'domains': ['$(ad_setting domain-sid)'], 'sources': ['$AD_SOURCE'], 'identifiers_found': T['directory'][0]['imported_accounts'], 'identifiers': T['directory'][0]['imported_accounts'], 'computers': 6} and T['directory'][0]['imported_accounts'] > 100"
+  kc_trust_says proven 'sorted(t["facts"]["alias"] + str(t["linked_accounts"]) for t in T["identity-provider"]) == ["github0", "partner1", "supplier0"] and len(T["client-with-service-account"]) == 3 and all(t["certainty"] == "observed" for t in r["trusts"]) and "deletes an account" in r["sources"][0]["effects"]'
+  kc_trust text --identivyr.trust-report.format=text
+  pass "federated: the directory is the observed domain $(ad_setting domain-sid) by the objectGUID of every imported account; before the domain was observed, not proven"
+  kc_core_on "$network"
+
+  # The reader's rights, taken away and added one by one.
+  local right
+  for right in view-users view-realm view-clients; do
+    "$KC_LAB" step revoke "$right"
+    kc_refused "without $right" keycloak.rights-missing
+    "$KC_LAB" step grant "$right"
+  done
+  "$KC_LAB" step revoke view-identity-providers
+  kc_run "the discovery without view-identity-providers" 3
+  [[ "$(kc_entry "$KC_RUN" keycloak.identity-provider)" == "PARTIAL BRACKETED" && "$(kc_entry "$KC_RUN" keycloak.user)" == "COMPLETE BRACKETED" \
+     && "$(kc_presence "$(kc_id identity-provider partner)")" == OBSERVED ]] || abort "without view-identity-providers: $(kc_entries "$KC_RUN")"
+  kc_trust partial
+  kc_trust_says partial '"entry-partial" in M and len(T["identity-provider"]) == 3 and all(t["certainty"] == "uncertain" for t in T["identity-provider"])'
+  "$KC_LAB" step grant view-identity-providers
+  pass "run $KC_RUN without view-identity-providers: partial for the providers alone, none held to be gone, and the report says so"
+  "$KC_LAB" step scope off
+  kc_refused "without the scope of the administrative API" keycloak.unauthenticated
+  "$KC_LAB" step scope on
+  for right in manage-users manage-clients manage-realm manage-identity-providers manage-authorization create-client impersonation view-events view-authorization realm-admin; do
+    "$KC_LAB" step grant "$right"
+    kc_refused "with $right" keycloak.identity-can-write
+    "$KC_LAB" step revoke "$right"
+  done
+  "$KC_LAB" composite on
+  kc_refused "with manage-users inside view-users" keycloak.identity-can-write
+  "$KC_LAB" composite off
+  "$KC_LAB" step grant-payroll reader
+  kc_refused "with a role of another client" keycloak.identity-can-write
+  "$KC_LAB" step revoke-payroll reader
+  "$KC_LAB" step join empty
+  kc_refused "as a member of a group" keycloak.identity-can-write
+  "$KC_LAB" step leave empty
+  kc_run "the discovery with its own rights back"
+  kc_same "with its own rights back"
+  pass "run $KC_RUN: with exactly its own rights again, complete and equal to Keycloak"
+
+  # Something gone; something that changes while it is read; an account that the directory no longer has.
+  local gone
+  gone="$(kc_id user dario)"
+  "$KC_LAB" step delete-user dario
+  "$KC_LAB" churn 60 >/dev/null &
+  local churn=$!
+  kc_run "the discovery of a realm that changes"
+  [[ "$(kc_entry "$KC_RUN" keycloak.group)" == "COMPLETE FUZZY" && "$(kc_entry "$KC_RUN" keycloak.user)" == "COMPLETE BRACKETED" ]] \
+    || abort "while a group was being renamed: groups $(kc_entry "$KC_RUN" keycloak.group), accounts $(kc_entry "$KC_RUN" keycloak.user)"
+  [[ "$(kc_presence "$gone")" == NOT_OBSERVED_IN_COMPLETE_RUN && "$(kc_presence "$(kc_id group empty)")" == OBSERVED ]] \
+    || abort "while a group was being renamed: the deleted account is $(kc_presence "$gone")"
+  pass "run $KC_RUN while a group was being renamed: groups fuzzy, the other types bracketed; a deleted account not observed in a complete run"
+  wait "$churn" || abort "the group was not being renamed"
+
+  # What reading accounts can change in Keycloak: the place it keeps of a person who was moved, and nothing else. A person
+  # who is gone from the directory stays, and is answered as disabled.
+  local victim moved guid
+  read -r victim moved < <("$(python_cmd)" -c 'import json,sys; m=sorted(json.load(open(sys.argv[1]))["members"]["grp-all-staff"]); print(m[2], m[3])' \
+    "$(native_path "$AD_WORK_DIR/evaluation/evaluation.json")")
+  guid="$(kc_id user "$victim")"
+  "$AD_LAB" delete-user "$victim" >/dev/null
+  "$AD_LAB" move-user "$moved" >/dev/null
+  "$KC_LAB" step clear-caches
+  "$KC_LAB" place "$moved" > "$KC_WORK_DIR/place.txt"
+  "$KC_LAB" fingerprint > "$KC_WORK_DIR/before.txt"
+  "$KC_LAB" fingerprint but-places > "$KC_WORK_DIR/before-but-places.txt"
+  kc_run "the discovery after a person was moved and another left the directory"
+  "$KC_LAB" fingerprint > "$KC_WORK_DIR/after.txt"
+  "$KC_LAB" fingerprint but-places > "$KC_WORK_DIR/after-but-places.txt"
+  cmp -s "$KC_WORK_DIR/before-but-places.txt" "$KC_WORK_DIR/after-but-places.txt" || abort "reading accounts changed more than their places: $(diff "$KC_WORK_DIR/before-but-places.txt" "$KC_WORK_DIR/after-but-places.txt" | head -4)"
+  ! cmp -s "$KC_WORK_DIR/before.txt" "$KC_WORK_DIR/after.txt" && [[ "$("$KC_LAB" place "$moved")" != "$(cat "$KC_WORK_DIR/place.txt")" ]] \
+    || abort "the place of $moved did not change: this Keycloak does not do what the guide says"
+  [[ "$(kc_entries "$KC_RUN")" == "COMPLETE BRACKETED 19" && "$(kc_presence "$guid")" == OBSERVED ]] || abort "after a person left the directory: $(kc_entries "$KC_RUN"), $(kc_presence "$guid")"
+  kc_same "after a person was moved and another left" --disabled "$guid"
+  pass "run $KC_RUN: $moved was moved and $victim left the directory: in Keycloak's database only the place of $moved changed; $victim is still an account, answered as disabled"
+
+  # An account tied to a directory that is no longer in the realm: Keycloak deletes it when anybody lists it.
+  guid="$(kc_id user bruno)"
+  "$KC_LAB" orphan bruno
+  "$KC_LAB" fingerprint > "$KC_WORK_DIR/before.txt"
+  kc_run "the discovery of an account without its directory" 3
+  "$KC_LAB" fingerprint > "$KC_WORK_DIR/after.txt"
+  grep -q 'keycloak.accounts-left-out' "$rp_out" && [[ "$(kc_entry "$KC_RUN" keycloak.user)" == "PARTIAL "* && "$(kc_presence "$guid")" == OBSERVED ]] \
+    && [[ "$(diff "$KC_WORK_DIR/before.txt" "$KC_WORK_DIR/after.txt" | sed -n 's/^> \([a-z_]*\)|.*/\1/p' | grep -c '^user_entity$')" == 1 ]] \
+    || abort "an account without its directory: $(kc_entries "$KC_RUN"), $(kc_presence "$guid")"
+  kc_run "the discovery after Keycloak deleted the account"
+  [[ "$(kc_presence "$guid")" == NOT_OBSERVED_IN_COMPLETE_RUN ]] || abort "the account without its directory is $(kc_presence "$guid")"
+  kc_same "after Keycloak deleted an account" --disabled "$(kc_id user "$victim")"
+  pass "an account tied to a removed directory: deleted by Keycloak while it was read, as the guide says; partial and nothing concluded, then not observed in run $KC_RUN"
+
+  # Directories that answer for groups by themselves: the question that would copy accounts is not asked.
+  "$KC_LAB" step group-mapper LDAP_ONLY
+  kc_unchanged "the discovery with groups kept in the directory" 3
+  ! grep -q '/members?' "$KC_WORK_DIR/requests.txt" && [[ "$(kc_entry "$KC_RUN" keycloak.member-of)" == "PARTIAL "* ]] \
+    || abort "with groups kept in the directory: memberships $(kc_entry "$KC_RUN" keycloak.member-of)"
+  pass "run $KC_RUN with groups kept in the directory: memberships partial, never asked for; Keycloak's database unchanged"
+  "$KC_LAB" step group-mapper none
+
+  # Pages of two: the same realm.
+  "$KC_LAB" step unfederate
+  write_keycloak_read_plane all page-size=2
+  kc_run "the discovery in pages of two"
+  kc_same "in pages of two"
+  pass "run $KC_RUN in pages of two: complete, and equal to Keycloak"
+
+  # A wrong name, a wrong secret, a boundary not granted, another realm under the same name.
+  write_keycloak_read_plane all server=https://idv-keycloak-wrongname:8443
+  kc_refused "through a name its certificate does not carry" keycloak.tls
+  write_keycloak_read_plane all
+  mv "$KC_READ_PLANE_SECRETS_DIR/keycloak_client_secret" "$KC_WORK_DIR/kept"
+  (umask 077; printf 'not-the-secret-of-this-client' > "$KC_READ_PLANE_SECRETS_DIR/keycloak_client_secret")
+  kc_refused "with a wrong secret" keycloak.unauthenticated
+  mv "$KC_WORK_DIR/kept" "$KC_READ_PLANE_SECRETS_DIR/keycloak_client_secret"
+  local runs status=0
+  write_keycloak_configuration accounts
+  kc_core_on "$network"
+  runs="$(source_runs "$KC_SOURCE")"
+  kc_discover_once "$rp_out" || status=$?
+  [[ "$status" == 5 && "$(source_runs "$KC_SOURCE")" == "$runs" ]] && grep -q 'boundary-not-authorized' "$CORE_LOG" \
+    || abort "clients read although the core does not allow it (exit $status)"
+  pass "clients asked for and not granted by the core: refused, nothing recorded"
+
+  # Version 2 of the fine-grained permissions. Turned off again it leaves its client, which Keycloak lets nobody delete:
+  # the realm stays refused, and the next step makes another one.
+  write_keycloak_configuration all "$identity"
+  kc_core_on "$network"
+  "$KC_LAB" step fine-grained on
+  kc_refused "in a realm with fine-grained permissions (version 2)" keycloak.fine-grained-permissions
+  "$KC_LAB" step fine-grained off
+  kc_refused "in a realm where they were turned off again" keycloak.fine-grained-permissions
+
+  "$KC_LAB" realm
+  "$KC_LAB" credential
+  [[ "$(kc_setting source-identity)" != "$identity" ]] || abort "the realm made again kept its identifier"
+  kc_core_on "$network"
+  status=0
+  kc_discover_once "$rp_out" || status=$?
+  [[ "$status" == 5 ]] && grep -q 'rejected: 403 source-identity-mismatch' "$CORE_LOG" || abort "another realm with the same name was not refused (exit $status)"
+  pass "the realm made again under the same name: refused, source-identity-mismatch"
+
+  # Version 1 of the fine-grained permissions: a policy can show a client's secret to a reader without any role.
+  "$KC_LAB" features admin-fine-grained-authz:v1
+  "$KC_LAB" step fine-grained-first payroll
+  write_keycloak_configuration all
+  kc_refused "in a realm with fine-grained permissions (version 1)" keycloak.fine-grained-permissions
+  "$KC_LAB" features ""
+
+  # Hygiene: every place of the realm that can hold a secret held one of its own. None may be anywhere.
+  cat "$CORE_LOG" >> "$RP_LOGS"
+  stop_core
+  local name found=0
+  platform_dump > "$KC_WORK_DIR/platform.sql"
+  for name in "$REPOSITORY"/infra/enterprise-keycloak-lab/.secrets/values/* "$KC_READ_PLANE_SECRETS_DIR"/* "$KC_WORK_DIR/client-secret-before"; do
+    if grep -qF -f <(tr -d '\n' < "$name"; echo) "$RP_LOGS" "$KC_WORK_DIR"/platform.sql "$KC_WORK_DIR"/trust-* "$KC_WORK_DIR"/requests.txt; then
+      rm -f "$RP_LOGS" "$KC_WORK_DIR/platform.sql"
+      fail "the secret '$(basename "$name")' is in the platform's database, a log or a report"
+    fi
+    found=$((found + 1))
+  done
+  # Names, surnames, addresses and what an account is called elsewhere are not collected either.
+  if grep -qiE 'idvlastname|idvmail|idvpartner|idvexternal|carla\.verdi' "$RP_LOGS" "$KC_WORK_DIR"/platform.sql "$KC_WORK_DIR"/trust-*; then
+    fail "a name, a surname or an email address of the realm was collected"
+  fi
+  grep -q "$KC_SOURCE" "$KC_WORK_DIR/platform.sql" || fail "the dump of the platform's database holds nothing of this source: the search proves nothing"
+  rm -f "$RP_LOGS" "$rp_out" "$KC_WORK_DIR/platform.sql" "$KC_WORK_DIR/client-secret-before"
+  pass "$found secrets searched for in the platform's database, the logs and the reports: none found; no name, surname or email address"
+}
+
+# The whole platform database as text, for a search.
+platform_dump() { compose exec -T -u postgres platform-db pg_dump identivyr; }
+
+# A realm of the size the product is measured at, read with the memory of the production minimum (512 MiB for the core and for
+# the report; the read plane has its usual 384 MiB). On running labs, after 'reset'; it leaves the generated realm there.
+cmd_keycloak_volume() { # [users groups roles]
+  require_secrets
+  read_plane_service_identity read-plane-keycloak "$KC_READ_PLANE_IDENTITY" "$KC_READ_PLANE_SECRETS_DIR"
+  ad_service_identity
+  build_read_plane_image
+  "$KC_LAB" realm
+  "$KC_LAB" generate 20261227 "${1:-12000}" "${2:-500}" "${3:-300}"
+  "$KC_LAB" credential
+  local rp_out label began
+  rp_out="$(mktemp)"
+  RP_LOGS="$(mktemp)"
+  abort() { stop_core; tail -n 40 "$CORE_LOG" >&2; rm -f "$rp_out" "$RP_LOGS"; fail "$1"; }
+  write_keycloak_configuration all
+  write_keycloak_read_plane all
+  export JDK_JAVA_OPTIONS="-Xmx512m"
+  kc_core_on "$(kc_setting network)"
+  for label in first unchanged; do
+    "$KC_LAB" mark
+    began="$(date +%s)"
+    kc_run "the $label discovery"
+    [[ "$(kc_entries "$KC_RUN")" == "COMPLETE BRACKETED 19" ]] || abort "the $label discovery: $(kc_entries "$KC_RUN")"
+    pass "$label discovery: $(($(date +%s) - began)) s, $("$KC_LAB" requests | grep -c .) requests, $(platform_sql "select (select count(*) from identivyr.source_object where source_system = '$KC_SOURCE') || ' objects, ' || (select count(*) from identivyr.source_relationship where source_system = '$KC_SOURCE') || ' relationships'")"
+  done
+  pass "the core's highest resident memory: $(sed -n 's/^VmHWM:[[:space:]]*//p' "/proc/$CORE_PID/status" 2>/dev/null || echo unknown), with a heap of at most 512 MiB"
+  kc_same "at volume"
+  began="$(date +%s)"
+  kc_trust volume
+  pass "trust-report with a heap of at most 512 MiB: $(($(date +%s) - began)) s"
+  stop_core
+  rm -f "$rp_out" "$RP_LOGS"
+}
+
+cmd_keycloak_lifecycle() {
+  cmd_bootstrap
+  cmd_up
+  cmd_migrate
+  cmd_seed
+  "$AD_LAB" bootstrap
+  "$KC_LAB" bootstrap
+  cmd_keycloak_discover
+  "$KC_LAB" status
+  "$KC_LAB" teardown
+  "$AD_LAB" teardown
+  cmd_teardown
+  echo "Keycloak lab lifecycle completed (project $PROJECT)."
+}
+
 # --- M1.4c: the identity derivation over HR and Active Directory -------------------------------------
 # One core holds the HR and the Active Directory discoveries; identity-report evaluates the identity
 # derivation in one read-only snapshot with the core's runtime role and configuration, plus the identity
@@ -2577,7 +3515,7 @@ governance_evaluate() { # label [declarations file] [core argument...]: the comm
   return "$status"
 }
 
-governance_check() { # label [governance_check.py option...]
+governance_state() { # label: the last evaluation and every finding, as a file
   platform_sql "select json_build_object(
       'evaluation', (select json_build_object('sequence', evaluation_sequence, 'document', document::json)
                      from identivyr.governance_evaluation order by evaluation_sequence desc limit 1),
@@ -2585,12 +3523,24 @@ governance_check() { # label [governance_check.py option...]
           'namespace', v.facts->>'namespace',
           'name', case when f.rule = 'G05' then f.object_id else coalesce(v.facts->>'sam_account_name', v.facts->>'name') end,
           'open', f.open, 'change', f.change, 'sequence', f.evaluation_sequence, 'key', f.finding_key,
+          'problem', f.document::json #>> '{detail,problem}',
           'proof_run', coalesce(f.document::json #>> '{coverage,0,runId}', f.document::json #>> '{evidence,0,observed,runId}')))
         from identivyr.governance_finding f
         left join identivyr.source_object o on o.source_system = f.object_source and o.object_type = f.object_type and o.native_id = f.object_id
         left join identivyr.source_object_version v on v.object_id = o.object_id and v.version = o.current_version), '[]'::json))" \
     > "$GOVERNANCE_WORK_DIR/$1.json"
+}
+
+governance_check() { # label [governance_check.py option...]
+  governance_state "$1"
   "$(python_cmd)" "$(native_path "$HERE/governance_check.py")" "$(native_path "$GOVERNANCE_WORK_DIR/evaluation/evaluation.json")" \
+    "$(native_path "$GOVERNANCE_WORK_DIR/$1.json")" "$@" | sed 's/^/     /'
+  return "${PIPESTATUS[0]}"
+}
+
+people_check() { # label [people_check.py option...]: G06 and G07 against the fixtures
+  governance_state "$1"
+  "$(python_cmd)" "$(native_path "$HERE/people_check.py")" check "$(native_path "$GOVERNANCE_WORK_DIR/people/plan.json")" \
     "$(native_path "$GOVERNANCE_WORK_DIR/$1.json")" "$@" | sed 's/^/     /'
   return "${PIPESTATUS[0]}"
 }
@@ -2598,6 +3548,7 @@ governance_check() { # label [governance_check.py option...]
 governance_api() { # label: the API of a core of its own shows the state that governance_check has just read
   stop_core
   IDENTIVYR_CORE_SECRETS_DIR="$(native_path "$SECRETS_DIR/core-runtime")" IDENTIVYR_CORE_PORT="$CORE_PORT" \
+    IDENTIVYR_VIEWED_OBJECT_KEYS_FILE="$(native_path "$VIEWED_OBJECT_KEYS")" \
     IDENTIVYR_PLATFORM_DB_PORT="$PLATFORM_DB_PORT" \
     "$(python_cmd)" "$(native_path "$HERE/governance_api.py")" "$CORE_PORT" "$(native_path "$GOVERNANCE_WORK_DIR/$1.json")" \
     "$(native_path "$GOVERNANCE_WORK_DIR/api-$1")" -- java -jar "$(native_path "$(core_jar)")" \
@@ -2667,6 +3618,8 @@ cmd_governance_discover() {
     --output "$(native_path "$GOVERNANCE_SCENARIO_DIR")" --evaluation "$(native_path "$GOVERNANCE_WORK_DIR/evaluation")" \
     --directory-source "$AD_SOURCE" --cluster-source "$K8S_SOURCE" --force
   write_active_directory_read_plane "$(ad_setting base-dns)"
+  # The dates of the accounts, for the list of the credentials.
+  echo "connector.setting.collect-account-dates=true" >> "$AD_READ_PLANE_WORK_DIR/read-plane.properties"
   write_identity_configuration "$AD_SOURCE"
   write_discovery_configuration
   cat > "$READ_PLANE_WORK_DIR/core-ingest.yml" <<EOF
@@ -2720,6 +3673,10 @@ EOF
   [[ "$(observation_state)" == "$before" ]] || abort "the evaluation changed the observation or inventory tables"
   governance_check first || abort "the findings differ from the ground truth"
   pass "every evaluable violation found, no false positive; observations unchanged"
+  local owners_config
+  owners_config="file:$(mixed_path "$READ_PLANE_WORK_DIR/core-ingest.yml"),file:$(mixed_path "$IDENTITY_WORK_DIR/core-identity.yml")"
+  owners_report "$GOVERNANCE_WORK_DIR" first "$GOVERNANCE_SCENARIO_DIR/declarations.json" "$owners_config" || abort "owners-report differs from the evaluation"
+  pass "owners-report: the same answers as the evaluation for every identity, the declared owners and no name of a person; nothing written"
 
   # What is not recorded: a second evaluation at the same time, and declarations with a repeated key.
   platform_sql "select pg_advisory_lock(x'494456474F56524E'::bit(64)::bigint), pg_sleep(60)" >/dev/null 2>&1 &
@@ -2739,6 +3696,8 @@ EOF
   [[ "$status" == 3 ]] || abort "declarations with a repeated key were not refused (exit $status)"
   [[ "$(platform_sql "select count(*) from identivyr.governance_evaluation")" == 1 ]] || abort "a refused evaluation was recorded"
   pass "refused with nothing recorded: a concurrent evaluation, and declarations with a repeated key"
+  reports_api "$GOVERNANCE_WORK_DIR" first "$owners_config" --standing later-attempt-not-recorded || abort "$(reports_api_problem $?)"
+  pass "API: the register of owners and the credentials are those of the two commands, and it says that a later evaluation was refused"
 
   # Three corrections in the targets. The next cluster discovery fails, and the directory is not read again.
   local namespace changed leaver hotfix binding account
@@ -2760,6 +3719,7 @@ EOF
   [[ "$status" != 0 && "$(run_status "$K8S_SOURCE")" =~ ^(FAILED|REJECTED) ]] || abort "the discovery with a refused token did not fail (exit $status)"
   governance_evaluate failed-discovery || abort "governance-evaluate failed (exit $?)"
   governance_check failed-discovery --not-verifiable "$K8S_SOURCE" || abort "a failed discovery confirmed or closed a finding"
+  owners_report "$GOVERNANCE_WORK_DIR" failed-discovery "$GOVERNANCE_SCENARIO_DIR/declarations.json" "$owners_config" || abort "owners-report differs from the evaluation"
   pass "failed discovery: no finding of the cluster confirmed or closed, although two were corrected"
 
   discover_directory
@@ -2840,18 +3800,208 @@ EOF
     || abort "the finding of $changed was not closed, opened and closed by the three cycles"
   pass "three periodic cycles: a finding closed, opened and closed again by itself; one source always failing closed nothing; a second start was skipped"
 
+  # G06 and G07 (ADR-051 points 17 and 18): the same targets, with a document that switches the two rules on.
+  local people="$GOVERNANCE_WORK_DIR/people"
+  "$(python_cmd)" "$(native_path "$HERE/people_check.py")" prepare \
+    "$(native_path "$REPOSITORY/.lab-data/$PROJECT/active-directory/evaluation/evaluation.json")" "$(native_path "$HR_EXPORT_DIR/employees.csv")" \
+    "$(native_path "$GOVERNANCE_SCENARIO_DIR/declarations.json")" "$(native_path "$people")" --deleted "$leaver" || abort "no scenario for G06 and G07"
+  discover_directory
+  governance_evaluate people-found "$people/declarations.json" || abort "governance-evaluate failed (exit $?)"
+  people_check people-found || abort "accounts without a person or incompatible groups differ from the fixtures"
+  pass "accounts without a person and one person in two incompatible groups, through a nested group: as the fixtures say, nobody else"
+
+  # Another number on the account hides whose it is. It is still in both groups, so nothing is corrected.
+  "$AD_LAB" membership number "$(scenario_value "$people/plan.json" 'd["correct"]["member"]')" "$(scenario_value "$people/plan.json" 'd["correct"]["unknown_number"]')" \
+    || abort "the target could not be changed"
+  discover_directory
+  governance_evaluate people-renumbered "$people/declarations.json" || abort "governance-evaluate failed (exit $?)"
+  people_check people-renumbered --renumbered || abort "a number of nobody closed the finding of a conflict"
+  pass "a number of nobody on the account: a new account without a person, and the conflict stays open, not verifiable"
+  "$AD_LAB" membership number "$(scenario_value "$people/plan.json" 'd["correct"]["member"]')" "$(scenario_value "$people/plan.json" 'd["correct"]["member_number"]')" \
+    || abort "the target could not be changed"
+
+  # The member is taken out while nobody can read the list: that is no proof.
+  "$AD_LAB" membership remove "$(scenario_value "$people/plan.json" 'd["correct"]["group"]')" "$(scenario_value "$people/plan.json" 'd["correct"]["member"]')" \
+    && "$AD_LAB" membership hide "$(scenario_value "$people/plan.json" 'd["correct"]["group"]')" || abort "the target could not be changed"
+  status=0
+  ad_discover_once "$rp_out" || status=$?
+  [[ "$status" == 3 ]] || abort "the discovery with a hidden member list was not partial (exit $status)"
+  governance_evaluate people-hidden "$people/declarations.json" || abort "governance-evaluate failed (exit $?)"
+  people_check people-hidden --not-verifiable || abort "a hidden member list confirmed or closed a finding of G06 or G07"
+  "$AD_LAB" membership show "$(scenario_value "$people/plan.json" 'd["correct"]["group"]')" \
+    && "$AD_LAB" membership number "$(scenario_value "$people/plan.json" 'd["correct"]["account"]')" "$(scenario_value "$people/plan.json" 'd["correct"]["number"]')" \
+    || abort "the target could not be changed"
+  discover_directory
+  governance_evaluate people-corrected "$people/declarations.json" || abort "governance-evaluate failed (exit $?)"
+  people_check people-corrected --corrected || abort "the corrections did not close exactly their findings"
+  pass "corrected in the directory: both findings closed by the discovery that shows it, none by a list that could not be read"
+
   stop_core
   [[ "$(platform_sql "select count(*) from identivyr.governance_evaluation e join identivyr.ledger_event l on l.event_id = e.ledger_event_id
                       where l.event_type = 'governance.evaluation_recorded' and l.payload::json->>'content_digest' = e.content_digest
-                      and l.payload::json->>'declarations_digest' = e.declarations_digest")" == 11 ]] \
+                      and l.payload::json->>'declarations_digest' = e.declarations_digest")" == 15 ]] \
     || fail "an evaluation has no matching ledger event"
-  pass "eleven evaluations, each with its ledger event"
+  pass "fifteen evaluations, each with its ledger event"
   local name
   for name in "${SECRET_NAMES[@]}" "${SERVICE_SECRET_NAMES[@]}"; do
     ! grep -qF -f "$SECRETS_DIR/$name" "$CORE_LOG" "$RP_LOGS" "$GOVERNANCE_WORK_DIR"/*.log "$GOVERNANCE_WORK_DIR"/periodic/* || fail "secret '$name' appears in a log"
   done
   rm -f "$rp_out" "$RP_LOGS" "$CORE_LOG" "$READ_PLANE_SECRETS_DIR/kubernetes_token"
   echo "M3-B governance verified: HR, Active Directory and Kubernetes -> projection -> correlation -> rules -> history (project $PROJECT)."
+}
+
+cmd_cluster_bindings() {
+  local work="$REPOSITORY/.lab-data/$PROJECT/cluster-bindings" rp_out config namespaces run="" status=0
+  require_secrets
+  cmd_service_pki
+  cmd_hr_export
+  read_plane_jar >/dev/null
+  "$KUBERNETES_LAB" fixtures
+  "$KUBERNETES_LAB" identity
+  "$KUBERNETES_LAB" token >/dev/null
+  mkdir -p "$work"
+  rp_out="$(mktemp)"
+  namespaces="$(k8s_setting namespaces)"
+  write_discovery_configuration
+  cat > "$READ_PLANE_WORK_DIR/core-ingest.yml" <<EOF
+identivyr:
+  observation-ingest:
+    clients:
+      - identity: "$READ_PLANE_IDENTITY"
+        connector-instances:
+$(hr_connector_policy)
+$(kubernetes_connector_policy)
+EOF
+  cat > "$work/core-identity.yml" <<EOF
+identivyr:
+  identity:
+    authoritative-source: hr
+EOF
+  config="file:$(mixed_path "$READ_PLANE_WORK_DIR/core-ingest.yml"),file:$(mixed_path "$work/core-identity.yml")"
+  abort() { stop_core; tail -n 40 "$CORE_LOG" >&2; cat "$rp_out" >&2; rm -f "$rp_out"; fail "$1"; }
+  python() { "$(python_cmd)" "$(native_path "$HERE/cluster_bindings.py")" "$@"; }
+  discover() {
+    k8s_discover_once "$rp_out" || abort "Kubernetes discovery failed (exit $?)"
+    [[ "$(run_status "$K8S_SOURCE")" == "PUBLISHED COMPLETE" ]] || abort "the Kubernetes run was not published complete"
+    run="$(k8s_latest_run)"
+    "$KUBERNETES_LAB" bindings > "$work/cluster.json"
+  }
+  evaluate() { # label declarations
+    status=0
+    IDENTIVYR_CORE_SECRETS_DIR="$(native_path "$SECRETS_DIR/core-runtime")" IDENTIVYR_PLATFORM_DB_PORT="$PLATFORM_DB_PORT" \
+      IDENTIVYR_GOVERNANCE_DECLARATIONS="$(native_path "$2")" \
+      java -jar "$(native_path "$(core_jar)")" governance-evaluate "--spring.config.additional-location=$config" >"$work/$1.log" 2>&1 || status=$?
+    [[ "$status" == 0 ]] || { cat "$work/$1.log" >&2; abort "governance-evaluate failed (exit $status)"; }
+    platform_sql "with e as (select evaluation_sequence as n, document::json as d from identivyr.governance_evaluation order by 1 desc limit 1)
+      select json_build_object('source', '$K8S_SOURCE', 'sequence', e.n,
+        'partitions', (select json_agg(json_build_object('partition', p)) from (select distinct partition as p from identivyr.observation_coverage
+            where run_id = '$run' and partition like 'namespace:%') x),
+        'controls', (select json_agg(c) from json_array_elements(e.d -> 'controls') c where c ->> 'source' = '$K8S_SOURCE' and c ->> 'rule' = 'G03'),
+        'assessments', (select json_agg(a) from json_array_elements(e.d -> 'assessments') a where a ->> 'source' = '$K8S_SOURCE' and a ->> 'rule' = 'G03'),
+        'findings', coalesce((select json_agg(json_build_object('object', f.object_id, 'open', f.open, 'change', f.change, 'severity', f.severity,
+            'sequence', f.evaluation_sequence, 'problem', f.document::json #>> '{detail,problem}', 'reason', f.document::json #>> '{reasons,0,code}',
+            'run', coalesce(f.document::json #>> '{coverage,0,runId}', f.document::json #>> '{evidence,0,observed,runId}')))
+          from identivyr.governance_finding f where f.object_source = '$K8S_SOURCE' and f.rule = 'G03'), '[]'::json)) from e" > "$work/$1.state.json"
+  }
+  judge() { # label declarations [option of check...]
+    evaluate "$1" "$2"
+    python check "$(native_path "$work/cluster.json")" "$(native_path "$2")" "$(native_path "$work/$1.state.json")" "$1" --run "$run" "${@:3}" | sed 's/^/     /'
+    [[ "${PIPESTATUS[0]}" == 0 ]] || abort "the findings differ from the cluster ($1)"
+  }
+  declare_all() { # output [option of declare...]
+    python declare "$(native_path "$1")" "$K8S_SOURCE" "$(native_path "$work/cluster.json")" "$(native_path "$work/listed.json")" "$namespaces" \
+      --owner "$account=$employee" "${@:2}"
+  }
+
+  INGEST_ADDRESS=127.0.0.1
+  start_core
+  run_read_plane_discovery >"$rp_out" 2>&1 || abort "HR discovery failed (exit $?)"
+  [[ "$(run_status hr)" == "PUBLISHED COMPLETE" ]] || abort "the HR run was not published complete"
+  write_kubernetes_read_plane "$namespaces"
+  discover
+  local account employee kept ops uid
+  employee="$(platform_sql "select o.native_id from identivyr.source_object o join identivyr.source_object_version v on v.object_id = o.object_id
+    and v.version = o.current_version where o.source_system = 'hr' and v.facts ->> 'employment_status' = 'active' order by 1 limit 1")"
+  account="$(platform_sql "select v.facts ->> 'namespace' || '/' || (v.facts ->> 'name') from identivyr.source_object o join identivyr.source_object_version v
+    on v.object_id = o.object_id and v.version = o.current_version where o.source_system = '$K8S_SOURCE' and o.object_type = 'k8s.service-account'
+    and v.facts ->> 'name' <> 'default' order by 1 limit 1")"
+  [[ -n "$employee" && -n "$account" ]] || abort "the scenario lacks an employee in service or a service account"
+
+  # The list comes from the cluster, with the command of the guide; the lab stands in for the person who reads it.
+  "$KUBERNETES_LAB" cluster-bindings > "$work/listed.json" || abort "the command of the guide failed"
+  declare_all "$work/approved.json"
+  judge baseline "$work/approved.json"
+  pass "every binding of the cluster approved as the guide says, those of the system included: no finding, and each is counted"
+  declare_all "$work/no-system.json" --without system:basic-user
+  uid="$(python manifest "$(native_path "$work/cluster.json")" system:basic-user "$(native_path "$work/system.json")")"
+  judge no-system "$work/no-system.json" --change "$uid=OPENED"
+  pass "a binding of the system that nobody listed is a finding like any other"
+
+  ops=idv-ops
+  printf '{"apiVersion":"v1","kind":"List","items":[{"apiVersion":"rbac.authorization.k8s.io/v1","kind":"ClusterRoleBinding","metadata":{"name":"%s"},
+    "roleRef":{"apiGroup":"rbac.authorization.k8s.io","kind":"ClusterRole","name":"cluster-admin"},
+    "subjects":[{"kind":"ServiceAccount","namespace":"%s","name":"%s"}]}]}\n' "$ops" "${account%/*}" "${account#*/}" > "$work/ops.json"
+  "$KUBERNETES_LAB" apply-cluster-binding "$work/ops.json"
+  discover
+  uid="$(python manifest "$(native_path "$work/cluster.json")" "$ops" "$(native_path "$work/ops.json")")"
+  judge cluster-admin "$work/approved.json" --change "$uid=OPENED"
+  pass "cluster-admin given to $account: one finding, HIGH"
+  "$KUBERNETES_LAB" cluster-bindings > "$work/listed.json"
+  declare_all "$work/approved.json"
+  judge approved "$work/approved.json" --change "$uid=CLOSED_COMPLIANT"
+  pass "approved: closed"
+
+  # A RoleBinding and the ClusterRoleBinding that were approved are deleted.
+  kept="$("$(python_cmd)" -c 'import json,sys
+print(sorted("{namespace}/{name}".format(**i["metadata"]) for i in json.load(open(sys.argv[1], encoding="utf-8"))["items"]
+             if i["kind"] == "RoleBinding" and i["metadata"]["namespace"] in sys.argv[2].split(",") and i["metadata"]["name"].startswith("idv-"))[0])' \
+    "$(native_path "$work/cluster.json")" "$namespaces")"
+  python manifest "$(native_path "$work/cluster.json")" "$kept" "$(native_path "$work/kept.json")" >/dev/null
+  "$KUBERNETES_LAB" delete-binding "${kept%/*}" "${kept#*/}"
+  "$KUBERNETES_LAB" delete-cluster-binding "$ops"
+  discover
+  judge deleted "$work/approved.json" --change "$kept=OPENED" --change "$ops=OPENED"
+  owners_report "$work" deleted "$work/approved.json" "$config" || abort "owners-report differs from the evaluation"
+  pass "$kept and $ops deleted: two findings, LOW, about what was approved; owners-report as always"
+
+  "$KUBERNETES_LAB" apply-bindings "$work/kept.json"
+  "$KUBERNETES_LAB" apply-cluster-binding "$work/ops.json"
+  printf 'not-a-token' > "$READ_PLANE_SECRETS_DIR/kubernetes_token"
+  status=0
+  run_read_plane_discovery >"$rp_out" 2>&1 || status=$?
+  [[ "$status" != 0 ]] || abort "the discovery with a refused token did not fail"
+  evaluate failed "$work/approved.json"
+  [[ "$(platform_sql "select string_agg(change, ',') from identivyr.governance_finding where rule = 'G03' and open")" == "NOT_VERIFIABLE,NOT_VERIFIABLE" ]] \
+    || abort "a failed discovery confirmed or closed a finding"
+  pass "both restored, and the discovery fails: nothing confirmed and nothing closed"
+  discover
+  judge restored "$work/approved.json" --change "$kept=CLOSED_COMPLIANT" --change "$ops=CLOSED_COMPLIANT"
+  pass "restored under other uids: both closed by the run that saw them"
+
+  "$KUBERNETES_LAB" delete-cluster-binding "$ops"
+  discover
+  judge deleted-again "$work/approved.json" --change "$ops=OPENED"
+  "$KUBERNETES_LAB" cluster-bindings > "$work/listed.json"
+  declare_all "$work/withdrawn.json"
+  judge withdrawn "$work/withdrawn.json" --change "$ops=CLOSED_ABSENT"
+  [[ "$(platform_sql "select document::json #>> '{reasons,0,code}' from identivyr.governance_finding where object_id = '$ops'")" == approval-withdrawn ]] \
+    || abort "the closure does not say that the approval was withdrawn"
+  pass "deleted on purpose and no longer approved: closed, and the reason says so"
+  stop_core
+  rm -f "$rp_out" "$CORE_LOG" "$READ_PLANE_SECRETS_DIR/kubernetes_token"
+  echo "Bindings of the whole cluster verified against the API server (project $PROJECT)."
+}
+
+cmd_cluster_bindings_lifecycle() {
+  cmd_bootstrap
+  cmd_up
+  cmd_migrate
+  cmd_seed
+  "$KUBERNETES_LAB" bootstrap
+  cmd_cluster_bindings
+  "$KUBERNETES_LAB" teardown
+  cmd_teardown
+  echo "Cluster bindings lab lifecycle completed (project $PROJECT)."
 }
 
 cmd_governance_lifecycle() {
@@ -2997,7 +4147,7 @@ stop_authority_service() {
 }
 
 remediation_lab() { # remediation_lab.py arguments
-  IDV_ISSUER="$ISSUER" IDV_CORE="http://127.0.0.1:$CORE_PORT" IDV_APPROVAL_ORIGIN="$APPROVAL_ORIGIN" \
+  IDV_ISSUER="$ISSUER" IDV_ISSUER_CA="$(native_path "$KEYCLOAK_CA")" IDV_CORE="http://127.0.0.1:$CORE_PORT" IDV_APPROVAL_ORIGIN="$APPROVAL_ORIGIN" \
     IDV_SECRETS="$(native_path "$SECRETS_DIR")" "$(python_cmd)" "$(native_path "$HERE/remediation_lab.py")" "$@" | sed 's/^/     /'
   return "${PIPESTATUS[0]}"
 }
@@ -3164,6 +4314,472 @@ cmd_remediation_lifecycle() {
   echo "Remediation lab lifecycle completed (project $PROJECT)."
 }
 
+# --- midPoint, read as a source (ADR-063), and rule G09 -------------------------------------------------------------
+
+MP_LAB="$REPOSITORY/infra/midpoint-lab"
+MP_WORK_DIR="$REPOSITORY/.lab-data/$PROJECT/midpoint"
+MP_OUT_DIR="$REPOSITORY/.lab-data/$PROJECT/midpoint-discover"
+MP_SOURCE=corp-midpoint
+MP_INSTANCE=corp-midpoint-1
+MP_READ_PLANE_IDENTITY="spiffe://identivyr.lab/read-plane/midpoint"
+MP_READ_PLANE_SECRETS_DIR="$SECRETS_DIR/read-plane-midpoint"
+MP_READ_PLANE_WORK_DIR="$REPOSITORY/.lab-data/$PROJECT/read-plane-midpoint"
+MP_OBJECTS="midpoint.person, midpoint.role, midpoint.assignment, midpoint.account, midpoint.directory-group"
+MP_RELATIONSHIPS="midpoint.has-assignment, midpoint.gives, midpoint.has-role, midpoint.has-account, midpoint.projects-to"
+
+mp_lab() { IDV_LAB_PROJECT="$PROJECT" "$(python_cmd)" "$(native_path "$MP_LAB/midpoint_lab.py")" "$@"; }
+
+mp_compare() { "$(python_cmd)" "$(native_path "$MP_LAB/compare.py")" "$@" | sed 's/^/     /'; return "${PIPESTATUS[0]}"; }
+
+mp_setting() { # name: from the connector settings the midPoint lab wrote (no secrets)
+  sed -n "s/^$1=//p" "$MP_WORK_DIR/connector.properties"
+}
+
+# The policies of the three sources in one core: the HR data, the two subtrees that midPoint governs, and midPoint.
+write_midpoint_configuration() { # [pinned identity of midPoint]
+  local bases
+  bases="\"subtree:$(mp_setting directory-base | sed 's/;/", "subtree:/g')\""
+  mkdir -p "$READ_PLANE_WORK_DIR"
+  cat > "$READ_PLANE_WORK_DIR/core-ingest.yml" <<EOF
+identivyr:
+  observation-ingest:
+    clients:
+      - identity: "$READ_PLANE_IDENTITY"
+        connector-instances:
+$(hr_connector_policy)
+      - identity: "$AD_READ_PLANE_IDENTITY"
+        connector-instances:
+$(active_directory_connector_policy | sed "s|partitions: .*|partitions: [$bases]|")
+$(midpoint_client_policy "$@")
+EOF
+}
+
+midpoint_client_policy() { # [pinned identity of midPoint]
+  cat <<EOF
+      - identity: "$MP_READ_PLANE_IDENTITY"
+        connector-instances:
+          - id: $MP_INSTANCE
+            source: $MP_SOURCE
+            connector-type: midpoint
+            modes: [FULL]
+            grants:
+              - partitions: [source]
+                object-types: [$MP_OBJECTS]
+                relationship-types: [$MP_RELATIONSHIPS]
+            consistency: [BRACKETED]
+            capabilities: [FULL_DISCOVERY, PAGINATION, CHANGE_BRACKETING, TRANSITIVE_MEMBERSHIP]
+            source-identity: "${1:-$(mp_setting instance-identity)}"
+EOF
+}
+
+write_midpoint_read_plane() { # [setting=value...]
+  local setting
+  mkdir -p "$MP_READ_PLANE_WORK_DIR"
+  cat > "$MP_READ_PLANE_WORK_DIR/read-plane.properties" <<EOF
+connector.instance=$MP_INSTANCE
+connector.type=midpoint
+connector.source=$MP_SOURCE
+connector.setting.user=$(mp_setting user)
+connector.setting.ca-file=/etc/identivyr/target-ca.pem
+connector.setting.directory-resource=$(mp_setting directory-resource)
+core.endpoint=https://host.docker.internal:$INGEST_PORT
+core.identity=$CORE_IDENTITY
+tls.keystore=/etc/identivyr/service.p12
+tls.truststore=/etc/identivyr/service-truststore.p12
+delivery.batch-size=200
+EOF
+  [[ " $*" == *" server="* ]] || set -- "server=$(mp_setting server)" "$@"
+  for setting in "$@"; do echo "connector.setting.$setting" >> "$MP_READ_PLANE_WORK_DIR/read-plane.properties"; done
+}
+
+mp_discover_once() { # output-file
+  read_plane_container_once "$1" "$(mp_setting network)" read-plane-midpoint "$MP_READ_PLANE_WORK_DIR/read-plane.properties" \
+    "$(mp_setting ca-file)" "$MP_READ_PLANE_SECRETS_DIR"
+}
+
+# The core, listening at this address: every read plane reaches it at one of its own network.
+mp_core_on() { # address
+  [[ -z "$CORE_PID" || "$INGEST_ADDRESS" != "$1" ]] || return 0
+  if [[ -n "$CORE_PID" ]]; then cat "$CORE_LOG" >> "$RP_LOGS"; fi
+  stop_core
+  INGEST_ADDRESS="$1"
+  start_core
+}
+
+mp_run() { # what [expected exit status: 0]: one discovery of midPoint; its run is in MP_RUN
+  local status=0
+  mp_core_on "$(ingest_bind "$(mp_setting network)")"
+  mp_discover_once "$rp_out" || status=$?
+  [[ "$status" == "${2:-0}" ]] || abort "$1: the discovery ended with $status, not ${2:-0}"
+  MP_RUN="$(source_latest_run "$MP_SOURCE")"
+}
+
+mp_entries() { # run: "status consistency" of every entry, with how many
+  platform_sql "select string_agg(e || ' ' || n, ', ' order by e) from (select status || ' ' || consistency e, count(*) n
+                from identivyr.observation_coverage where run_id = '$1' group by 1) c"
+}
+
+mp_same() { # label: what was published, against midPoint's database
+  store_dump "$MP_SOURCE" "$MP_OUT_DIR/store.json"
+  mp_lab dump > "$MP_OUT_DIR/dump.json" || abort "$1: midPoint's database could not be read"
+  mp_compare midpoint "$MP_OUT_DIR/store.json" "$MP_OUT_DIR/dump.json" || abort "$1: what was published differs from midPoint's database"
+}
+
+mp_directory() { # label: the directory discovered, and compared with Samba's own database
+  mp_core_on "$(ingest_bind "$(ad_setting network)")"
+  ad_discover_once "$rp_out" || abort "$1: the discovery of the directory failed (exit $?)"
+  [[ "$(run_status "$AD_SOURCE")" == "PUBLISHED COMPLETE" ]] || abort "$1: the run of the directory was not published complete"
+  store_dump "$AD_SOURCE" "$MP_OUT_DIR/ad-store.json"
+  mp_lab directory > "$MP_OUT_DIR/directory.json" || abort "$1: the directory's database could not be read"
+  mp_compare directory "$MP_OUT_DIR/ad-store.json" "$MP_OUT_DIR/directory.json" || abort "$1: what was published differs from the directory"
+}
+
+# One discovery that leaves every table of midPoint's database as it was, but for the note of the reader's own sign-in, which
+# must have moved: a comparison that sees nothing would see that neither.
+mp_unchanged() { # what [expected exit status: 0]
+  local before
+  mp_core_on "$(ingest_bind "$(mp_setting network)")"
+  before="$(mp_lab signed-in)"
+  mp_lab fingerprint > "$MP_OUT_DIR/before.txt"
+  mp_run "$@"
+  mp_lab fingerprint > "$MP_OUT_DIR/after.txt"
+  cmp -s "$MP_OUT_DIR/before.txt" "$MP_OUT_DIR/after.txt" \
+    || abort "$1 changed midPoint's database: $(diff "$MP_OUT_DIR/before.txt" "$MP_OUT_DIR/after.txt" | head -4)"
+  [[ "$(mp_lab signed-in)" != "$before" ]] || abort "$1: midPoint did not note the sign-in of the reader, as the guide says it does"
+}
+
+# A discovery that the connector must refuse with the given code: nothing published, nothing held to be gone.
+mp_refused() { # what code
+  local published gone status=0
+  published="$(source_latest_published "$MP_SOURCE")"
+  gone="$(source_not_observed "$MP_SOURCE")"
+  mp_core_on "$(ingest_bind "$(mp_setting network)")"
+  mp_discover_once "$rp_out" || status=$?
+  [[ "$status" == 5 ]] && grep -q "the source could not be read: [A-Z_]* $2\$" "$rp_out" || abort "$1: not refused with $2 (exit $status)"
+  [[ "$(source_latest_published "$MP_SOURCE")" == "$published" && "$(source_not_observed "$MP_SOURCE")" == "$gone" ]] \
+    || abort "$1: something was published, or held to be gone"
+}
+
+mp_state() { # what the last evaluation says of G09
+  platform_sql "select json_build_object(
+      'findings', coalesce((select json_agg(json_build_object('key', finding_key, 'object', object_id, 'problem', document::json #>> '{detail,problem}',
+          'group', document::json #>> '{detail,group,nativeId}')) from identivyr.governance_finding where rule = 'G09' and open), '[]'::json),
+      'not_evaluable', coalesce((select json_agg(n) from (select document::json from identivyr.governance_evaluation
+          order by evaluation_sequence desc limit 1) e(d), json_array_elements(d -> 'notEvaluable') n where n ->> 'rule' = 'G09'), '[]'::json))"
+}
+
+mp_evaluate() { # label [declarations file]: G09, against what follows from the two databases
+  governance_evaluate "$1" "${2:-$MP_OUT_DIR/declarations.json}" || abort "governance-evaluate failed ($1)"
+  mp_state > "$MP_OUT_DIR/state-$1.json"
+}
+
+mp_judged() { # label: every open finding of G09 is right, none is missing, and nothing is left undecided
+  mp_evaluate "$1"
+  mp_compare findings "$MP_OUT_DIR/state-$1.json" "$MP_OUT_DIR/dump.json" "$MP_OUT_DIR/directory.json" E08-Sales=E08-Sales E08-Finance=E08-Finance \
+    || abort "G09 ($1) differs from what the two databases say"
+}
+
+mp_findings() { # label: the open findings, in order
+  "$(python_cmd)" -c 'import json,sys; print(sorted((f["problem"],f["object"],f["group"] or "") for f in json.load(open(sys.argv[1]))["findings"]))' \
+    "$(native_path "$MP_OUT_DIR/state-$1.json")"
+}
+
+mp_keys() { # label: which findings are open, whatever is known of them now
+  "$(python_cmd)" -c 'import json,sys; print(sorted(f["key"] for f in json.load(open(sys.argv[1]))["findings"]))' "$(native_path "$MP_OUT_DIR/state-$1.json")"
+}
+
+mp_reasons() { # label: "reason n" of what G09 did not decide
+  "$(python_cmd)" -c 'import collections,json,sys
+c=collections.Counter(r["code"] if isinstance(r,dict) else r for n in json.load(open(sys.argv[1]))["not_evaluable"] for r in n["reasons"])
+print(" ".join(sorted(c)))' "$(native_path "$MP_OUT_DIR/state-$1.json")"
+}
+
+write_midpoint_declarations() { # file [without: no group is entrusted]
+  "$(python_cmd)" - "$(native_path "$1")" "$AD_SOURCE" "$MP_SOURCE" "${2:-}" <<'EOF'
+import json, sys
+file, directory, midpoint, without = sys.argv[1:]
+groups = [{"group": {"source": directory, "name": name}, "midpoint": midpoint, "role": f"e0800000-0000-0000-0001-{i:012d}",
+           "reason": "lab", "approvedBy": "lab"} for i, name in ((1, "E08-Sales"), (2, "E08-Finance"))]
+json.dump({"schema": "identivyr.governance-declarations/v1", "id": "midpoint-lab", "version": 2 if without else 1, "people": "hr",
+           "directories": [directory], "clusters": [], "nonHumanOwners": [], "roleBindings": [], "privilegedGroups": [], "exceptions": [],
+           "midpointGroups": [] if without else groups}, open(file, "w", encoding="utf-8"))
+EOF
+}
+
+cmd_midpoint_discover() {
+  require_secrets
+  cmd_service_pki
+  cmd_hr_export
+  ad_service_identity
+  read_plane_service_identity read-plane-midpoint "$MP_READ_PLANE_IDENTITY" "$MP_READ_PLANE_SECRETS_DIR"
+  read_plane_jar >/dev/null
+  build_read_plane_image
+  "$AD_LAB" identity
+  "$AD_LAB" credential
+  [[ -s "$MP_WORK_DIR/connector.properties" ]] || fail "no midPoint: run 'python3 infra/midpoint-lab/midpoint_lab.py up' first"
+  install -m 600 "$(mp_setting password-file)" "$MP_READ_PLANE_SECRETS_DIR/midpoint_password"
+  mkdir -p "$MP_OUT_DIR" "$GOVERNANCE_WORK_DIR"
+  local rp_out identity versions right count=0 status
+  identity="$(mp_setting instance-identity)"
+  rp_out="$(mktemp)"
+  RP_LOGS="$(mktemp)"
+  abort() { stop_core; tail -n 40 "$CORE_LOG" >&2; rm -f "$rp_out" "$RP_LOGS"; fail "$1"; }
+  write_identity_configuration "$AD_SOURCE"
+  cp "$IDENTITY_WORK_DIR/core-identity-no-rule.yml" "$IDENTITY_WORK_DIR/core-identity.yml"
+  write_midpoint_declarations "$MP_OUT_DIR/declarations.json"
+  write_midpoint_declarations "$MP_OUT_DIR/declarations-without.json" without
+  write_discovery_configuration
+  write_midpoint_configuration
+  write_midpoint_read_plane
+  write_active_directory_read_plane "$(mp_setting directory-base)"
+  mp_core_on 127.0.0.1
+  run_read_plane_discovery >"$rp_out" 2>&1 || abort "HR discovery failed (exit $?)"
+
+  # The source, against midPoint's own database, which stays as it was.
+  mp_unchanged "the first discovery"
+  [[ "$(platform_sql "select status || ' ' || outcome || ' ' || consistency || ' ' || coalesce(source_identity, '-') || ' ' || delivered_by
+                      from identivyr.observation_run where run_id = '$MP_RUN'")" == "PUBLISHED COMPLETE BRACKETED $identity $MP_READ_PLANE_IDENTITY" ]] \
+    && [[ "$(mp_entries "$MP_RUN")" == "COMPLETE BRACKETED 10" ]] || abort "run $MP_RUN is not a published, complete, bracketed run of $identity with 10 entries"
+  mp_same "the first discovery"
+  pass "run $MP_RUN: complete and bracketed; equal to midPoint's database, both ways; that database unchanged but for the reader's own sign-in"
+  versions="$(source_versions "$MP_SOURCE")"
+  write_midpoint_read_plane page-size=2 "instance-identity=$identity"
+  mp_unchanged "the discovery in pages of two"
+  mp_same "in pages of two"
+  [[ "$(source_versions "$MP_SOURCE")" == "$versions" ]] || abort "an unchanged midPoint added versions"
+  pass "run $MP_RUN in pages of two: the same, no version added ($versions)"
+  write_midpoint_read_plane
+
+  # The password is not a fact that is read, but midPoint notes on the reader's own user when it was modified: one version more,
+  # of that user. The old password is searched for at the end too.
+  (umask 077; cp "$MP_READ_PLANE_SECRETS_DIR/midpoint_password" "$MP_OUT_DIR/password-before")
+  "$MP_LAB/midpoint-lab.sh" rotate || abort "the reader's password was not rotated, or the old one still works"
+  ! cmp -s "$MP_OUT_DIR/password-before" "$MP_READ_PLANE_SECRETS_DIR/midpoint_password" || abort "the read plane still has the old password"
+  mp_unchanged "the discovery after the rotation"
+  mp_same "after the rotation"
+  [[ "$(platform_sql "select string_agg(o.native_id, ' ') from identivyr.source_object_version v join identivyr.source_object o using (object_id)
+                      where v.run_id = '$MP_RUN'")" == "$(docker exec "$PROJECT-db" psql -qAt -U midpoint midpoint -c "select oid from m_user where nameorig = '$(mp_setting user)'")" ]] \
+    || abort "the rotation of the reader's password changed something else than the reader's own user"
+  versions=$((versions + 1))
+  [[ "$(source_versions "$MP_SOURCE")" == "$versions" ]] || abort "the rotation of the reader's password added versions"
+  pass "run $MP_RUN with the new password: the same facts, but for when the reader's own user was modified"
+
+  # The reader's rights: exactly those of the guide. With one less midPoint answers with an empty list and no error.
+  for right in $(mp_lab rights); do
+    mp_lab step without "$right"
+    case "$right" in
+      rest | rest:rest-3#getSelf | rest:rest-3#searchObjects) mp_refused "without $right" midpoint.forbidden ;;
+      people) mp_refused "without $right" midpoint.server-error ;; # midPoint can't even say who asks, and answers 500
+      *) mp_refused "without $right" midpoint.identity-not-as-expected ;;
+    esac
+    count=$((count + 1))
+  done
+  pass "refused with each of $count rights taken away: nothing published, nothing held to be gone"
+  for right in write deny; do
+    mp_lab step "$right"
+    mp_refused "with one more authorization ($right)" midpoint.identity-not-as-expected
+  done
+  mp_lab step rights
+  mp_lab step inside E08-Review
+  mp_refused "with another role inside the reader's" midpoint.identity-not-as-expected
+  mp_lab step rights
+  # This one gives every right at once: midPoint then sends fields that were not asked for, passwords among them.
+  mp_lab step inside Superuser
+  mp_refused "with the role of an administrator inside the reader's" midpoint.unexpected-field
+  mp_lab step rights
+  mp_lab step second-role
+  mp_refused "with a second role" midpoint.identity-not-as-expected
+  mp_lab step one-role
+  pass "refused with a right to write, with a prohibition, with a role inside its own and with a second role"
+
+  # Who answers, who asks, and midPoint gone while it is read.
+  write_midpoint_read_plane "server=https://$(docker inspect -f "{{(index .NetworkSettings.Networks \"$(mp_setting network)\").IPAddress}}" "$PROJECT-midpoint"):8443"
+  mp_refused "at an address its certificate does not carry" midpoint.tls
+  write_midpoint_read_plane directory-resource=e0800009-0000-0000-0000-000000000001
+  mp_refused "with a directory that midPoint does not have" midpoint.directory-resource-not-found
+  write_midpoint_read_plane "instance-identity=$(printf 'f%.0s' $(seq 1 64))"
+  mp_refused "with the identity of another midPoint" midpoint.instance-mismatch
+  write_midpoint_read_plane
+  (umask 077; printf 'not-the-password-of-the-reader' > "$MP_READ_PLANE_SECRETS_DIR/midpoint_password")
+  mp_refused "with a wrong password" midpoint.unauthenticated
+  install -m 600 "$(mp_setting password-file)" "$MP_READ_PLANE_SECRETS_DIR/midpoint_password"
+  pass "refused: a name not in the certificate, an unknown directory, another midPoint, a wrong password"
+  write_midpoint_read_plane page-size=1 request-timeout=PT5S
+  local published gone
+  published="$(source_latest_published "$MP_SOURCE")"
+  gone="$(source_not_observed "$MP_SOURCE")"
+  before="$(mp_lab signed-in)"
+  (for _ in $(seq 1 200); do [[ "$(mp_lab signed-in)" != "$before" ]] && break; sleep 0.05; done; mp_lab step stop) &
+  status=0
+  mp_discover_once "$rp_out" || status=$?
+  wait $! || abort "midPoint was not stopped"
+  [[ "$status" != 0 ]] && grep -qE 'midpoint\.(unreachable|timeout)' "$rp_out" || abort "midPoint stopped while it was read: exit $status"
+  [[ "$(source_not_observed "$MP_SOURCE")" == "$gone" ]] || abort "midPoint stopped while it was read: something is held to be gone"
+  pass "midPoint stopped while it was read: exit $status, nothing held to be gone"
+  mp_lab step start
+  write_midpoint_read_plane
+  mp_run "the discovery with midPoint back"
+  mp_same "with midPoint back"
+  pass "run $MP_RUN with midPoint back and its own rights: equal to midPoint's database"
+
+  # G09. The directory first, then midPoint: hugo's membership is there only because midPoint copied it.
+  mp_lab settle
+  mp_directory "before anybody changes the directory"
+  mp_run "the discovery after the directory's"
+  mp_same "after the directory's"
+  mp_judged quiet
+  pass "G09 with nobody interfering: only the membership that midPoint copied from the directory"
+  # Somebody else changes the directory. Until midPoint is read again, nothing new is said and nothing is closed.
+  mp_lab step create zoe
+  mp_lab step join zoe E08-Sales
+  mp_lab step join gina E08-Sales
+  mp_lab step leave carla E08-Sales
+  mp_lab step leave ivo E08-Finance
+  mp_lab step disable ada
+  mp_lab step create yuri
+  mp_lab step join yuri E08-Finance
+  mp_lab step disable yuri
+  mp_lab step delete dario
+  mp_directory "after others changed the directory"
+  mp_evaluate waiting
+  [[ "$(mp_reasons waiting)" == *midpoint-read-before-directory* && "$(mp_keys waiting)" == "$(mp_keys quiet)" ]] \
+    || abort "before midPoint was read again: $(cat "$MP_OUT_DIR/state-waiting.json")"
+  pass "before midPoint is read again: nothing new is said, and the finding there was stays open"
+  mp_run "the discovery after others changed the directory"
+  mp_same "after others changed the directory"
+  mp_judged changed
+  pass "G09: every change that others made is found, on the right account and group, and nothing else"
+
+  # A discovery that midPoint refuses closes nothing.
+  mp_lab step without people:linkRef
+  mp_refused "without a right, with findings open" midpoint.identity-not-as-expected
+  mp_lab step rights
+  mp_evaluate refused
+  [[ "$(mp_keys refused)" == "$(mp_keys changed)" ]] || abort "a refused discovery opened or closed a finding: $(mp_findings refused)"
+  pass "a refused discovery opens and closes nothing: the findings are there, not verifiable until midPoint is read again"
+
+  # midPoint puts right what it governs; bruno has left; gina's role is taken away. Others undo what they did, and enable bruno.
+  mp_lab step left bruno
+  mp_lab step take gina E08-Finance
+  mp_lab step reconcile
+  mp_lab step leave gina E08-Sales
+  mp_lab step delete zoe
+  mp_lab step enable bruno
+  mp_directory "after midPoint's reconciliation"
+  mp_run "the discovery after midPoint's reconciliation"
+  mp_same "after midPoint's reconciliation"
+  mp_evaluate soon
+  [[ "$(mp_reasons soon)" == *midpoint-changed-since-directory-was-read* ]] || abort "midPoint changed a moment ago and G09 did not say so: $(mp_reasons soon)"
+  pass "what midPoint changed less than five minutes before the directory was read is not judged"
+  mp_lab settle
+  mp_directory "five minutes later"
+  mp_run "the discovery five minutes later"
+  mp_same "five minutes later"
+  mp_judged corrected
+  pass "G09 after midPoint's reconciliation: closed what is right again; open the copied membership and the account that others enabled"
+
+  # The entrustment withdrawn.
+  mp_evaluate withdrawn "$MP_OUT_DIR/declarations-without.json"
+  [[ "$(mp_findings withdrawn)" == "[]" ]] || abort "findings of a withdrawn entrustment stay open: $(mp_findings withdrawn)"
+  pass "no group entrusted any more: every finding of G09 closed"
+
+  # Hygiene, before the next step makes other secrets.
+  mp_lab secrets > "$MP_OUT_DIR/secrets.txt"
+  (cat "$MP_OUT_DIR/password-before"; echo) >> "$MP_OUT_DIR/secrets.txt"
+  mp_lab answers > "$MP_OUT_DIR/answers.json"
+  cat "$CORE_LOG" >> "$RP_LOGS"
+  platform_dump > "$MP_OUT_DIR/platform.sql"
+  local where
+  for where in "$RP_LOGS" "$MP_OUT_DIR/platform.sql" "$MP_OUT_DIR/answers.json" "$MP_OUT_DIR"/state-*.json; do
+    ! grep -qF -f "$MP_OUT_DIR/secrets.txt" "$where" || abort "a password, a surname, an address or a description is in $(basename "$where")"
+  done
+  for where in "$MP_OUT_DIR/platform.sql" "$MP_OUT_DIR/answers.json"; do
+    grep -qF "$(mp_lab dump | "$(python_cmd)" -c 'import json,sys; print(next(o[1] for o in json.load(sys.stdin)["objects"] if o[0]=="account"))')" "$where" \
+      || abort "$(basename "$where") holds nothing of this midPoint: the search proves nothing"
+  done
+  pass "$(wc -l < "$MP_OUT_DIR/secrets.txt") secrets and personal details searched for in midPoint's answers to the reader, in the platform's database and in the logs: none found"
+  rm -f "$MP_OUT_DIR"/{secrets.txt,password-before,platform.sql,answers.json}
+
+  # Another midPoint under the same name, with a reader that has the same password.
+  versions="$(source_versions "$MP_SOURCE")"
+  mp_lab replace
+  cp "$MP_WORK_DIR/tls/ca.pem" "$MP_OUT_DIR/ca.pem"
+  printf 'network=%s\nca-file=%s\n' "$PROJECT-midpoint" "$MP_OUT_DIR/ca.pem" > "$MP_WORK_DIR/connector.properties"
+  cat "$CORE_LOG" >> "$RP_LOGS"
+  stop_core
+  mp_core_on "$(ingest_bind "$PROJECT-midpoint")"
+  status=0
+  mp_discover_once "$rp_out" || status=$?
+  [[ "$status" == 5 && "$(source_versions "$MP_SOURCE")" == "$versions" ]] && grep -q 'rejected: 403 source-identity-mismatch' "$CORE_LOG" \
+    || abort "another midPoint under the same name was not refused (exit $status)"
+  pass "another midPoint under the same name: refused, source-identity-mismatch"
+  stop_core
+  rm -f "$rp_out" "$RP_LOGS"
+}
+
+# The whole platform database as text, for a search.
+platform_dump() { compose exec -T -u postgres platform-db pg_dump identivyr; }
+
+# A generated midPoint of the size the product is measured at, read twice with the memory of the production minimum: 512 MiB of heap
+# for the core; the read plane has its usual 384 MiB. After 'up', 'migrate' and 'seed'.
+cmd_midpoint_volume() { # [people roles]
+  require_secrets
+  cmd_service_pki
+  read_plane_service_identity read-plane-midpoint "$MP_READ_PLANE_IDENTITY" "$MP_READ_PLANE_SECRETS_DIR"
+  build_read_plane_image
+  MP_WORK_DIR="$REPOSITORY/.lab-data/$PROJECT/midpoint-volume"
+  MP_OUT_DIR="$MP_WORK_DIR"
+  local network="$PROJECT-midpoint-volume" rp_out label began _
+  rm -rf "$MP_WORK_DIR"
+  mkdir -p "$MP_WORK_DIR"
+  docker network inspect "$network" >/dev/null 2>&1 || docker network create "$network" >/dev/null
+  rp_out="$(mktemp)"
+  RP_LOGS="$(mktemp)"
+  volume_down() {
+    stop_core
+    [[ -z "${MP_SERVER_PID:-}" ]] || kill "$MP_SERVER_PID" 2>/dev/null || true
+    MP_SERVER_PID=""
+    docker network rm "$network" >/dev/null 2>&1 || true
+    rm -f "$rp_out" "$RP_LOGS"
+  }
+  abort() { tail -n 40 "$CORE_LOG" "$MP_WORK_DIR/server.log" >&2 || true; volume_down; fail "$1"; }
+  "$(python_cmd)" "$(native_path "$MP_LAB/volume.py")" "$(ingest_bind "$network")" "${IDV_LAB_MIDPOINT_PORT:-18090}" \
+    "$(native_path "$MP_WORK_DIR")" "${1:-7500}" "${2:-500}" >"$MP_WORK_DIR/server.log" 2>&1 &
+  MP_SERVER_PID=$!
+  for _ in $(seq 1 60); do [[ -e "$MP_WORK_DIR/ready" ]] && break; sleep 1; done
+  [[ -e "$MP_WORK_DIR/ready" ]] || abort "the generated midPoint did not start"
+  echo "network=$network" >> "$MP_WORK_DIR/connector.properties"
+  install -m 600 "$(mp_setting password-file)" "$MP_READ_PLANE_SECRETS_DIR/midpoint_password"
+  mkdir -p "$READ_PLANE_WORK_DIR"
+  printf 'identivyr:\n  observation-ingest:\n    clients:\n%s\n' "$(midpoint_client_policy)" > "$READ_PLANE_WORK_DIR/core-ingest.yml"
+  write_midpoint_read_plane
+  export JDK_JAVA_OPTIONS="-Xmx512m"
+  mp_core_on "$(ingest_bind "$network")"
+  for label in first unchanged; do
+    : > "$MP_WORK_DIR/server.log"
+    began="$(date +%s)"
+    mp_run "the $label discovery"
+    [[ "$(mp_entries "$MP_RUN")" == "COMPLETE BRACKETED 10" ]] || abort "the $label discovery: $(mp_entries "$MP_RUN")"
+    pass "$label discovery: $(($(date +%s) - began)) s, $(grep -c request "$MP_WORK_DIR/server.log") requests, $(platform_sql "select (select count(*) from identivyr.source_object where source_system = '$MP_SOURCE') || ' objects, ' || (select count(*) from identivyr.source_relationship where source_system = '$MP_SOURCE') || ' relationships'")"
+  done
+  pass "the core's highest resident memory: $(sed -n 's/^VmHWM:[[:space:]]*//p' "/proc/$CORE_PID/status" 2>/dev/null || echo unknown), with a heap of at most 512 MiB"
+  store_dump "$MP_SOURCE" "$MP_OUT_DIR/store.json"
+  mp_compare midpoint "$MP_OUT_DIR/store.json" "$MP_WORK_DIR/dump.json" || abort "what was published differs from what was generated"
+  volume_down
+}
+
+cmd_midpoint_lifecycle() {
+  cmd_bootstrap
+  cmd_up
+  cmd_migrate
+  cmd_seed
+  mp_lab up
+  cmd_midpoint_discover
+  mp_lab down
+  cmd_teardown
+  echo "midPoint lab lifecycle completed (project $PROJECT)."
+}
+
 cmd_status() {
   compose ps
 }
@@ -3236,7 +4852,7 @@ cmd_renew_keycloak() {
     docker volume rm "$volume" >/dev/null
   fi
   cmd_up
-  echo "Realm imported again. Both people start from the temporary passwords in .secrets/ and enrol a new TOTP device."
+  echo "Realm imported again. All three people start from the temporary passwords in .secrets/ and enrol a new TOTP device."
   echo "Their identifiers are new: before starting the authority, add them under 'people' in its configuration, to the same person, next to the old ones."
 }
 
@@ -3256,6 +4872,8 @@ cmd_lifecycle() {
   first="$(dataset_id)"
   cmd_verify
   cmd_smoke
+  cmd_roles prepare auditor     # nothing to do in a new realm, and it must stay as it is
+  cmd_administration_checks
   cmd_discover
   cmd_reset
   [[ "$(dataset_id)" == "$first" ]] || fail "the dataset after reset differs from the one before ($first)"
@@ -3279,6 +4897,8 @@ case "${1:-}" in
   seed) cmd_seed ;;
   verify) cmd_verify ;;
   smoke) cmd_smoke ;;
+  administration-checks) cmd_administration_checks ;;
+  roles) cmd_roles "${@:2}" ;;
   service-pki) cmd_service_pki ;;
   hr-export) cmd_hr_export ;;
   discover) cmd_discover ;;
@@ -3291,13 +4911,20 @@ case "${1:-}" in
   active-directory-discover) cmd_active_directory_discover ;;
   active-directory-lifecycle) cmd_active_directory_lifecycle ;;
   active-directory-membership) cmd_active_directory_membership ;;
+  keycloak-discover) cmd_keycloak_discover ;;
+  keycloak-volume) shift; cmd_keycloak_volume "$@" ;;
+  keycloak-lifecycle) cmd_keycloak_lifecycle ;;
   identity-discover) cmd_identity_discover ;;
   identity-adversarial) cmd_identity_adversarial ;;
   identity-lifecycle) cmd_identity_lifecycle ;;
   governance-discover) cmd_governance_discover ;;
   governance-lifecycle) cmd_governance_lifecycle ;;
+  cluster-bindings-lifecycle) cmd_cluster_bindings_lifecycle ;;
   remediation-discover) cmd_remediation_discover ;;
   remediation-lifecycle) cmd_remediation_lifecycle ;;
+  midpoint-discover) cmd_midpoint_discover ;;
+  midpoint-volume) shift; cmd_midpoint_volume "$@" ;;
+  midpoint-lifecycle) cmd_midpoint_lifecycle ;;
   status) cmd_status ;;
   down) cmd_down ;;
   reset) cmd_reset ;;
@@ -3305,7 +4932,7 @@ case "${1:-}" in
   teardown) cmd_teardown ;;
   lifecycle) cmd_lifecycle ;;
   *)
-    sed -n '2,118p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,145p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
     ;;
 esac

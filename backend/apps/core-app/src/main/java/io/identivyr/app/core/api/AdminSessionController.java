@@ -18,7 +18,7 @@ import org.springframework.web.bind.annotation.RestController;
  *
  * <p>Returns facts about the caller's own administrative session, as established by the validated
  * access token. It exposes no other data and performs no action. Authorization is enforced by
- * {@code AdminApiSecurityConfiguration}: the caller must hold {@code platform-admin}.
+ * {@code AdminApiSecurityConfiguration}: the caller must hold one of the roles of {@code AdminRole}.
  *
  * <p>Since M0.3 each call is recorded as the audit event {@code admin.session.read} before the
  * response is returned; if the event cannot be recorded, the call fails with {@code 503}.

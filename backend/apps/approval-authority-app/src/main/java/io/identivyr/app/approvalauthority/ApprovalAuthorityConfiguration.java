@@ -3,6 +3,7 @@ package io.identivyr.app.approvalauthority;
 import io.identivyr.app.approvalauthority.operation.AuthorityProperties;
 import io.identivyr.app.approvalauthority.operation.OperationService;
 import io.identivyr.app.approvalauthority.operation.SigningKey;
+import io.identivyr.app.approvalauthority.persistence.LedgerView;
 import io.identivyr.approval.AttemptOutcome;
 import io.identivyr.platform.security.metrics.Metrics;
 import io.identivyr.platform.security.metrics.Metrics.Label;
@@ -42,6 +43,11 @@ class ApprovalAuthorityConfiguration {
     @Bean
     FlywayMigrationStrategy validateOnly() {
         return flyway -> flyway.validate();
+    }
+
+    @Bean
+    LedgerView ledgerView(DataSource dataSource) {
+        return new LedgerView(dataSource);
     }
 
     @Bean

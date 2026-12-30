@@ -297,6 +297,15 @@ class Experiments(unittest.TestCase):
                 self.assertEqual(1 if expected else 0, self.run_(*measures, scale="reduced"))
                 self.assertIn(expected or "complete", self.said)
 
+    def test_publications_from_the_log_of_the_core(self):
+        """Each belongs to the operation in which it was received, also when it ends during a later one."""
+        said = lambda at, ms: json.dumps({"@timestamp": f"2026-12-24T10:{at}.123456789Z", "message": f"Observation run r PUBLISHED by attempt 1 in 1 ms, {ms} ms after its receipt (x)"}, separators=(",", ":"))
+        log = self.out.parent / "core.txt"
+        log.write_text("\n".join(("SCALE cluster: first collection 2026-12-24T10:00:00.5Z", said("00:05", 2000), "SCALE cluster: later collections 2026-12-24T10:01:00Z", said("01:30", 7000),
+                                  "SCALE employees: first collection 2026-12-24T10:12:00.000000001Z", said("12:02", 640000), said("12:20", 3000), "not a line of either")))
+        self.assertEqual({"cluster: first collection": [2.0], "cluster: later collections": [7.0, 640.0], "employees: first collection": [3.0]}, e.publications(log))
+        self.assertEqual([2, 4, 4], e.nearest([4, 1, 3, 2]))
+
     def test_the_list(self):
         listed = e.measures()
         self.assertEqual(len(listed), len({m.name for m in listed}))
@@ -334,6 +343,55 @@ class Code(unittest.TestCase):
                 seen.add(changed["tree"])
             self.assertEqual(4, len(seen))
             self.assertEqual(b" M f\n?? new\n", subprocess.run(["git", "-C", d, "status", "--porcelain"], capture_output=True).stdout)  # nothing was added
+
+
+class Scale(unittest.TestCase):
+    """The optional measurements: a threshold that is missed, a refusal and nothing at all are never read as a success."""
+
+    def read(self, *operations, wrong=(), log=""):
+        with tempfile.TemporaryDirectory() as d:
+            raw = pathlib.Path(d, "raw")
+            raw.mkdir()
+            pathlib.Path(d, "log.txt").write_text(log)
+            left = {"namespaces": 1, "accounts": 2, "employees": 0, "users": 0, "operations": list(operations), "residentMostMiB": 1, "maxHeapMiB": 1, "databaseMiB": 1,
+                    "databaseErrors": {}, "wrong": list(wrong)}
+            (raw / "scale.json").write_text(json.dumps(left))
+            return e.read_scale(raw)
+
+    def operation(self, seconds=1.0, outcomes=None, what="one question"):
+        return {"operation": "access: one forward question", "outcomes": outcomes or {"answered": 40}, "times": {what: {"n": 40, "p50": seconds, "p95": seconds, "max": seconds}},
+                "heapPeakMiB": 1, "heapMostAfterCollectionMiB": 1, "databaseMemoryMiB": 1}
+
+    def reached(self, *operations):
+        return [r[-1] for r in self.read(*operations)[1]["rows"]]
+
+    def test_the_threshold(self):
+        self.assertEqual(["yes: 2 s"], self.reached(self.operation(2.0)))
+        self.assertEqual(["NO: 2 s"], self.reached(self.operation(2.001)))
+        self.assertEqual(["NO: 2 s"], self.reached(self.operation(1.0, {"answered": 39, "refused: 422 x": 1})))
+        self.assertEqual(["-", "NO: none finished, 2 s"], self.reached(self.operation(0.1, {"refused: 422 x": 40}, "one question, refused")))
+
+    def test_a_publication_counts_until_its_commit(self):
+        """The database's own time ends before the commit: it never decides whether the threshold is reached."""
+        one = {**self.operation(400, {"published": 1}, "publication"), "operation": "cluster: first collection"}
+        log = 'SCALE cluster: first collection 2026-12-24T10:00:00Z\n{"@timestamp":"2026-12-24T10:20:00Z","message":"PUBLISHED by attempt 1 in 1 ms, %d ms after its receipt"}'
+        rows = lambda ms: [(*r[1:3], *r[5:]) for r in self.read(one, log=log % ms)[1]["rows"]]
+        self.assertEqual([("publication without its commit", 40, 400, "-"), ("publication", 1, 600.0, "yes: 600 s")], rows(600000))
+        self.assertEqual("NO: 600 s", rows(600001)[1][-1])
+        self.assertEqual("NO: none finished, 600 s", self.read(one)[1]["rows"][-1][-1])
+
+    def test_nothing_measured_is_no_result(self):
+        self.assertEqual([], self.read())
+        with self.assertRaisesRegex(ValueError, "without an outcome"):
+            self.read({**self.operation(), "outcomes": {}})
+
+    def test_a_wrong_answer_is_no_result(self):
+        with self.assertRaisesRegex(ValueError, "a page is missing"):
+            self.read(self.operation(), wrong=["a page is missing"])
+
+    def test_the_measurements_of_v1_0_stay_as_they_are(self):
+        self.assertEqual(34, len(e.measures()))
+        self.assertFalse({m.name for m in e.measures()} & {m.name for m in e.scale()})
 
 
 if __name__ == "__main__":

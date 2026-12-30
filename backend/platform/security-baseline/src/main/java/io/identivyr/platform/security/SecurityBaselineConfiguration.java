@@ -1,7 +1,9 @@
 package io.identivyr.platform.security;
 
+import org.springframework.context.EnvironmentAware;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.AuthenticationManager;
@@ -22,12 +24,18 @@ import org.springframework.security.web.authentication.HttpStatusEntryPoint;
  */
 @Configuration(proxyBeanMethods = false)
 @EnableWebSecurity
-public class SecurityBaselineConfiguration {
+public class SecurityBaselineConfiguration implements EnvironmentAware {
 
     /** Probe endpoints that orchestrators may call without credentials. */
     public static final String[] PUBLIC_PROBE_PATHS = {
         "/actuator/health", "/actuator/health/liveness", "/actuator/health/readiness"
     };
+
+    /** Before any port is opened. */
+    @Override
+    public void setEnvironment(Environment environment) {
+        ListeningAddress.require(environment);
+    }
 
     @Bean
     SecurityFilterChain baselineSecurityFilterChain(HttpSecurity http) throws Exception {

@@ -39,7 +39,7 @@ from gate import hostile, pki  # noqa: E402
 from gate.authority import Cases, Product, clients  # noqa: E402
 from gate.cluster import work  # noqa: E402
 from gate.keycloak import Keycloak, KeycloakPerson  # noqa: E402
-from gate.people import APPROVER, REQUESTER, Browser  # noqa: E402
+from gate.people import APPROVER, REQUESTER, Browser, trust  # noqa: E402
 
 CORE_PORT = os.environ.get("IDV_LAB_CORE_PORT", "18080")
 CONSOLE, CONSOLE_PAGE = "identivyr-admin-web", "http://localhost:4200/"
@@ -77,7 +77,9 @@ class Lab(Keycloak):
     def __init__(self):
         self.directory, self.port = work(), int(os.environ.get("IDV_LAB_KEYCLOAK_PORT", "8180"))
         self.admin_password, self.secret = secrets.token_urlsafe(24), (SECRETS / "approval-runtime/approval_oidc_client_secret").read_text().strip()
-        self.issuer, self.accounts, self.coming, self.issued = f"http://localhost:{self.port}/realms/identivyr-admin", {}, [], []
+        self.issuer, self.accounts, self.coming, self.issued = f"https://localhost:{self.port}/realms/identivyr-admin", {}, [], []
+        self.ca = SECRETS / "identity-tls/ca.pem"
+        trust(self.ca)
         self.override = self.directory / "administrator.json"
         self.override.write_text(json.dumps({"services": {"keycloak": {"environment": {
             "KC_BOOTSTRAP_ADMIN_USERNAME": "gate", "KC_BOOTSTRAP_ADMIN_PASSWORD": self.admin_password}}}}))
@@ -112,9 +114,9 @@ class Lab(Keycloak):
 
     # The console's sign-in: authorization code with PKCE, password and second factor.
 
-    def sign_in(self, subject):
-        """The tokens, or in one word where it stopped."""
-        account, browser = self.accounts[subject], Browser(self.issuer)
+    def sign_in(self, subject, browser=None):
+        """The tokens, or in one word where it stopped. A browser given here keeps the session at Keycloak."""
+        account, browser = self.accounts[subject], browser or Browser(self.issuer)
         b64 = lambda raw: base64.urlsafe_b64encode(raw).rstrip(b"=").decode()  # noqa: E731
         verifier, asked_before, fields = b64(secrets.token_bytes(32)), None, None
         url = f"{self.issuer}/protocol/openid-connect/auth?" + urlencode({
@@ -176,7 +178,7 @@ class Authority(Product):
 
 
 def core_answers(tokens):
-    request = urllib.request.Request(f"http://127.0.0.1:{CORE_PORT}/api/v1/admin/audit-events", headers={"Authorization": f"Bearer {tokens['access_token']}"})
+    request = urllib.request.Request(f"http://127.0.0.1:{CORE_PORT}/api/v1/admin/session", headers={"Authorization": f"Bearer {tokens['access_token']}"})
     try:
         with urllib.request.urlopen(request, timeout=10) as answer:
             return answer.status
@@ -188,8 +190,9 @@ def core_answers(tokens):
 def running_core():
     jar = next((REPOSITORY / "backend/apps/core-app/target").glob("core-app-*-exec.jar"))
     environment = {**os.environ, "IDENTIVYR_CORE_SECRETS_DIR": str(SECRETS / "core-runtime"), "IDENTIVYR_CORE_PORT": CORE_PORT,
+                   "IDENTIVYR_VIEWED_OBJECT_KEYS_FILE": str(SECRETS / "core-viewed-objects/viewed_object_keys"),
                    "IDENTIVYR_PLATFORM_DB_PORT": os.environ.get("IDV_LAB_PLATFORM_DB_PORT", "15432"),
-                   "IDENTIVYR_ADMIN_OIDC_ISSUER_URI": f"http://localhost:{os.environ.get('IDV_LAB_KEYCLOAK_PORT', '8180')}/realms/identivyr-admin"}
+                   "IDENTIVYR_ADMIN_OIDC_ISSUER_URI": f"https://localhost:{os.environ.get('IDV_LAB_KEYCLOAK_PORT', '8180')}/realms/identivyr-admin"}
     with (work() / "core.log").open("wb") as log:
         process = subprocess.Popen(["java", "-jar", str(jar)], env=environment, stdout=log, stderr=log)
     try:
@@ -419,7 +422,8 @@ def run(lab, people, authority):
     check(lab.admin("GET", "/users?username=idv-admin&exact=true")[0]["id"] != admin, "a new lab gives the people other identifiers")
     lab.stop()
     out = quietly(keycloak_backup.restore, copy, True)
-    check(sum("identivyr-admin/" in line and "must be declared" in line for line in out.splitlines()) == 2, "the restore says that both identifiers change")
+    check(all(any(f"/{name}: has the identifier" in line and "must be declared" in line for line in out.splitlines())
+              for name in ("idv-admin", "idv-approver", "idv-auditor")), "the restore says that the identifiers of the first people change")
     lab.lose_everything()
     lab.start("postgres")
     out = quietly(keycloak_backup.restore, copy, True)

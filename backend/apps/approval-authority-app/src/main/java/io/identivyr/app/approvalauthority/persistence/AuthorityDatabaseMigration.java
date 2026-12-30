@@ -1,6 +1,8 @@
 package io.identivyr.app.approvalauthority.persistence;
 
 import io.identivyr.platform.security.DatabaseChannel;
+import io.identivyr.platform.security.commands.CommandEvent;
+import io.identivyr.platform.security.commands.CommandEvent.WhenStopped;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -48,6 +50,10 @@ public final class AuthorityDatabaseMigration {
 
     /** Returns the process exit status. */
     public static int run(Map<String, String> environment) {
+        return CommandEvent.record(AuthorityDatabaseMigration.class, "identivyr-approval-authority", "migrate", WhenStopped.SAY_SO, System.err, event -> run(environment, event));
+    }
+
+    private static int run(Map<String, String> environment, CommandEvent event) {
         String url = environment.getOrDefault("IDENTIVYR_APPROVAL_DB_URL", DEFAULT_URL);
         Path passwordFile = Path.of(environment.getOrDefault("IDENTIVYR_APPROVAL_MIGRATION_SECRETS_DIR", DEFAULT_SECRETS_DIR))
                 .resolve(PASSWORD_FILE);
@@ -60,6 +66,7 @@ public final class AuthorityDatabaseMigration {
         if (password.isEmpty()) {
             System.err.println("migrate: no migration credential in " + passwordFile
                     + " (set IDENTIVYR_APPROVAL_MIGRATION_SECRETS_DIR)");
+            event.reason("credential-missing");
             return 2;
         }
         try {
@@ -67,10 +74,12 @@ public final class AuthorityDatabaseMigration {
             String version = result.targetSchemaVersion != null ? result.targetSchemaVersion : result.initialSchemaVersion;
             System.out.println("migrate: schema " + SCHEMA + " at version " + version
                     + " (" + result.migrationsExecuted + " migration(s) applied now)");
+            event.count("migrations", result.migrationsExecuted);
             return 0;
         } catch (RuntimeException e) {
             // Flyway names the failing migration and the SQL state, never the password.
             System.err.println("migrate: FAILED: " + e.getMessage());
+            event.failed(e).reason("migration-failed");
             return 1;
         }
     }

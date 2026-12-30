@@ -20,9 +20,9 @@ export const ADMIN_SESSION_URL = '/api/v1/admin/session';
   imports: [ApiError],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <h2 id="session-heading">Administrative session</h2>
+    <h2 id="session-heading" #heading tabindex="-1">Administrative session</h2>
     @if (page.error(); as error) {
-      <idv-api-error [error]="error" (retry)="page.retry()" />
+      <idv-api-error [error]="error" (retry)="heading.focus(); page.retry()" />
     } @else if (session.hasValue()) {
       <dl class="facts" data-testid="admin-session">
         <dt>User</dt>

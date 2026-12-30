@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import io.identivyr.access.inverse.InverseEvaluator;
 import io.identivyr.app.core.access.QuestionReader;
+import io.identivyr.app.core.access.AccessQuestion;
 import io.identivyr.app.core.access.SourceLoader;
 import io.identivyr.app.core.access.SourceLoader.Loaded;
 import io.identivyr.app.core.observation.ObservationIngestProperties.Grant;
@@ -225,7 +226,7 @@ class AccessLatencyIT {
             Loaded loaded = (Loaded) loader.load(List.of(s.source));
             load.add(seconds(start));
             start = System.nanoTime();
-            var result = questions.read(q).evaluator().answer(loaded, null, InverseEvaluator.MAX_WORK).result(); // no identities: the subject is an account
+            var result = ((AccessQuestion.Answer) questions.read(q).evaluator().answer(loaded, null, InverseEvaluator.MAX_WORK)).result(); // no identities: the subject is an account
             evaluation.add(seconds(start));
             assertThat(result.semanticDigest()).isEqualTo(answer.get("digests").get("semantic").asString());
             sizes[0] = loaded.sources().get(s.source).objects().size();

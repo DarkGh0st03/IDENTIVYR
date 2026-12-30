@@ -1,0 +1,141 @@
+<!-- The lab's Samba. {{association}} is how midPoint treats memberships: each configuration of question 4 changes it. -->
+<resource xmlns="http://midpoint.evolveum.com/xml/ns/public/common/common-3" xmlns:q="http://prism.evolveum.com/xml/ns/public/query-3" xmlns:t="http://prism.evolveum.com/xml/ns/public/types-3" xmlns:ri="http://midpoint.evolveum.com/xml/ns/public/resource/instance-3" xmlns:icfc="http://midpoint.evolveum.com/xml/ns/public/connector/icf-1/connector-schema-3" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" oid="e0800000-0000-0000-0000-000000000001">
+    <name>Directory</name>
+    <connectorRef type="ConnectorType">
+        <filter><q:text>connectorType = "com.evolveum.polygon.connector.ldap.ad.AdLdapConnector"</q:text></filter>
+    </connectorRef>
+    <connectorConfiguration>
+        <icfc:configurationProperties xmlns:ad="http://midpoint.evolveum.com/xml/ns/public/connector/icf-1/bundle/com.evolveum.polygon.connector-ldap/com.evolveum.polygon.connector.ldap.ad.AdLdapConnector">
+            <ad:host>{{host}}</ad:host>
+            <ad:port>636</ad:port>
+            <ad:connectionSecurity>ssl</ad:connectionSecurity>
+            <ad:baseContext>DC=lab,DC=identivyr,DC=test</ad:baseContext>
+            <ad:bindDn>CN=svc-midpoint,OU=Platform,DC=lab,DC=identivyr,DC=test</ad:bindDn>
+            <ad:bindPassword><t:clearValue>{{password}}</t:clearValue></ad:bindPassword>
+            <ad:pagingBlockSize>100</ad:pagingBlockSize>
+            <ad:managedAssociationPairs>"user"+memberOf -# "group"+member</ad:managedAssociationPairs>
+        </icfc:configurationProperties>
+    </connectorConfiguration>
+    <schema>
+        <generationConstraints>
+            <generateObjectClass>ri:user</generateObjectClass>
+            <generateObjectClass>ri:group</generateObjectClass>
+            <generateObjectClass>ri:organizationalUnit</generateObjectClass>
+        </generationConstraints>
+    </schema>
+    <schemaHandling>
+        <objectType>
+            <kind>account</kind>
+            <intent>default</intent>
+            <default>true</default>
+            <delineation>
+                <objectClass>ri:user</objectClass>
+                <baseContext>
+                    <objectClass>ri:organizationalUnit</objectClass>
+                    <filter><q:text>attributes/dn = "OU=E08-People,DC=lab,DC=identivyr,DC=test"</q:text></filter>
+                </baseContext>
+            </delineation>
+            <focus><type>UserType</type></focus>
+            <attribute>
+                <ref>ri:dn</ref>
+                <outbound>
+                    <strength>strong</strength>
+                    <source><path>name</path></source>
+                    <expression><script><code>'CN=' + name + ',OU=E08-People,DC=lab,DC=identivyr,DC=test'</code></script></expression>
+                </outbound>
+            </attribute>
+            <attribute>
+                <ref>ri:sAMAccountName</ref>
+                <correlator/>
+                <inbound><strength>weak</strength><target><path>name</path></target><use>correlation</use></inbound>
+                <outbound><strength>strong</strength><source><path>name</path></source></outbound>
+            </attribute>
+            <attribute>
+                <ref>ri:userPrincipalName</ref>
+                <outbound>
+                    <strength>strong</strength>
+                    <source><path>name</path></source>
+                    <expression><script><code>name + '@lab.identivyr.test'</code></script></expression>
+                </outbound>
+            </attribute>
+            <attribute>
+                <ref>ri:givenName</ref>
+                <outbound><strength>strong</strength><source><path>givenName</path></source></outbound>
+            </attribute>
+            <attribute>
+                <ref>ri:sn</ref>
+                <outbound><strength>strong</strength><source><path>familyName</path></source></outbound>
+            </attribute>
+            <attribute><ref>ri:cn</ref><limitations><minOccurs>0</minOccurs></limitations></attribute>
+            <attribute><ref>ri:nTSecurityDescriptor</ref><limitations><minOccurs>0</minOccurs></limitations></attribute>
+            <attribute><ref>ri:instanceType</ref><limitations><minOccurs>0</minOccurs></limitations></attribute>
+            <attribute><ref>ri:objectCategory</ref><limitations><minOccurs>0</minOccurs></limitations></attribute>
+            <activation>
+                <!-- An account without a reason to be is disabled, never deleted. -->
+                <existence>
+                    <outbound>
+                        <strength>weak</strength>
+                        <expression><path>$focusExists</path></expression>
+                    </outbound>
+                </existence>
+                <administrativeStatus>
+                    <outbound>
+                        <strength>strong</strength>
+                        <source><path>$user/activation/effectiveStatus</path></source>
+                        <expression><script><code>legal &amp;&amp; string(effectiveStatus) == 'enabled' ? 'enabled' : 'disabled'</code></script></expression>
+                    </outbound>
+                </administrativeStatus>
+            </activation>
+            <credentials>
+                <password>
+                    <outbound/>
+                    <outbound><strength>weak</strength><expression><generate/></expression></outbound>
+                </password>
+            </credentials>
+            <synchronization>
+                <reaction><situation>linked</situation><actions><synchronize/></actions></reaction>
+                <reaction><situation>unlinked</situation><actions><link/></actions></reaction>
+                <reaction><situation>deleted</situation><actions><synchronize/></actions></reaction>
+            </synchronization>
+        </objectType>
+        <objectType>
+            <kind>entitlement</kind>
+            <intent>group</intent>
+            <default>true</default>
+            <delineation>
+                <objectClass>ri:group</objectClass>
+                <baseContext>
+                    <objectClass>ri:organizationalUnit</objectClass>
+                    <filter><q:text>attributes/dn = "OU=E08-Groups,DC=lab,DC=identivyr,DC=test"</q:text></filter>
+                </baseContext>
+            </delineation>
+            <focus><type>RoleType</type></focus>
+            <attribute>
+                <ref>ri:cn</ref>
+                <correlator/>
+                <inbound><target><path>name</path></target></inbound>
+            </attribute>
+            <attribute><ref>ri:nTSecurityDescriptor</ref><limitations><minOccurs>0</minOccurs></limitations></attribute>
+            <attribute><ref>ri:instanceType</ref><limitations><minOccurs>0</minOccurs></limitations></attribute>
+            <attribute><ref>ri:objectCategory</ref><limitations><minOccurs>0</minOccurs></limitations></attribute>
+            <synchronization>
+                <reaction><situation>linked</situation><actions><synchronize/></actions></reaction>
+                <reaction><situation>unlinked</situation><actions><link/></actions></reaction>
+            </synchronization>
+        </objectType>
+        <associationType>
+            <name>membership</name>
+            <subject>
+                <objectType><kind>account</kind><intent>default</intent></objectType>
+                <association>
+                    <ref>ri:group</ref>
+                    <sourceAttributeRef>ri:group</sourceAttributeRef>
+                    {{association}}
+                </association>
+            </subject>
+            <object>
+                <objectType><kind>entitlement</kind><intent>group</intent></objectType>
+            </object>
+        </associationType>
+    </schemaHandling>
+</resource>

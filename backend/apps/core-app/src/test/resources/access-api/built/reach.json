@@ -1,0 +1,166 @@
+{
+  "format" : "access-reach-evaluation/1",
+  "question" : {
+    "format" : "access-reach-question/1",
+    "domain" : "kubernetes-rbac",
+    "source" : "k8s-a",
+    "subject" : {
+      "kind" : "user",
+      "name" : "system:serviceaccount:a:builder"
+    },
+    "within" : null
+  },
+  "layer" : "L1",
+  "subjectObserved" : true,
+  "complete" : false,
+  "why" : [ {
+    "code" : "work-limit-reached",
+    "detail" : ""
+  } ],
+  "counts" : {
+    "CONFIRMED" : 1,
+    "UNKNOWN" : 1,
+    "WITHOUT_EFFECT" : 3,
+    "NOT_EVALUATED" : 1502
+  },
+  "withoutEffectReasons" : {
+    "url-through-a-role-binding" : 3
+  },
+  "notEvaluated" : {
+    "onlyCounted" : true,
+    "bindings" : [ ],
+    "count" : [ {
+      "namespace" : null,
+      "bindings" : 2
+    }, {
+      "namespace" : "a",
+      "bindings" : 1500
+    } ]
+  },
+  "lines" : [ {
+    "outcome" : "CONFIRMED",
+    "currency" : "UNCERTAIN",
+    "reasons" : [ {
+      "code" : "evidence-stale",
+      "detail" : ""
+    } ],
+    "namespace" : "a",
+    "binding" : {
+      "source" : "k8s-a",
+      "type" : "k8s.user",
+      "nativeId" : "alice"
+    },
+    "ways" : [ {
+      "kind" : "Group",
+      "name" : "system:serviceaccounts",
+      "subject" : {
+        "source" : "k8s-a",
+        "type" : "k8s.user",
+        "nativeId" : "alice"
+      },
+      "usable" : true
+    } ],
+    "role" : {
+      "source" : "k8s-a",
+      "type" : "k8s.user",
+      "nativeId" : "alice"
+    },
+    "roleName" : "reader",
+    "rule" : {
+      "source" : "k8s-a",
+      "type" : "k8s.user",
+      "nativeId" : "alice"
+    },
+    "verbs" : [ "get", "bind" ],
+    "apiGroups" : [ "", "apps" ],
+    "resources" : [ "pods", "nodes" ],
+    "names" : [ ],
+    "urls" : [ "/healthz" ],
+    "notGranted" : [ {
+      "reason" : "resource-of-the-whole-cluster",
+      "verbs" : [ "get" ],
+      "resources" : [ {
+        "apiGroup" : "",
+        "resource" : "nodes"
+      } ],
+      "names" : [ ],
+      "urls" : [ ]
+    } ],
+    "undecided" : [ {
+      "reason" : "not-decided",
+      "verbs" : [ "bind" ],
+      "resources" : [ {
+        "apiGroup" : "apps",
+        "resource" : "pods"
+      } ],
+      "names" : [ "x" ],
+      "urls" : [ ]
+    } ],
+    "uncertain" : [ {
+      "reason" : "not-observed",
+      "verbs" : [ "get" ],
+      "resources" : [ ],
+      "names" : [ ],
+      "urls" : [ "/healthz" ]
+    } ]
+  }, {
+    "outcome" : "UNKNOWN",
+    "currency" : null,
+    "reasons" : [ {
+      "code" : "not-observed",
+      "detail" : ""
+    } ],
+    "namespace" : null,
+    "binding" : {
+      "source" : "k8s-a",
+      "type" : "k8s.user",
+      "nativeId" : "alice"
+    },
+    "ways" : [ {
+      "kind" : "ServiceAccount",
+      "name" : "builder",
+      "subject" : {
+        "source" : "k8s-a",
+        "type" : "k8s.user",
+        "nativeId" : "alice"
+      },
+      "usable" : false
+    } ],
+    "role" : {
+      "source" : "k8s-a",
+      "type" : "k8s.user",
+      "nativeId" : "alice"
+    },
+    "roleName" : "reader",
+    "rule" : {
+      "source" : "k8s-a",
+      "type" : "k8s.user",
+      "nativeId" : "alice"
+    },
+    "verbs" : [ "get", "bind" ],
+    "apiGroups" : [ "", "apps" ],
+    "resources" : [ "pods", "nodes" ],
+    "names" : [ ],
+    "urls" : [ "/healthz" ],
+    "notGranted" : [ ],
+    "undecided" : [ ],
+    "uncertain" : [ ]
+  } ],
+  "provenance" : {
+    "evaluatedAt" : "2026-12-23T10:00:00Z",
+    "configurationDigest" : "cfg",
+    "epochs" : {
+      "k8s-a" : "e1"
+    },
+    "evaluator" : "kubernetes-rbac",
+    "evaluatorVersion" : "1",
+    "domain" : {
+      "authorizers" : "Node,RBAC"
+    },
+    "assumptions" : { }
+  },
+  "digests" : {
+    "question" : "6a4dc1820a4fee605dd21298f6fbff8c37503cef8d8dac4a539c5534f2a244f9"
+  },
+  "limits" : [ "direct access only: what the account could give itself is not followed, such as running a pod as another account, impersonating or granting itself a role; nor is any step to another system", "a rule says what can be asked for, not that there is anything: workloads, Secrets and what they contain are not observed", "rules are listed as they are written: which resources a * covers depends on what the cluster serves", "of a * among the verbs, the parts speak of the verbs of requests, and for roles of bind and escalate; what a rule for names leaves open for another verb, such as constrained impersonation for a collection, is not shown", "complete is about the evidence for direct grants within the boundary that was asked about, and about nothing else", "within keeps every binding of the whole cluster: if these alone are more than one answer may hold, there is no list", "layer L1 only: what the RBAC objects grant, not whether the subject can log in or reach the API server", "clusters whose authorizers are Node,RBAC: webhooks, ABAC and other authorizers are not evaluated", "admission control and object validation are not evaluated: a granted request can still be refused", "whether a resource that is not part of Kubernetes itself is namespaced is not known: an answer that depends on it says so", "a ServiceAccount is assumed to authenticate with its own tokens: a client certificate with its name can carry other groups", "roles, bindings, rules and subjects are read in separate lists: no decided answer is contemporary" ]
+}

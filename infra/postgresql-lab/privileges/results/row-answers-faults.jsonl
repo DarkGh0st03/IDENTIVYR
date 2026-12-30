@@ -1,0 +1,49 @@
+{"fault": "nothing", "noticed": false, "expected": false, "questions": 11427, "how": []}
+{"fault": "assumption-ignored", "noticed": true, "expected": true, "questions": 3, "how": ["an UNKNOWN that nothing explains", "not what the question supposes"]}
+{"fault": "assumption-made-up", "noticed": true, "expected": true, "questions": 19, "how": ["a login is CONFIRMED, and nothing is supposed", "not what the question supposes"]}
+{"fault": "assumptions-swapped", "noticed": true, "expected": true, "questions": 4, "how": ["not what the question supposes"]}
+{"fault": "assumption-untold", "noticed": true, "expected": true, "questions": 4, "how": ["another question"]}
+{"fault": "always-read", "noticed": true, "expected": true, "questions": 6, "how": ["not the three privileges"]}
+{"fault": "update-and-delete-swapped", "noticed": true, "expected": true, "questions": 11, "how": ["not the three privileges"]}
+{"fault": "layers-swapped", "noticed": true, "expected": true, "questions": 2, "how": ["not of the schema"]}
+{"fault": "first-layer-twice", "noticed": true, "expected": true, "questions": 2, "how": ["not of the schema", "row security that does not withhold the rows", "the causes"]}
+{"fault": "outcome-of-the-privileges", "noticed": true, "expected": true, "questions": 25, "how": ["CONFIRMED without its condition", "CONFIRMED, and nothing is supposed", "not of the schema"]}
+{"fault": "condition-untold", "noticed": true, "expected": true, "questions": 18, "how": ["CONFIRMED without its condition", "not of the schema"]}
+{"fault": "definitive-when-decided", "noticed": true, "expected": true, "questions": 3, "how": ["CONFIRMED without its condition", "not of the schema"]}
+{"fault": "causes-untold", "noticed": true, "expected": true, "questions": 2, "how": ["not of the schema", "the causes"]}
+{"fault": "one-cause-untold", "noticed": true, "expected": true, "questions": 2, "how": ["the causes"]}
+{"fault": "privilege-on-the-relation", "noticed": true, "expected": true, "questions": 2, "how": ["not the three privileges"]}
+{"fault": "privileges-reversed", "noticed": true, "expected": true, "questions": 2, "how": ["not the three privileges"]}
+{"fault": "privilege-of-the-layer", "noticed": true, "expected": true, "questions": 5, "how": ["the causes", "the privilege CONNECT"]}
+{"fault": "causes-of-the-evaluator", "noticed": true, "expected": true, "questions": 43, "how": ["the causes"]}
+{"fault": "settings-limit-untold", "noticed": true, "expected": true, "questions": 2, "how": ["a limit is missing"]}
+{"fault": "limits-untold", "noticed": true, "expected": true, "questions": 3, "how": ["a limit is missing"]}
+{"fault": "another-role", "noticed": true, "expected": true, "questions": 7, "how": ["false CONFIRMED", "row security that applies is not seen", "the layer of the privileges", "the privilege SELECT", "the privilege USAGE"]}
+{"fault": "insert-and-update-swapped", "noticed": true, "expected": true, "questions": 7, "how": ["not the three privileges"]}
+{"fault": "denied-is-unknown", "noticed": true, "expected": true, "questions": 2, "how": ["a cause without a DENIED", "an UNKNOWN that nothing explains", "not of the schema"]}
+{"fault": "unknown-is-denied", "noticed": true, "expected": true, "questions": 9, "how": ["a DENIED that a setting makes wrong", "false DENIED", "not of the schema"]}
+{"fault": "policy-cause-untold", "noticed": true, "expected": true, "questions": 24, "how": ["the causes"]}
+{"fault": "login-causes-untold", "noticed": true, "expected": true, "questions": 195, "how": ["not of the schema", "the causes"]}
+{"fault": "expiry-untold", "noticed": true, "expected": true, "questions": 386, "how": ["not of the schema", "the causes"]}
+{"fault": "role-settings-untold", "noticed": true, "expected": true, "questions": 133, "how": ["an UNKNOWN that nothing explains", "not of the schema"]}
+{"fault": "evaluator: bypass-ignored", "noticed": true, "expected": true, "questions": 28, "how": ["row security that does not withhold the rows"]}
+{"fault": "evaluator: force-ignored", "noticed": true, "expected": true, "questions": 736, "how": ["false CONFIRMED", "row security that applies is not seen", "the layer of row security"]}
+{"fault": "evaluator: owner-subject-to-rls", "noticed": true, "expected": true, "questions": 343, "how": ["an UNKNOWN that nothing explains"]}
+{"fault": "evaluator: policy-role-ignored", "noticed": true, "expected": true, "questions": 923, "how": ["an UNKNOWN that nothing explains"]}
+{"fault": "evaluator: policy-command-ignored", "noticed": true, "expected": true, "questions": 321, "how": ["an UNKNOWN that nothing explains"]}
+{"fault": "evaluator: login-ignored", "noticed": true, "expected": true, "questions": 224, "how": ["false CONFIRMED", "the layer of the login"]}
+{"fault": "evaluator: connection-limit-ignored", "noticed": true, "expected": true, "questions": 390, "how": ["the causes", "the layer of the login"]}
+{"fault": "evaluator: schema-not-required", "noticed": true, "expected": true, "questions": 26, "how": ["the layer of the privileges"]}
+{"fault": "evaluator: column-is-table", "noticed": true, "expected": true, "questions": 75, "how": ["the privilege SELECT"]}
+{"fault": "evaluator: settings: not considered", "noticed": true, "expected": true, "questions": 140, "how": ["a DENIED that a setting makes wrong"]}
+{"fault": "evaluator: settings: privileges on columns", "noticed": true, "expected": true, "questions": 3942, "how": ["a DENIED that a setting makes wrong"]}
+{"fault": "evaluator: settings: SET FALSE", "noticed": true, "expected": true, "questions": 4045, "how": ["a DENIED that a setting makes wrong"]}
+{"fault": "evaluator: settings: another privilege on columns", "noticed": true, "expected": true, "questions": 279, "how": ["no role to begin as has what is missing"]}
+{"fault": "evaluator: settings: CONNECT comes before", "noticed": true, "expected": true, "questions": 4069, "how": ["no role to begin as has what is missing"]}
+{"fault": "evaluator: settings: the login comes before", "noticed": true, "expected": true, "questions": 3689, "how": ["no answer"]}
+{"fault": "evaluator: settings: one part is enough", "noticed": true, "expected": true, "questions": 11, "how": ["no role to begin as has what is missing"]}
+{"fault": "evaluator: settings: USAGE", "noticed": true, "expected": true, "questions": 30, "how": ["no role to begin as has what is missing"]}
+{"fault": "evaluator: settings: row security", "noticed": true, "expected": true, "questions": 864, "how": ["no role to begin as has what is missing"]}
+{"fault": "evaluator: settings: layers that do not deny", "noticed": true, "expected": true, "questions": 146, "how": ["row security that does not withhold the rows"]}
+{"fault": "evaluator: settings: causes of an UNKNOWN", "noticed": true, "expected": true, "questions": 148, "how": ["no answer"]}
+{"fault": "evaluator: settings: what the other role inherits", "noticed": true, "expected": true, "questions": 24, "how": ["a DENIED that a setting makes wrong"]}

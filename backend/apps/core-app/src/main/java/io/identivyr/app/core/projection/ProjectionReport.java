@@ -1,5 +1,6 @@
 package io.identivyr.app.core.projection;
 
+import io.identivyr.app.core.command.ReportOutput;
 import io.identivyr.app.core.observation.ConnectorAuthorization;
 import io.identivyr.app.core.observation.ObservationIngestProperties;
 import io.identivyr.app.core.persistence.CommandDataSource;
@@ -9,10 +10,9 @@ import io.identivyr.observation.projection.CurrentStateProjection.RelationshipKe
 import io.identivyr.observation.projection.Projection.ObjectState;
 import io.identivyr.observation.projection.Projection.RelationshipState;
 import io.identivyr.observation.projection.Projection.SourceState;
+import io.identivyr.platform.security.commands.CommandEvent;
+import io.identivyr.platform.security.commands.CommandEvent.WhenStopped;
 import java.io.IOException;
-import java.io.OutputStream;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -63,6 +63,10 @@ public final class ProjectionReport {
     }
 
     public static int run(String[] args) {
+        return CommandEvent.record(ProjectionReport.class, "identivyr-core", "projection-report", WhenStopped.SAY_SO, System.err, event -> run(args, event));
+    }
+
+    private static int run(String[] args, CommandEvent event) {
         try (ConfigurableApplicationContext context = new SpringApplicationBuilder(ReportConfiguration.class)
                 .web(WebApplicationType.NONE)
                 .properties("spring.main.banner-mode=off", "logging.level.root=WARN")
@@ -71,18 +75,11 @@ public final class ProjectionReport {
             int pageSize = projection.properties().maxPageSize();
             Map<String, Object> report = projection.read(session -> report(session, pageSize));
             byte[] json = JsonMapper.builder().enable(SerializationFeature.INDENT_OUTPUT).build().writeValueAsBytes(report);
-            String target = System.getenv("IDENTIVYR_PROJECTION_REPORT");
-            if (target == null || target.isBlank()) {
-                OutputStream out = System.out;
-                out.write(json);
-                out.write('\n');
-                out.flush();
-            } else {
-                Files.write(Path.of(target), json);
-            }
+            ReportOutput.write(json, System.getenv("IDENTIVYR_PROJECTION_REPORT"));
             return 0;
         } catch (IOException | RuntimeException e) {
             System.err.println("projection-report failed: " + e.getClass().getSimpleName());
+            event.failed(e).reason("command-failed");
             return 1;
         }
     }

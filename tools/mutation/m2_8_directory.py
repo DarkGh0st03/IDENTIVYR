@@ -22,7 +22,7 @@ def as_complete(result):
             '                        c.latestCoverage(), c.latestPositive(), c.latestEligibleForAbsence(), c.latestPositiveEligibility(), c.freshness(), c.findings(), c.scope()))));')
 
 
-OPEN_LIST = ('                    name(open, new Reason("member-list-not-observed", DirectoryFacts.GROUP + "/" + id));\n'
+OPEN_LIST = ('                    name(open, new Reason("member-list-not-observed", facts.type(id) + "/" + id));\n'
              '                    membership(residual, id);\n')
 OPEN_PRIMARY = ('                name(open, new Reason("primary-group-not-observed", DirectoryMembershipEvaluator.name(who)));\n            }\n'
                 '            groups.forEach(id -> membership(residual, id));\n')

@@ -86,8 +86,17 @@ record RbacRule(List<String> verbs, List<String> apiGroups, List<String> resourc
                 : rule.equals(q.resource() + "/" + q.subresource()) || rule.equals("*/" + q.subresource()));
     }
 
+    /** Without this character at the end, however often it is there. Not by a pattern, which takes long for many of them elsewhere. */
+    static String withoutLast(char c, String text) {
+        int end = text.length();
+        while (end > 0 && text.charAt(end - 1) == c) {
+            end--;
+        }
+        return text.substring(0, end);
+    }
+
     /** Only a {@code *} at the end is a wildcard, and it covers a prefix as it is written, slash included. */
     private static boolean url(String rule, String url) {
-        return rule.endsWith("*") ? url.startsWith(rule.replaceAll("\\*+$", "")) : rule.equals(url);
+        return rule.endsWith("*") ? url.startsWith(withoutLast('*', rule)) : rule.equals(url);
     }
 }

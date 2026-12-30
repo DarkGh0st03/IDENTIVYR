@@ -394,8 +394,11 @@ class GovernanceHistoryIT {
                 return evaluation(x).get();
             }));
             evaluating.await();
-            refused("another-evaluation-is-running", x);
-            finish.countDown();
+            try {
+                refused("another-evaluation-is-running", x);
+            } finally {
+                finish.countDown(); // Otherwise the executor would wait for ever.
+            }
             assertThat(first.get().sequence()).isEqualTo(1);
         }
         assertThatThrownBy(() -> new GovernanceHistory(x.lab.dataSource).record(() -> {

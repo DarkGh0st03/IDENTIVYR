@@ -20,5 +20,11 @@
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-test</artifactId>
     </dependency>
+    <!-- Of the applications whose API the tests compare with its description; an application without an API does not get them. -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-webmvc</artifactId>
+      <scope>provided</scope>
+    </dependency>
   </dependencies>
 </project>

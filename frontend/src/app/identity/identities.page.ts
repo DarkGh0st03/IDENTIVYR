@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
-import { ApiError, Codes } from './identity-ui';
+import { ApiError, Codes, Pager } from './identity-ui';
 import { InventoryStore } from './inventory.store';
 import { IdentityRecord } from './identity.models';
 import {
@@ -24,21 +24,21 @@ import { DebouncedSearch, queryText, repeatedParameters } from './url-state';
  */
 @Component({
   selector: 'idv-identities-page',
-  imports: [ApiError, Codes, RouterLink],
+  imports: [ApiError, Codes, Pager, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <h2>Organizational identities</h2>
+    <h2 #heading tabindex="-1">Organizational identities</h2>
     <p class="hint">
       Identities anchored in the authoritative HR source. An identity's associations are the API's outcomes:
       a candidate or ambiguous association is not a confirmed one, and none of them is ownership.
     </p>
     @if (store.error(); as error) {
-      <idv-api-error [error]="error" (retry)="store.reload()" />
+      <idv-api-error [error]="error" (retry)="heading.focus(); store.reload()" />
     } @else if (store.inventory.hasValue()) {
       @let inv = store.inventory.value();
       <p class="evaluation-line" data-testid="evaluation-line">
         Evaluation of {{ inv.context.evaluatedAt }} ·
-        <button type="button" class="link" data-testid="reload" (click)="store.reload()">Evaluate again</button>
+        <button type="button" class="link" data-testid="reload" (click)="heading.focus(); store.reload()">Evaluate again</button>
       </p>
       <form class="filters" role="search" (submit)="$event.preventDefault()">
         <label for="filter-q">
@@ -105,11 +105,7 @@ import { DebouncedSearch, queryText, repeatedParameters } from './url-state';
           </table>
         </div>
         @if (page().pages > 1) {
-          <nav class="pager" aria-label="Pages">
-            <button type="button" [disabled]="page().page <= 1" (click)="setParam('page', '' + (page().page - 1))">Previous</button>
-            <span>Page {{ page().page }} of {{ page().pages }}</span>
-            <button type="button" [disabled]="page().page >= page().pages" (click)="setParam('page', '' + (page().page + 1))">Next</button>
-          </nav>
+          <idv-pager [page]="page().page" [pages]="page().pages" (turn)="setParam('page', '' + $event)" />
         }
       }
     } @else {

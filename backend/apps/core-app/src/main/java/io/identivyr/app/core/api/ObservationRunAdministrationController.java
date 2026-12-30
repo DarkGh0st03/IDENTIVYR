@@ -28,7 +28,7 @@ import org.springframework.web.bind.annotation.RestController;
  * mutation of the admin API.
  *
  * <p>Authorization is decided before this controller runs ({@code AdminApiSecurityConfiguration}): the
- * {@code platform-admin} role and a recent step-up authentication ({@code StepUpAuthorizationManager}).
+ * role that acts ({@code AdminRoutes}) and a recent step-up authentication ({@code StepUpAuthorizationManager}).
  * It is not reachable from the connector delivery interface, which has its own listener and identities.
  *
  * <p>The run is closed {@code ABANDONED} ({@code EXPLICIT}) and the audit event recording it is appended
@@ -43,8 +43,6 @@ import org.springframework.web.bind.annotation.RestController;
 public class ObservationRunAdministrationController {
 
     public static final String ABANDONMENT_PATH = "/api/v1/admin/observation-runs/{run}/abandonment";
-    /** The same path for request matching. */
-    public static final String ABANDONMENT_MATCHER = "/api/v1/admin/observation-runs/*/abandonment";
     static final String EVENT_TYPE = "admin.observation_run.abandon";
     private static final Pattern RUN_ID = Pattern.compile("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
 

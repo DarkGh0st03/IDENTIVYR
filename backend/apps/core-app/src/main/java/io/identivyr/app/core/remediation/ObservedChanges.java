@@ -38,7 +38,8 @@ public final class ObservedChanges {
             SELECT c.evaluation_sequence, c.finding_key, c.change, c.object_source, c.object_id, c.document, n.evaluated_at,
                    b.change AS before_change, b.document AS before_document, b.evaluation_sequence AS before_sequence
               FROM (SELECT * FROM governance_finding_event e
-                     WHERE e.rule = 'G03' AND e.change IN ('OPENED', 'CHANGED', 'CLOSED_COMPLIANT', 'CLOSED_ABSENT')%s
+                     WHERE e.rule = 'G03' AND e.object_type = 'k8s.role-binding'
+                       AND e.change IN ('OPENED', 'CHANGED', 'CLOSED_COMPLIANT', 'CLOSED_ABSENT')%s
                      ORDER BY e.evaluation_sequence DESC, e.finding_key COLLATE "C" LIMIT ?) c
               JOIN governance_evaluation n USING (evaluation_sequence)
               LEFT JOIN LATERAL (SELECT x.evaluation_sequence, x.change, x.document FROM governance_finding_event x

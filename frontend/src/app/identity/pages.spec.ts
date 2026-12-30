@@ -92,6 +92,22 @@ describe('Overview page', () => {
     expect(q(await settle(harness), 'counts')).not.toBeNull();
   });
 
+  it.each([['30', 'Wait at least 30 seconds before you retry.'], ['1', 'Wait at least 1 second before you retry.'], [null, null], ['Sun, 27 Dec 2026 10:00:00 GMT', null]])(
+    'says how long to wait after too many requests, and stays signed in (%s)', async (wait, words) => {
+      const { harness, http, auth } = await open('/overview');
+      http.expectOne(IDENTITY_SUMMARY_URL).flush({ error: 'request-limit' }, { status: 429, statusText: 'x', headers: wait === null ? {} : { 'Retry-After': wait } });
+      const el = await settle(harness);
+      expect(q(el, 'api-error')?.getAttribute('data-problem')).toBe('too-many-requests');
+      expect(q(el, 'api-error')?.textContent).toContain('Too many requests (429)');
+      expect(q(el, 'retry-after')?.textContent ?? null).toBe(words);
+      expect(auth.calls.signIn).toEqual([]);
+      http.expectNone(IDENTITY_SUMMARY_URL);
+      (q(el, 'retry') as HTMLButtonElement).click();
+      TestBed.tick();
+      http.expectOne(IDENTITY_SUMMARY_URL);
+    },
+  );
+
   it('offers to sign in again on 401, returning to the same page', async () => {
     const { harness, http, auth } = await open('/overview');
     http.expectOne(IDENTITY_SUMMARY_URL).flush(null, { status: 401, statusText: 'Unauthorized' });

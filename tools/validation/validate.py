@@ -5,6 +5,7 @@
     tools/validation/validate.py run REF --stages backend,lab-kubernetes
     tools/validation/validate.py status [REF]        what has passed on that tree
     tools/validation/validate.py quick               only the Maven modules and stages touched by the working tree
+    tools/validation/validate.py scan-secrets        the stage `secrets`: the history of the current directory
     tools/validation/validate.py compare A B         test identifiers run and skipped on two trees
 
 `run` checks out REF into a directory of its own, one for each lab, so work can go on in the repository.
@@ -52,6 +53,8 @@ INPUTS = re.compile(r"(IDV|TRIVY|OSV|GITLEAKS|MAVEN|NPM_CONFIG|DOCKER|COMPOSE|KU
 NOT_INPUTS = {"IDV_REPOSITORY", "IDV_VALIDATION_DIR"}
 # The JIT stops at its first level: test JVMs live for a minute or two and never repay the second one.
 TEST_JVM = "-XX:TieredStopAtLevel=1 -XX:+UseSerialGC"
+# How the exit of a stage starts that was ended at its limit: it says that the time was not enough, not that a check failed.
+TIMED_OUT = "timed out"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -64,6 +67,8 @@ class Stage:
     teardown: tuple = ()       # after a failure only: a lab that passes removes itself
     timeout: int = 1800
     variables: tuple = ()      # environment variables of the stage, as in ci.yml
+    every: bool = False        # its commands do not depend on each other: all are run, also after one failed
+    leaves: tuple = ()         # files that ci.yml uploads, and fails without
 
 
 def maven(*args):
@@ -77,10 +82,10 @@ def backend(checkout, forks):
                              f"-DargLine={TEST_JVM}"))
 
 
-def lab(number, name, target=None):
-    teardown = ((f"infra/{target}", "teardown"),) if target else ()
+def lab(number, name, *targets, timeout=1800):
+    teardown = tuple((f"infra/{target}", "teardown") for target in targets)
     return Stage(f"lab-{name}", ((".", (LAB, "lifecycle" if name == "admin" else f"{name}-lifecycle")),), ("jars",),
-                 lab=number, teardown=(*teardown, (LAB, "teardown")))
+                 lab=number, teardown=(*teardown, (LAB, "teardown")), timeout=timeout)
 
 
 def stages(forks):
@@ -88,24 +93,33 @@ def stages(forks):
            "-L", "backend/target/identivyr-backend-build.cdx.json", "-L", "frontend/package-lock.json")
     return (
         # Alone: some tests bound a wait at 30 s, and fail when the machine is busy with something else.
-        Stage("backend", (lambda c: backend(c, forks),), alone=True),
+        # An hour: on a slow machine these tests alone need the 30 minutes that are enough for the others.
+        Stage("backend", (lambda c: backend(c, forks),), alone=True, timeout=3600,
+              leaves=("backend/target/identivyr-backend.cdx.json", "backend/target/identivyr-backend-build.cdx.json")),
         Stage("jars", (("backend", maven("-pl", ",".join(f"apps/{a}" for a in APPLICATIONS), "-am", "package", "-DskipTests")),)),
         lab(1, "admin"),
         lab(2, "kubernetes", "kubernetes-lab/kubernetes-lab.sh"),
         lab(3, "postgresql", "postgresql-lab/postgresql-lab.sh"),
         lab(4, "active-directory", "active-directory-lab/ad-lab.sh"),
         lab(5, "identity", "active-directory-lab/ad-lab.sh"),
+        lab(6, "keycloak", "enterprise-keycloak-lab/keycloak-lab.sh", "active-directory-lab/ad-lab.sh", timeout=3600),
+        # Most of its time it waits: rule G09 wants five quiet minutes before it judges.
+        lab(7, "midpoint", "midpoint-lab/midpoint_lab.py", timeout=3600),
         Stage("boundaries", ((".", ("backend/scripts/verify-boundary-enforcement.sh",)),)),
         Stage("frontend", tuple(("frontend", ("npm", *a)) for a in (
-            ("ci",), ("run", "check:typescript-policy"), ("run", "build"), ("test",), ("run", "sbom")))),
+            ("ci",), ("run", "check:typescript-policy"), ("run", "build"), ("test",), ("run", "sbom"))),
+              leaves=("frontend/dist/sbom/identivyr-frontend.cdx.json",)),
         Stage("generator", ((".", (sys.executable, "-m", "unittest", "discover", "-s", "tools/synthetic-org/tests")),)),
         Stage("runner", ((".", (sys.executable, "-m", "unittest", "discover", "-s", "tools/validation/tests")),
-                         (".", (sys.executable, "-m", "unittest", "discover", "-s", "infra/m2-validation/tests")))),
-        Stage("secrets", ((".", ("gitleaks", "git", "--config", ".gitleaks.toml", "--redact", "--exit-code", "1", ".")),)),
+                         (".", (sys.executable, "-m", "unittest", "discover", "-s", "infra/m2-validation/tests")),
+                         ("infra/remediation-gate", (sys.executable, "-m", "unittest", "discover", "-s", "tests", "-t", "."))), every=True),
+        Stage("secrets", ((".", (sys.executable, str(Path(__file__).resolve()), "scan-secrets")),)),
         Stage("dependencies", ((".", osv),), ("backend",)),
         Stage("images", (lambda c: (".", ("infra/admin-plane/scan-images.sh", shutil.which("trivy") or "trivy",
                                           str(c.parent / "results" / "image-scan"))),
                          (".", (sys.executable, "-m", "unittest", "discover", "-s", "infra/admin-plane/tests"))),
+              # As in ci.yml, a finding in an image does not hide what these tests find.
+              every=True,
               # Without TRIVY_BIN the live tests of the gate skip themselves.
               variables=(("TRIVY_BIN", shutil.which("trivy") or "trivy"), ("TRIVY_DISABLE_VEX_NOTICE", "true"))),
     )
@@ -170,6 +184,39 @@ def python_tests(commands, log):
     elif any(ran <= skipped for ran, skipped in counts):
         problem = "no test ran"
     return [sum(c) for c in zip(*counts)], problem
+
+
+# ci.yml runs this command too. The first is what Gitleaks reads by itself. `git log -p` shows nothing of a merge commit, so what was
+# written only while a conflict was resolved is read by the second: the merge beside the one that git would make alone.
+SECRET_SCANS = (("every commit", "--full-history --all"), ("what only a merge commit adds", "--all --merges --remerge-diff"))
+
+
+def command_scan_secrets(_):
+    octopus = git("rev-list", "--all", "HEAD", "--min-parents=3", cwd=".").split()
+    if octopus:
+        sys.exit(f"A merge of more than two branches cannot be scanned: {', '.join(octopus)}. Read it by hand, or merge one branch at a time.")
+    for name, options in SECRET_SCANS:
+        print(f"Secrets, {name}:", flush=True)
+        scan = subprocess.run(["gitleaks", "git", "--no-banner", "--no-color", "--config", ".gitleaks.toml", "--redact", "--verbose",
+                               "--exit-code", "1", f"--log-opts={options}", "."], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        print(scan.stdout, flush=True)
+        if scan.returncode:
+            sys.exit(f"Gitleaks ended with {scan.returncode}.")
+        problem = secret_scan_problem(scan.stdout, needs_commits=options == SECRET_SCANS[0][1])
+        if problem:
+            sys.exit(f"Not a scan of the history: {problem}.")
+    return 0
+
+
+def secret_scan_problem(output, needs_commits):
+    """Gitleaks 8.30.1 ends with 0 and `no leaks found` also when git fails, and then only its output says so."""
+    if re.search(r"(?m)^\S+ (ERR|FTL|PNC) ", output):
+        return "Gitleaks reports an error"
+    scanned = re.search(r"(?m) (\d+) commits scanned\.", output)
+    if not scanned:
+        return "Gitleaks does not say how many commits it read"
+    # Merges that add nothing of their own are not counted: there may be none.
+    return "no commit was read" if needs_commits and scanned[1] == "0" else None
 
 
 def database_date(log):
@@ -256,7 +303,8 @@ class Run:
             environment.update(IDV_LAB_PROJECT=f"identivyr-v{stage.lab}", IDV_LAB_KEYCLOAK_PORT=str(port + 80),
                                IDV_LAB_PLATFORM_DB_PORT=str(port + 32), IDV_LAB_APPROVAL_DB_PORT=str(port + 33),
                                IDV_LAB_EXECUTOR_DB_PORT=str(port + 34),
-                               IDV_LAB_CORE_PORT=str(port + 8), IDV_LAB_INGEST_PORT=str(port + 43))
+                               IDV_LAB_CORE_PORT=str(port + 8), IDV_LAB_INGEST_PORT=str(port + 43),
+                               IDV_LAB_MIDPOINT_PORT=str(port + 90))
         return environment
 
     def call(self, command, cwd, environment, log, timeout, marker=None):
@@ -275,7 +323,7 @@ class Run:
             return process.wait(timeout)
         except subprocess.TimeoutExpired:
             log.write(f"\nTIMEOUT after {timeout} s\n")
-            return -1
+            return f"{TIMED_OUT} after {timeout} s"
         finally:
             end_session(process)
             with self.lock:
@@ -302,13 +350,23 @@ class Run:
                                     ignore=lambda d, names: [n for n in names if not n.endswith(".jar")])
             if stage.name == "backend":
                 self.prepare_backend(checkout)
+            for name in stage.leaves:
+                (checkout / name).unlink(missing_ok=True)  # of an earlier run
             status = 0
             for command in stage.commands:
+                if self.stopping:
+                    break
                 directory, arguments = command(checkout) if callable(command) else command
                 executed.append(arguments)
-                status = self.call(arguments, checkout / directory, environment, log, stage.timeout, marker)
-                if status:
+                result = self.call(arguments, checkout / directory, environment, log, stage.timeout, marker)
+                if result and (not status or str(status).startswith(TIMED_OUT)):
+                    status = result  # a check that failed says more than one that had no time
+                if status and not stage.every:
                     break
+            missing = [name for name in stage.leaves if not (checkout / name).is_file()]
+            if missing and not status:
+                status = f"did not write {', '.join(missing)}"
+                log.write(f"\nThe stage {status}\n")
             if status and stage.teardown:
                 log.write(f"\nThe stage failed (exit {status}); its lab is removed.\n")
                 capture_containers(environment["IDV_LAB_PROJECT"], log)
@@ -522,8 +580,19 @@ def schedule(run, wanted, all_stages, parallel):
                     print(f"  passed    {stage.name} ({record['seconds']:.0f} s)", flush=True)
                 else:
                     failed.add(stage.name)
-                    print(f"  FAILED    {stage.name}: {run.results / (stage.name + '.log')}", flush=True)
+                    result = outcome(record) if record else "FAILED"
+                    limit = f" after {stage.timeout} s" if result == "TIMED OUT" else ""
+                    print(f"  {result:<9} {stage.name}{limit}: {run.results / (stage.name + '.log')}", flush=True)
     return not failed
+
+
+def outcome(record):
+    """What the table and the list call a stage that has a result. Only `passed` counts as a pass."""
+    if record["passed"]:
+        return "passed"
+    # A test that failed before the limit is a failure, whatever ended the stage.
+    failed = "failed" in (record.get("tests") or {}).values()
+    return "TIMED OUT" if str(record["exit"]).startswith(TIMED_OUT) and not failed else "FAILED"
 
 
 def artefacts_exist(run, stage):
@@ -553,7 +622,7 @@ def summary(run, all_stages):
             detail = "{} tests, {} skipped".format(*record["python"])
         if record.get("database"):
             detail += f"{', ' if detail else ''}vulnerability database {record['database']}"
-        print(f"| {stage.name} | {'passed' if record['passed'] else 'FAILED'} | {record['seconds']:.0f} s | {detail} |")
+        print(f"| {stage.name} | {outcome(record)} | {record['seconds']:.0f} s | {detail} |")
 
 
 def command_run(options):
@@ -625,8 +694,12 @@ def affected(paths):
         module = re.match(r"backend/((?:modules|apps|platform)/[^/]+|architecture-tests)/", path)
         if module:
             modules.add(module[1])
-        elif path.startswith("backend/") or path.startswith("infra/admin-plane/"):
+        elif path.startswith("backend/"):
             modules.add("*")
+        elif path.startswith("infra/"):
+            chosen.add("infra")
+            if path.startswith("infra/admin-plane/"):
+                modules.add("*")
         elif path.startswith("frontend/"):
             chosen.add("frontend")
         elif path.startswith("tools/synthetic-org/"):
@@ -634,7 +707,7 @@ def affected(paths):
             modules.add("apps/read-plane-app")  # its tests export real data sets
         elif path.startswith("tools/validation/"):
             chosen.add("runner")
-        elif not path.startswith(("docs/", "infra/", "tools/", "README.md")):
+        elif not path.startswith(("docs/", "tools/", "README.md")):
             modules.add("*")
             chosen.update(("frontend", "generator"))
     return modules, chosen
@@ -658,6 +731,8 @@ def command_quick(options):
         commands += [("frontend", ("npm", "run", "build")), ("frontend", ("npm", "test"))]
     if "generator" in chosen:
         commands.append((".", (sys.executable, "-m", "unittest", "discover", "-s", "tools/synthetic-org/tests")))
+    if "infra" in chosen:
+        commands.append((".", (sys.executable, "-m", "unittest", "discover", "-s", "infra/admin-plane/tests")))
     if "runner" in chosen:
         commands.append((".", (sys.executable, "-m", "unittest", "discover", "-s", "tools/validation/tests")))
     for directory, arguments in commands:
@@ -683,6 +758,7 @@ def main():
     status = commands.add_parser("status")
     status.add_argument("ref", nargs="?", default="HEAD")
     status.set_defaults(function=command_status)
+    commands.add_parser("scan-secrets", help="the stage `secrets`, in the current directory").set_defaults(function=command_scan_secrets)
     compare = commands.add_parser("compare")
     compare.add_argument("a")
     compare.add_argument("b")

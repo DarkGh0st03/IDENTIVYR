@@ -1,12 +1,15 @@
 package io.identivyr.app.approvalauthority.support;
 
 import java.io.IOException;
+import java.net.Socket;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.security.cert.X509Certificate;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -14,6 +17,10 @@ import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLEngine;
+import javax.net.ssl.TrustManager;
+import javax.net.ssl.X509ExtendedTrustManager;
 
 /**
  * What the authority's pages need of a browser: cookies per host and port, {@code SameSite=Strict} cookies withheld from a
@@ -29,9 +36,61 @@ public final class Browser {
     private record Cookie(String value, boolean strict) {
     }
 
+    private final HttpClient http;
     private final Map<String, Map<String, Cookie>> cookies = new HashMap<>();
     /** Every {@code Set-Cookie} header received from the authority. */
     public final java.util.List<String> setCookies = new java.util.ArrayList<>();
+
+    public Browser() {
+        this(HTTP);
+    }
+
+    private Browser(HttpClient http) {
+        this.http = http;
+    }
+
+    /** The browser of a person who clicks through every warning about a certificate. */
+    public static Browser ofSomeoneWhoIgnoresWarnings() {
+        try {
+            SSLContext context = SSLContext.getInstance("TLS");
+            context.init(null, new TrustManager[] {new AnyCertificate()}, null);
+            return new Browser(HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).followRedirects(HttpClient.Redirect.NEVER)
+                    .sslContext(context).build());
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static final class AnyCertificate extends X509ExtendedTrustManager {
+        @Override
+        public void checkClientTrusted(X509Certificate[] chain, String type, Socket socket) {
+        }
+
+        @Override
+        public void checkServerTrusted(X509Certificate[] chain, String type, Socket socket) {
+        }
+
+        @Override
+        public void checkClientTrusted(X509Certificate[] chain, String type, SSLEngine engine) {
+        }
+
+        @Override
+        public void checkServerTrusted(X509Certificate[] chain, String type, SSLEngine engine) {
+        }
+
+        @Override
+        public void checkClientTrusted(X509Certificate[] chain, String type) {
+        }
+
+        @Override
+        public void checkServerTrusted(X509Certificate[] chain, String type) {
+        }
+
+        @Override
+        public X509Certificate[] getAcceptedIssuers() {
+            return new X509Certificate[0];
+        }
+    }
 
     public HttpResponse<String> get(String url) {
         return follow(send(url, null, false, Map.of()));
@@ -44,6 +103,11 @@ public final class Browser {
 
     public HttpResponse<String> post(String url, Map<String, String> fields) {
         return follow(send(url, fields, false, Map.of()));
+    }
+
+    /** The answer to a form, no redirect followed. */
+    public HttpResponse<String> postOnce(String url, Map<String, String> fields) {
+        return send(url, fields, false, Map.of());
     }
 
     /** A form of another site, sent to this address: strict cookies stay behind. */
@@ -123,7 +187,7 @@ public final class Browser {
                     fields.entrySet().stream().map(f -> encode(f.getKey()) + "=" + encode(f.getValue())).collect(Collectors.joining("&"))));
         }
         try {
-            HttpResponse<String> response = HTTP.send(request.build(), HttpResponse.BodyHandlers.ofString());
+            HttpResponse<String> response = http.send(request.build(), HttpResponse.BodyHandlers.ofString());
             for (String header : response.headers().allValues("Set-Cookie")) {
                 setCookies.add(header);
                 String[] pair = header.split(";", 2)[0].split("=", 2);

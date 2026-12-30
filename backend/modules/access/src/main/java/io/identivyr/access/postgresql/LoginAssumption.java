@@ -22,6 +22,11 @@ public enum LoginAssumption {
         this.value = value;
     }
 
+    /** As the assumptions of an answer hold it. */
+    public String value() {
+        return value;
+    }
+
     /** @param assumption {@code null} for none */
     static Map<String, String> assumptions(LoginAssumption assumption) {
         return assumption == null ? Map.of() : Map.of(KEY, assumption.value);

@@ -1,0 +1,24 @@
+# credentials-report vs the Active Directory domain controller's own account dates (FILETIME -> ISO)
+# real ActiveDirectoryConnector (collect-account-dates=true) -> real projection/loader -> CredentialsDirectory reader
+# NOTE: the laboratory drives the connector and the reader directly; it does NOT run the discover or
+#       credentials-report CLI commands. Dates are compared to the second, both directions.
+
+## report rows (sam  type  changed_at  password_expiry  account_expiry  persistent  existence  last_sign_in)
+  CL-NEWPC$	ad.computer	change-at-next-sign-in	no-expiry	no-expiry	rotation-delegated	not-observed	never
+  CL-USEDPC$	ad.computer	change-at-next-sign-in	no-expiry	no-expiry	rotation-delegated	not-observed	2024-06-04T08:00:00Z
+  cl.normal	ad.user	2026-12-26T11:05:35.130130200Z	expires:2027-02-06T11:05:35.130130200Z	no-expiry	no	yes	-
+  cl.acctexp	ad.user	2026-12-26T11:05:37.302814400Z	expires:2027-02-06T11:05:37.302814400Z	expires:2027-01-25T11:07:52Z	no	yes	-
+  cl.mustchg	ad.user	change-at-next-sign-in	change-at-next-sign-in	no-expiry	no	not-observed	-
+  cl.neverexp	ad.user	2026-12-26T11:05:35.838449100Z	no-expiry	no-expiry	yes	yes	-
+  cl.denied	ad.user	2026-12-26T11:05:38.025645300Z	expires:2027-02-06T11:05:38.025645300Z	not-observed	no	yes	-
+
+## comparison with the controller
+cl-newpc$ [computer]: changed_at=change-at-next-sign-in OK; password_expiry=no-expiry OK; account_expiry=no-expiry OK; last_sign_in=never OK
+cl-usedpc$ [computer]: changed_at=change-at-next-sign-in OK; password_expiry=no-expiry OK; account_expiry=no-expiry OK; lastsign OK
+cl.normal [user]: changed OK; pwexp OK; account_expiry=no-expiry OK
+cl.acctexp [user]: changed OK; pwexp OK; acctexp OK
+cl.mustchg [user]: changed_at=change-at-next-sign-in OK; password_expiry=change-at-next-sign-in OK; account_expiry=no-expiry OK
+cl.neverexp [user]: changed OK; password_expiry=no-expiry OK; account_expiry=no-expiry OK
+cl.denied [user]: changed OK; pwexp OK; account_expiry=not-observed (denied) OK
+negative control: a +1h shift of changed_at is CAUGHT
+RESULT: every date matches the controller to the second, both directions; the denied attribute reads not-observed; a one-hour shift is caught.

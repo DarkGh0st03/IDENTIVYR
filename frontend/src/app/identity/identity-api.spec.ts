@@ -1,4 +1,4 @@
-import { HttpErrorResponse } from '@angular/common/http';
+import { HttpErrorResponse, HttpHeaders } from '@angular/common/http';
 import { ID_ALICE } from '../../testing/identity-fixtures';
 import {
   IDENTITY_DETAIL_URL,
@@ -8,8 +8,10 @@ import {
   identityRequest,
   isIdentityId,
   isPrincipalRef,
+  isRequestLimit,
   isSourceKey,
   principalRequest,
+  retryAfterSeconds,
   sourceRequest,
 } from './identity-api';
 
@@ -55,6 +57,25 @@ describe('error classification', () => {
     [500, 'unexpected'],
   ])('maps %i to %s', (status, problem) => {
     expect(classifyError(error(status))).toBe(problem);
+  });
+
+  it('tells the limit on requests from the capacity to evaluate by its body alone', () => {
+    const answer = (body: unknown, status = 429) => new HttpErrorResponse({ status, error: body });
+    expect(classifyError(answer({ error: 'request-limit' }))).toBe('too-many-requests');
+    for (const other of [null, 'request-limit', { error: 'busy' }, {}, [], { format: 'access-refusal/1', code: 'evaluation-running' }]) {
+      expect(classifyError(answer(other))).toBe('busy');
+    }
+    expect(classifyError(answer({ error: 'request-limit' }, 503))).toBe('unavailable');
+    expect(isRequestLimit(answer({ error: 'request-limit' }, 503))).toBe(false);
+    expect(PROBLEM_TEXT['too-many-requests'].retryable).toBe(true);
+    expect(PROBLEM_TEXT['too-many-requests'].detail).toContain('did not read this one');
+  });
+
+  it('takes a wait only from a number of seconds', () => {
+    const wait = (value: string) => retryAfterSeconds(new HttpErrorResponse({ status: 429, headers: new HttpHeaders({ 'Retry-After': value }) }));
+    expect([wait('12'), wait('0')]).toEqual([12, 0]);
+    expect(['Tue, 29 Dec 2026 07:00:00 GMT', '-1', '1.5', '1e3', ' ', '123456'].map(wait)).toEqual([null, null, null, null, null, null]);
+    expect(retryAfterSeconds(error(429))).toBeNull();
   });
 
   it('never presents a refused evaluation as an empty result', () => {

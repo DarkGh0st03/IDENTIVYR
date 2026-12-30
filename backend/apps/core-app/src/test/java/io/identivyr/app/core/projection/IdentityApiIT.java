@@ -7,6 +7,7 @@ import io.identivyr.app.core.identity.IdentityService;
 import io.identivyr.app.core.persistence.PlatformTestDatabase;
 import io.identivyr.app.core.security.LocalIssuer;
 import io.identivyr.identity.IdentityId;
+import io.identivyr.testsupport.api.ShowsApi;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
@@ -34,6 +35,10 @@ import tools.jackson.databind.json.JsonMapper;
  * platform-admin role, an audit record per read (fail closed) holding no observed content, the listing
  * limit ({@code 422}) and the evaluation capacity ({@code 429}), and no write of any kind outside the ledger.
  */
+@ShowsApi(except = "GET /api/v1/admin/identity/history *", // IdentityHistoryIT
+        also = {"GET /api/v1/admin/identity/* 404", "GET /api/v1/admin/identity/* 429",
+        "GET /api/v1/admin/identity/principal 406", "GET /api/v1/admin/identity/identity 406",
+        "Identity/properties/employment/properties/* as absent"})
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class IdentityApiIT {
 
@@ -138,7 +143,7 @@ class IdentityApiIT {
         var summary = send("GET", BASE + "/summary", token);
         assertThat(summary.statusCode()).isEqualTo(200);
         JsonNode s = JSON.readTree(summary.body());
-        assertThat(s.get("context").get("evaluatorVersion").asString()).isEqualTo("identity-correlation/2");
+        assertThat(s.get("context").get("evaluatorVersion").asString()).isEqualTo("identity-correlation/3");
         assertThat(s.get("summary").get("definitiveCurrentAssociations").asInt()).isEqualTo(2);
         assertThat(s.get("authoritativeSource").get("source").asString()).isEqualTo(HR);
 
@@ -152,12 +157,14 @@ class IdentityApiIT {
         var id = send("GET", BASE + "/identity?id=" + enc(identity("e7002")), token);
         assertThat(id.statusCode()).isEqualTo(200);
         assertThat(JSON.readTree(id.body()).get("principals").get(0).get("ref").get("nativeId").asString()).isEqualTo("u-bob");
+        onlyJson(BASE + "/principal?source=" + AD + "&type=ad.user&nativeId=u-alice");
+        onlyJson(BASE + "/identity?id=" + enc(identity("e7002")));
 
         String events = DB.superuser("SELECT string_agg(event_type || ' ' || outcome || ' ' || payload::text, E'\\n' "
                 + "ORDER BY sequence) FROM identivyr.ledger_event WHERE sequence > " + before);
         assertThat(events).contains("admin.identity.read SUCCESS").contains("\"view\":\"summary\"")
                 .contains("\"view\":\"principal\"").contains("\"view\":\"identity\"").contains("contentDigest");
-        assertThat(events).doesNotContain("e7001", "e7002", "u-alice", "u-bob");
+        assertThat(Chance.without(events)).doesNotContain("e7001", "e7002", "u-alice", "u-bob");
     }
 
     @Test
@@ -179,14 +186,17 @@ class IdentityApiIT {
     void capacityAndListingLimit() throws Exception {
         String token = ISSUER.adminToken();
         // The only unit of capacity is held: a concurrent request is refused at once, not queued.
-        int during = service.withCapacity(() -> {
-            try {
-                return send("GET", BASE + "/summary", token).statusCode();
-            } catch (Exception e) {
-                throw new IllegalStateException(e);
-            }
-        });
-        assertThat(during).isEqualTo(429);
+        for (String path : List.of("/summary", "/inventory", "/principal?source=" + AD + "&type=ad.user&nativeId=u-alice",
+                "/identity?id=" + enc(IdentityId.of(HR, "hr.employee", "e7001")))) {
+            int during = service.withCapacity(() -> {
+                try {
+                    return send("GET", BASE + path, token).statusCode();
+                } catch (Exception e) {
+                    throw new IllegalStateException(e);
+                }
+            });
+            assertThat(during).as(path).isEqualTo(429);
+        }
         assertThat(send("GET", BASE + "/summary", token).statusCode()).isEqualTo(200);
 
         // Every entry of the shared database's configured sources counts; this run keeps the listing within limit.
@@ -236,5 +246,14 @@ class IdentityApiIT {
             builder.header("Authorization", "Bearer " + token);
         }
         return http.send(builder.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    /** Who accepts no JSON gets no answer, and no refusal either. */
+    private void onlyJson(String path) throws Exception {
+        HttpResponse<String> r = http.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path)).timeout(Duration.ofSeconds(30))
+                .header("Authorization", "Bearer " + ISSUER.adminToken()).header("Accept", "application/xml").build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(r.statusCode()).as(path).isEqualTo(406);
+        assertThat(r.body()).as(path).isEmpty();
     }
 }

@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, ElementRef, computed, input, linkedSignal, output, signal, viewChild } from '@angular/core';
 import { AccessDomain, AccessQuestion, InverseAccessQuestion } from './access.models';
+import type { GroupQuestion } from './lists-prepare';
 
 export const DIRECTORY_DOMAIN = 'active-directory-membership';
 
@@ -106,6 +107,16 @@ export class DirectoryQuestion {
   /** For the page: where the keyboard goes when the control that had the focus disappears. */
   focusAsk(): void {
     this.askButton().nativeElement.focus();
+  }
+
+  /** Holds this question and nothing that was there before. */
+  fill({ source, type, account, group }: GroupQuestion): void {
+    this.source.set(source);
+    this.kind.set('account');
+    this.person.set('');
+    this.type.set(type);
+    this.account.set(account);
+    this.group.set(group);
   }
 
   /** The only source, if there is one; a choice between several is the administrator's. */

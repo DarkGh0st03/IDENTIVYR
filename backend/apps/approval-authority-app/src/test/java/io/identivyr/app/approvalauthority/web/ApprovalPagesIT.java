@@ -19,6 +19,7 @@ import io.identivyr.app.approvalauthority.support.LocalIdentityProvider.Login;
 import io.identivyr.app.approvalauthority.support.LocalIdentityProvider.Userinfo;
 import io.identivyr.approval.AttemptOutcome;
 import io.identivyr.approval.RoleBindingDeletion;
+import io.identivyr.testsupport.api.ShowsApi;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.HashMap;
@@ -36,6 +37,9 @@ import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 
 /** The pages over HTTP: sign-in, cookies, CSRF, roles, recent MFA, and what the page shows. */
+@ShowsApi(value = {"GET /approval", "GET /approval/operations/{id}", "POST /approval/operations/{id}/{decision}", "POST /approval/halt",
+        "POST /approval/resume", "POST /approval/sign-out", "GET /approval/style.css", "GET /approval/sign-in/authority", "GET /approval/callback"},
+        also = {"* /approval* 4*", "* /approval* 503"}, except = {"GET /approval/ledger*", "* 429"}) // RequestLimitsIT
 @ExtendWith(OutputCaptureExtension.class)
 class ApprovalPagesIT extends AuthorityRuntime {
 
@@ -143,8 +147,10 @@ class ApprovalPagesIT extends AuthorityRuntime {
         RoleBindingDeletion o = submitted();
         for (Login login : List.of(IDP.login(APPROVER, "eve"), IDP.login(APPROVER, "eve", "platform-admin"))) {
             IDP.next(login);
-            HttpResponse<String> page = new Browser().get(url(o));
+            Browser browser = new Browser();
+            HttpResponse<String> page = browser.get(url(o));
             assertThat(page.statusCode()).isEqualTo(403);
+            assertThat(browser.once(ORIGIN + "/approval").statusCode()).isEqualTo(403);
             assertThat(page.body()).contains("Not allowed").doesNotContain(o.name());
         }
     }
@@ -374,8 +380,13 @@ class ApprovalPagesIT extends AuthorityRuntime {
     @Test
     void theKeysAreReadOnlyWhereTheyAreConfigured() {
         IDP.redirectedKeys = true;
-        IDP.next(IDP.login(APPROVER, "ada", APPROVE));
-        assertThat(new Browser().get(ORIGIN + "/approval").statusCode()).isEqualTo(401);
+        IDP.keyId = "another"; // so that they are read now
+        try {
+            IDP.next(IDP.login(APPROVER, "ada", APPROVE));
+            assertThat(new Browser().get(ORIGIN + "/approval").statusCode()).isEqualTo(401);
+        } finally {
+            IDP.keyId = "k";
+        }
     }
 
     @Test
@@ -443,6 +454,56 @@ class ApprovalPagesIT extends AuthorityRuntime {
         assertThat(approver.get(ORIGIN + "/approval/operations/" + UUID.randomUUID()).statusCode()).isEqualTo(404);
         assertThat(approver.get(ORIGIN + "/approval/operations/not-an-id").statusCode()).isEqualTo(404);
         assertThat(approver.get(ORIGIN + "/approval/operations/not-an-id").body()).doesNotContain("Exception");
+    }
+
+    @Test
+    void everyFormAsksToSignInAgainWhenTheAuthenticationIsTooOld() {
+        RoleBindingDeletion o = confirmed();
+        Browser approver = signedIn(IDP.login(APPROVER, "ada", APPROVE));
+        Map<String, String> fields = form(approver, o);
+        CLOCK.advance(Duration.ofMinutes(31));
+        for (String form : List.of(path(o) + "/approve", "/approval/halt", "/approval/resume", "/approval/sign-out")) {
+            HttpResponse<String> answer = approver.postOnce(ORIGIN + form, fields);
+            assertThat(answer.statusCode()).as(form).isEqualTo(302);
+            assertThat(answer.headers().firstValue("Location").orElseThrow()).endsWith("/approval/sign-in/authority?to=/approval");
+        }
+        assertThat(state(o)).isEqualTo(State.PENDING_APPROVAL);
+        assertThat(operations.halted()).isFalse();
+    }
+
+    @Test
+    void underAnotherHostNameThereIsNothing() {
+        RoleBindingDeletion o = confirmed();
+        Browser approver = signedIn(IDP.login(APPROVER, "ada", APPROVE));
+        Map<String, String> fields = form(approver, o);
+        String other = ORIGIN.replace("localhost", "127.0.0.1");
+        for (String page : List.of("/approval", path(o), "/approval/style.css", "/approval/sign-in/authority", "/approval/callback?code=a&state=b")) {
+            assertThat(new Browser().once(other + page).statusCode()).as(page).isEqualTo(401);
+        }
+        for (String form : List.of(path(o) + "/approve", "/approval/halt", "/approval/resume", "/approval/sign-out")) {
+            assertThat(new Browser().postOnce(other + form, fields).statusCode()).as(form).isEqualTo(401);
+        }
+        assertThat(state(o)).isEqualTo(State.PENDING_APPROVAL);
+    }
+
+    @Test
+    void withoutTheDatabaseThePagesSaySo() {
+        RoleBindingDeletion o = confirmed();
+        Browser approver = signedIn(IDP.login(APPROVER, "ada", APPROVE));
+        Map<String, String> fields = form(approver, o);
+        DATABASE.superuser("ALTER SCHEMA approval RENAME TO hidden");
+        try {
+            for (String page : List.of("/approval", path(o))) {
+                assertThat(approver.get(ORIGIN + page).statusCode()).as(page).isEqualTo(503);
+            }
+            for (String form : List.of(path(o) + "/approve", "/approval/halt", "/approval/resume")) {
+                HttpResponse<String> answer = approver.post(ORIGIN + form, fields);
+                assertThat(answer.statusCode()).as(form).isEqualTo(503);
+                assertThat(answer.body()).contains("Nothing was changed");
+            }
+        } finally {
+            DATABASE.superuser("ALTER SCHEMA hidden RENAME TO approval");
+        }
     }
 
     // --- Help --------------------------------------------------------------------------------------------

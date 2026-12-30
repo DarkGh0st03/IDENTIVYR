@@ -32,7 +32,7 @@ class ForwardWorkLimitIT {
             var service = new AccessEvaluationService(new SourceLoader(projection, new Bounds(1, 100_000, 10_000, 500, Duration.ofMinutes(1))), projection,
                     List.of(), null, new Metrics(), new AccessApiProperties(null, null));
 
-            var direct = service.evaluate(question("SELECT"), new Asker("admin", () -> true));
+            var direct = (AccessQuestion.Answer) service.evaluate(question("SELECT"), new Asker("admin", () -> true));
             assertThat(direct.result().outcome()).isEqualTo(Outcome.CONFIRMED);
             assertThat(direct.direct()).isNull();
             assertThatThrownBy(() -> service.evaluate(question("DELETE"), new Asker("admin", () -> true))).isInstanceOfSatisfying(AccessRefusal.class,

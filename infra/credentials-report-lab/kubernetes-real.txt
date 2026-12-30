@@ -1,0 +1,20 @@
+# credentials-report vs the service accounts' own secret references (Kubernetes), both directions
+# real KubernetesConnector -> real projection/loader -> CredentialsKubernetes reader
+# The laboratory drives the connector and the reader directly; it does NOT run the credentials-report CLI command.
+
+report referenced-secret rows (ns  sa  secret  field):
+  app  app1  pull-a  imagePullSecrets
+  app  app1  sec-a  secrets
+  app  app2  sec-a  secrets
+  app  app2  sec-b  secrets
+  app  app4  sec-does-not-exist  secrets   <- cited but no Secret object exists
+
+service-account references from the cluster:
+  app  app1  pull-a  imagePullSecrets
+  app  app1  sec-a  secrets
+  app  app2  sec-a  secrets
+  app  app2  sec-b  secrets
+  app  app4  sec-does-not-exist  secrets   <- cited but no Secret object exists
+
+cited-but-absent Secret(s) still listed by the report: ['sec-does-not-exist']
+RESULT: every (service account, secret) row matches the cluster, both directions, including a Secret that is cited but does not exist.

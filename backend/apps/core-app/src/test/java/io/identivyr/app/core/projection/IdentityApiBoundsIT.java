@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import io.identivyr.app.core.persistence.PlatformTestDatabase;
 import io.identivyr.app.core.security.LocalIssuer;
 import io.identivyr.identity.IdentityId;
+import io.identivyr.testsupport.api.ShowsApi;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
@@ -33,6 +34,7 @@ import tools.jackson.databind.json.JsonMapper;
  * view beyond the listing limit and an evaluation beyond {@code max-nested-entries} are refused as a whole
  * ({@code 422}) and audited with the bound; no definitive association appears.
  */
+@ShowsApi(also = {"GET /api/v1/admin/identity/* 422"})
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class IdentityApiBoundsIT {
 

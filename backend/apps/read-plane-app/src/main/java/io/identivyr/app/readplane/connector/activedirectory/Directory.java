@@ -1,5 +1,6 @@
 package io.identivyr.app.readplane.connector.activedirectory;
 
+import io.identivyr.app.readplane.connector.Attempts;
 import io.identivyr.observation.ErrorClass;
 import java.util.Collection;
 import java.util.HashMap;
@@ -15,10 +16,13 @@ import java.util.Optional;
  */
 public interface Directory extends AutoCloseable {
 
-    /** Opens one connection to the configured domain controller, bound as the discovery identity. */
+    /**
+     * Opens one connection to the configured domain controller, bound as the discovery identity. The bind and every read
+     * that the domain controller refuses because it is busy or unavailable are asked again, as {@code attempts} allows.
+     */
     @FunctionalInterface
     interface Factory {
-        Directory open() throws DirectoryException;
+        Directory open(Attempts attempts) throws DirectoryException;
     }
 
     /** Receives the entries of a search, one at a time. */

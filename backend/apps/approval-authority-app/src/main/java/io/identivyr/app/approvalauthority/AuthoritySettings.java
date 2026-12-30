@@ -4,6 +4,7 @@ import io.identivyr.app.approvalauthority.channel.ChannelProperties;
 import io.identivyr.app.approvalauthority.operation.AuthorityProperties;
 import io.identivyr.app.approvalauthority.operation.AuthorityProperties.ExecutionTarget;
 import io.identivyr.app.approvalauthority.web.WebProperties;
+import io.identivyr.platform.security.requests.RequestLimitsConfiguration;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
@@ -33,6 +34,9 @@ final class AuthoritySettings {
     private static final ConfigurationPropertyName REMOVED = AUTHORITY.append("same-person");
 
     private static final Set<ConfigurationPropertyName> GROUPS = Set.of(AUTHORITY.append("web"), AUTHORITY.append("channel"));
+    /** Read by {@code IdentityProviderChannelConfiguration}, in the core too. */
+    private static final Set<ConfigurationPropertyName> IDENTITY_PROVIDER =
+            Set.of(ROOT.append("identity-provider.ca-file"), ROOT.append("identity-provider.plain-http"));
 
     /** Every setting as Spring's uniform name, with {@code #} for a position: {@code targets.#.clusteruid}. */
     private static final Set<String> NAMES = Stream.of(names("", AuthorityProperties.class), names("targets.#.", ExecutionTarget.class),
@@ -73,8 +77,9 @@ final class AuthoritySettings {
             return !NAMES.contains(IntStream.range(AUTHORITY.getNumberOfElements(), name.getNumberOfElements())
                     .mapToObj(i -> name.isNumericIndex(i) ? "#" : name.getElement(i, Form.UNIFORM)).collect(Collectors.joining(".")));
         }
-        // One level too high, a setting of the authority would be ignored as well. The only others are the measures.
-        return ROOT.isAncestorOf(name) && !name.equals(AUTHORITY) && !name.getElement(1, Form.UNIFORM).equals("metrics");
+        // One level too high, a setting of the authority would be ignored as well. The only others are the measures, the channel to Keycloak and the limits.
+        return ROOT.isAncestorOf(name) && !name.equals(AUTHORITY) && !name.getElement(1, Form.UNIFORM).equals("metrics")
+                && !IDENTITY_PROVIDER.contains(name) && !RequestLimitsConfiguration.SETTINGS.contains(name);
     }
 
     /** {@code web:} with nothing below it. A text in its place is not a setting. */

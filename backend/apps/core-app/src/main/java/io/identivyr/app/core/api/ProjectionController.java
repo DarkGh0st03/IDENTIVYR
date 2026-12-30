@@ -33,7 +33,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 /**
  * The read-only view of the current-state projection for platform administrators (M1.4b, ADR-042 §13).
- * Every endpoint is a GET, needs the {@code platform-admin} role, and records its success in the evidence
+ * Every endpoint is a GET, needs a role that reads ({@code AdminRoutes}), and records its success in the evidence
  * ledger before answering (fail closed: no projection is returned without its audit event). Nothing here
  * changes a run, a binding, an observation or the inventory.
  *
@@ -49,9 +49,6 @@ public class ProjectionController {
     public static final String SOURCE_PATH = "/api/v1/admin/projection/sources/{source}";
     public static final String OBJECTS_PATH = "/api/v1/admin/projection/sources/{source}/objects";
     public static final String RELATIONSHIPS_PATH = "/api/v1/admin/projection/sources/{source}/relationships";
-    public static final String SOURCE_MATCHER = "/api/v1/admin/projection/sources/*";
-    public static final String OBJECTS_MATCHER = "/api/v1/admin/projection/sources/*/objects";
-    public static final String RELATIONSHIPS_MATCHER = "/api/v1/admin/projection/sources/*/relationships";
 
     static final String EVENT_TYPE = "admin.projection.read";
     static final int DEFAULT_LIMIT = 100;
@@ -131,7 +128,7 @@ public class ProjectionController {
     private ResponseEntity<Map<String, Object>> page(String source, String view, String limitParam, String cursorParam,
             Jwt token, HttpServletRequest request) {
         String key = sourceKey(source);
-        int limit = limit(limitParam, projection.properties().maxPageSize());
+        int limit = limit(limitParam, DEFAULT_LIMIT, projection.properties().maxPageSize());
         Instant now = clock.instant();
         Optional<Position> position;
         try {
@@ -204,16 +201,16 @@ public class ProjectionController {
         return new Page(body, items.size(), false, false);
     }
 
-    private static String sourceKey(String source) {
+    static String sourceKey(String source) {
         if (source == null || !SOURCE.matcher(source).matches()) {
             throw new InvalidRequestException("invalid source");
         }
         return source;
     }
 
-    private static int limit(String value, int max) {
+    static int limit(String value, int defaultLimit, int max) {
         if (value == null) {
-            return Math.min(DEFAULT_LIMIT, max);
+            return Math.min(defaultLimit, max);
         }
         try {
             int parsed = Integer.parseInt(value);

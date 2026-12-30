@@ -1,0 +1,57 @@
+{
+  "format" : "access-steps-evaluation/1",
+  "question" : {
+    "format" : "access-steps-question/1",
+    "domain" : "postgresql-privileges",
+    "source" : "roles-2-7g641",
+    "subject" : {
+      "kind" : "role",
+      "nativeId" : "20006"
+    }
+  },
+  "layer" : "L1",
+  "subjectObserved" : true,
+  "superuser" : false,
+  "canLogin" : true,
+  "reachesSuperuser" : false,
+  "complete" : false,
+  "why" : [ {
+    "code" : "step-not-decided",
+    "detail" : ""
+  } ],
+  "maxLength" : 6,
+  "notSought" : [ "createrole", "security-definer-function", "view-of-another-role", "program-or-file-on-the-server", "login-as-another-role", "setting-of-a-role-or-database" ],
+  "ofTheSession" : [ "connect-to-a-database", "set-role-of-the-other-role-alone" ],
+  "lines" : [ ],
+  "undecided" : [ {
+    "step" : "set-role",
+    "role" : {
+      "source" : "roles-2-7g641",
+      "type" : "pg.role",
+      "nativeId" : "20002"
+    },
+    "by" : 1,
+    "reasons" : [ {
+      "code" : "facts-not-readable",
+      "detail" : "pg.membership/m6"
+    } ]
+  } ],
+  "provenance" : {
+    "evaluatedAt" : "2026-12-26T08:19:16.851220241Z",
+    "configurationDigest" : "bd81242e0a59f600a2e0fc8b256164a7",
+    "epochs" : {
+      "roles-2-7g641" : "42e36859ffbaaca1e8d37bfb38f7525c"
+    },
+    "evaluator" : "postgresql-roles-steps",
+    "evaluatorVersion" : "1",
+    "domain" : {
+      "access-hooks" : "none",
+      "server" : "PostgreSQL 16 to 19, unmodified"
+    },
+    "assumptions" : { }
+  },
+  "digests" : {
+    "question" : "4a52a054b8ad009c57a7613b8617a4018b4298685103055d0c74affb1065093b"
+  },
+  "limits" : [ "every line is POTENTIAL: the memberships allow the steps, nobody tried them, and the residualConditions of each one of a chain are open", "a line says which role one could become, not what that role has: ask what it reaches", "ofTheSession names what one does not gain by becoming a role: the server asks it of the role that opened the session", "nobody is looked for beyond a superuser, which already is whoever it wants", "one chain is given to each role, the shortest: taking away one of its steps can leave another chain", "only two steps are followed; notSought names other ways to another role, and complete says nothing about them", "steps to another system are not evaluated", "PostgreSQL 16 to 19, unmodified: extensions that change the checks are not known" ]
+}

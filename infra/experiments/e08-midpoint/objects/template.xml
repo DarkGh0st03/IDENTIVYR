@@ -1,0 +1,33 @@
+<objectTemplate xmlns="http://midpoint.evolveum.com/xml/ns/public/common/common-3" xmlns:q="http://prism.evolveum.com/xml/ns/public/query-3" xmlns:t="http://prism.evolveum.com/xml/ns/public/types-3" xmlns:ri="http://midpoint.evolveum.com/xml/ns/public/resource/instance-3" xmlns:icfc="http://midpoint.evolveum.com/xml/ns/public/connector/icf-1/connector-schema-3" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" oid="e0800000-0000-0000-0000-000000000003">
+    <name>Person of the study</name>
+    <item>
+        <ref>assignment</ref>
+        <mapping>
+            <name>sales-role</name>
+            <strength>strong</strength>
+            <source><path>costCenter</path></source>
+            <expression>
+                <assignmentTargetSearch>
+                    <targetType>RoleType</targetType>
+                    <oid>e0800000-0000-0000-0001-000000000001</oid>
+                </assignmentTargetSearch>
+            </expression>
+            <condition><script><code>default(costCenter, '') == 'sales'</code></script></condition>
+        </mapping>
+    </item>
+    <item>
+        <ref>assignment</ref>
+        <mapping>
+            <name>finance-role</name>
+            <strength>strong</strength>
+            <source><path>costCenter</path></source>
+            <expression>
+                <assignmentTargetSearch>
+                    <targetType>RoleType</targetType>
+                    <oid>e0800000-0000-0000-0001-000000000002</oid>
+                </assignmentTargetSearch>
+            </expression>
+            <condition><script><code>default(costCenter, '') == 'finance'</code></script></condition>
+        </mapping>
+    </item>
+</objectTemplate>

@@ -1,7 +1,8 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, output } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import { AuthService } from '../auth/auth.service';
-import { ApiProblem, PROBLEM_TEXT, classifyError } from './identity-api';
+import { SessionRoles } from '../auth/session-roles';
+import { ApiProblem, NO_ROLE_TEXT, PROBLEM_TEXT, classifyError, retryAfterSeconds } from './identity-api';
 import { CorrelationOutcome, Evidence, EvidenceCurrency, PrincipalRef } from './identity.models';
 import { APPLICABILITY_TEXT, CURRENCY_TEXT, OUTCOME_TEXT, codeText, principalQuery } from './view-model';
 
@@ -13,6 +14,9 @@ import { APPLICABILITY_TEXT, CURRENCY_TEXT, OUTCOME_TEXT, codeText, principalQue
     <div class="alert" role="alert" data-testid="api-error" [attr.data-problem]="problem()">
       <strong>{{ titles()[problem()] ?? text().title }}</strong>
       <p>{{ details()[problem()] ?? text().detail }}</p>
+      @if (wait(); as seconds) {
+        <p data-testid="retry-after">Wait at least {{ seconds }} {{ seconds === 1 ? 'second' : 'seconds' }} before you retry.</p>
+      }
       @if (text().retryable) {
         <button type="button" data-testid="retry" (click)="retry.emit()">Retry</button>
       } @else if (problem() === 'unauthenticated') {
@@ -28,12 +32,39 @@ export class ApiError {
   readonly titles = input<Partial<Record<ApiProblem, string>>>({});
   readonly retry = output<void>();
   protected readonly problem = computed(() => classifyError(this.error()));
-  protected readonly text = computed(() => PROBLEM_TEXT[this.problem()]);
+  protected readonly text = computed(() => (this.problem() === 'forbidden' && this.roles.none() ? NO_ROLE_TEXT : PROBLEM_TEXT[this.problem()]));
+  protected readonly wait = computed(() => retryAfterSeconds(this.error()));
+  private readonly roles = inject(SessionRoles);
   private readonly auth = inject(AuthService);
   private readonly router = inject(Router);
 
   protected signInAgain(): Promise<void> {
     return this.auth.signIn(this.router.url);
+  }
+}
+
+/** The pages of a list that is already here. The button for the way that ends goes off: the focus must not go with it. */
+@Component({
+  selector: 'idv-pager',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    <nav class="pager" aria-label="Pages">
+      <button type="button" data-testid="previous" [disabled]="page() <= 1" (click)="go(page() - 1, place)">Previous</button>
+      <span #place tabindex="-1" data-testid="place">Page {{ page() }} of {{ pages() }}</span>
+      <button type="button" data-testid="next" [disabled]="page() >= pages()" (click)="go(page() + 1, place)">Next</button>
+    </nav>
+  `,
+})
+export class Pager {
+  readonly page = input.required<number>();
+  readonly pages = input.required<number>();
+  readonly turn = output<number>();
+
+  protected go(to: number, place: HTMLElement): void {
+    if (to <= 1 || to >= this.pages()) {
+      place.focus();
+    }
+    this.turn.emit(to);
   }
 }
 

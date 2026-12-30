@@ -19,6 +19,9 @@
 #   postgresql-lab.sh recreate-table   drop and recreate the first table of payments (same name, new OID)
 #   postgresql-lab.sh recreate-database drop and recreate the database analytics (same name, new OID)
 #   postgresql-lab.sh access DB on|off grant or revoke the discovery identity's CONNECT on a covered database
+#   postgresql-lab.sh login-roles  print every role as the server has it: identifier, whether it can log in, name
+#   postgresql-lab.sh role-login ROLE on|off  give a role of the fixtures the LOGIN attribute, or take it away
+#   postgresql-lab.sh connections none|usual allow the discovery identity no connection, or as many as usual
 #   postgresql-lab.sh facts       print the network, the system identifier and the source identity
 #   postgresql-lab.sh status      show the target's state and resource use
 #   postgresql-lab.sh teardown    delete the target, its volume and network, and this lab's files
@@ -535,6 +538,34 @@ cmd_access() { # database on|off
   pass "CONNECT on $1 for $DISCOVERY_ROLE: $2"
 }
 
+cmd_login_roles() {
+  require_target
+  superuser_psql postgres -F $'\t' -c "select oid, rolcanlogin, rolname from pg_roles order by oid"
+}
+
+cmd_role_login() { # role on|off
+  require_target
+  [[ "$1" =~ ^idv_[a-z0-9_]+$ && "$1" != "$DISCOVERY_ROLE" ]] || fail "$1 is not a role of the fixtures"
+  case "$2" in
+    on) superuser_psql postgres -c "alter role $1 login" >/dev/null ;;
+    off) superuser_psql postgres -c "alter role $1 nologin" >/dev/null ;;
+    *) fail "role-login: on or off" ;;
+  esac
+  pass "LOGIN of $1: $2"
+}
+
+cmd_connections() { # none|usual
+  require_target
+  local limit
+  case "${1:-}" in
+    none) limit=0 ;;
+    usual) limit=4 ;; # as the identity was created
+    *) fail "usage: $0 connections none|usual" ;;
+  esac
+  superuser_psql postgres -c "alter role $DISCOVERY_ROLE connection limit $limit" >/dev/null
+  pass "connections allowed to $DISCOVERY_ROLE: $1"
+}
+
 cmd_facts() {
   require_target
   echo "network $NETWORK"
@@ -568,12 +599,15 @@ case "${1:-}" in
   recreate-table) cmd_recreate_table ;;
   recreate-database) cmd_recreate_database ;;
   access) shift; cmd_access "$@" ;;
+  login-roles) cmd_login_roles ;;
+  role-login) shift; cmd_role_login "$@" ;;
+  connections) cmd_connections "${2:-}" ;;
   facts) cmd_facts ;;
   exposure) require_target; cmd_check_exposure ;;
   status) cmd_status ;;
   teardown) cmd_teardown ;;
   *)
-    sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
     ;;
 esac

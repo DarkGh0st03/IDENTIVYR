@@ -8,6 +8,13 @@ SLOW = []
 
 R, C, S = "GovernanceReader.java", "GovernanceController.java", "AdminApiSecurityConfiguration.java"
 T = "killed"
+# The rule of every route is made in one loop from AdminRoutes (ADR-062).
+RULE = "if (route.need() == AdminRoutes.Need.ACT) {"
+
+
+def anyone(path, rule="authenticated"):
+    return f'if (route.path().equals("/api/v1/admin{path}")) {{ requests.{rule}(); }} else ' + RULE
+
 
 FAULTS = [
     # What is read
@@ -40,13 +47,15 @@ FAULTS = [
                     && a.get("source").asString().equals(source))''', "equals(rule))", T),
 
     # Who may ask, and what
-    ("api: a changed source is not reported", C, 'header.put("sourcesChangedSince", changed);', 'header.put("sourcesChangedSince", Set.of());', T),
-    ("api: a listing goes on over another evaluation", C, "position.isPresent() && !position.get().epoch().equals(sequence)", "false", T),
+    ("api: a changed source is not reported", C, 'header.put("sourcesChangedSince", changedSince(latest.get().epochs()));', 'header.put("sourcesChangedSince", Set.of());', T),
+    ("api: a listing goes on over another evaluation", C, 'position.isPresent() && !position.get().epoch().equals(sequence)) {\n            audit.recordFailure(token, EVENT_TYPE, target, Payload.builder().put("view", "findings")',
+     'false) {\n            audit.recordFailure(token, EVENT_TYPE, target, Payload.builder().put("view", "findings")', T),
     ("api: a cursor of other filters is accepted", C, "decode(cursor, CURSOR_SOURCE, view, ", 'decode(cursor, CURSOR_SOURCE, "", ', T),
     ("api: unknown parameters are ignored", C, "!known.contains(name) || ", "", T),
     ("api: a repeated parameter is accepted", C, " || values.length != 1", "", T),
     ("api: an invalid value is accepted", C, "value != null && !valid.matcher(value).matches()", "false", T),
-    ("api: a read is not recorded", C, "audit.recordSuccess(token, EVENT_TYPE, target,", "if (false) audit.recordSuccess(token, EVENT_TYPE, target,", T),
+    ("api: a read is not recorded", C, 'audit.recordSuccess(token, EVENT_TYPE, target, Payload.builder().put("view", view)',
+     'if (false) audit.recordSuccess(token, EVENT_TYPE, target, Payload.builder().put("view", view)', T),
     # Configured rules (FR-078)
     ("latest: no control is disabled", R, '!control.has("enabled") || control.get("enabled").asBoolean()', "true", T),
     ("latest: a control that does not say it is disabled", R, '!control.has("enabled") || control.get("enabled").asBoolean()', 'control.has("enabled")', T),
@@ -61,10 +70,11 @@ FAULTS = [
     ("past: every row is the last evaluation", R, "latest.orElseThrow() == sequence", "true", T),
     ("past: an old evaluation says it is the last", R, 'put("latest", last == sequence)', 'put("latest", true)', T),
     ("past: it does not name the last one", R, 'put("latestSequence", last)', 'put("latestSequence", sequence)', T),
-    ("past: the last one instead of the one asked", R, 'COLUMNS + "WHERE evaluation_sequence = ?"', 'COLUMNS + "WHERE evaluation_sequence >= ? ORDER BY evaluation_sequence DESC LIMIT 1"', T),
+    ("past: the last one instead of the one asked", R, 'COLUMNS + "WHERE evaluation_sequence = ?")) {\n                s.setLong(1, sequence)',
+     'COLUMNS + "WHERE evaluation_sequence >= ? ORDER BY evaluation_sequence DESC LIMIT 1")) {\n                s.setLong(1, sequence)', T),
     ("past: one that cannot be read looks readable", R, "d.controls IS NOT NULL AS readable", "true AS readable", T),
     ("past: one that cannot be read has no blind control", R, "CASE WHEN d.controls IS NOT NULL THEN (SELECT count(*) FROM json_array_elements(d.controls) x \"\n                    + \"WHERE NOT (x ->> 'evaluable')", "CASE WHEN true THEN (SELECT count(*) FROM json_array_elements(d.controls) x \"\n                    + \"WHERE NOT (x ->> 'evaluable')", T),
-    ("past: one that cannot be read has a count of objects", R, "CASE WHEN d.controls IS NOT NULL THEN json_array_length(d", "CASE WHEN true THEN json_array_length(d", T),
+    ("past: one that cannot be read has a count of objects", R, "CASE WHEN d.controls IS NOT NULL THEN (SELECT coalesce(sum(", "CASE WHEN true THEN (SELECT coalesce(sum(", T),
     ("past: one that cannot be read is an outage", C, "HttpStatus.UNPROCESSABLE_CONTENT", "HttpStatus.SERVICE_UNAVAILABLE", T),
     ("past: the list says every control is evaluable", R, "WHERE NOT (x ->> 'evaluable')::boolean)", "WHERE false)", T),
     ("past: the list hides disabled controls", R, "WHERE NOT coalesce((x ->> 'enabled')::boolean, true))", "WHERE false)", T),
@@ -78,13 +88,11 @@ FAULTS = [
     ("past: a refused read is not recorded", C, 'audit.recordFailure(token, EVENT_TYPE, target, Payload.builder().put("view", "evaluation")', 'if (false) audit.recordFailure(token, EVENT_TYPE, target, Payload.builder().put("view", "evaluation")', T),
     ("past: a cursor of another evaluation", C, 'String view = "evaluation|" + sequence;', 'String view = "evaluation|";', T),
     ("past: any number is asked", C, "!SEQUENCE.matcher(sequence).matches()", 'sequence.equals("x")', T),
-    ("access: the list needs no role", S, "GovernanceController.EVALUATIONS_PATH,\n                                GovernanceController.EVALUATION_MATCHER, ObservedChangesController.PATH)\n                                .hasRole(AdminAuthoritiesConverter.PLATFORM_ADMIN)",
-     "GovernanceController.EVALUATION_MATCHER, ObservedChangesController.PATH)\n                                .hasRole(AdminAuthoritiesConverter.PLATFORM_ADMIN)\n                        .requestMatchers(HttpMethod.GET, GovernanceController.EVALUATIONS_PATH).authenticated()", T),
-    ("access: one evaluation needs no role", S, "GovernanceController.EVALUATION_MATCHER, ObservedChangesController.PATH)\n                                .hasRole(AdminAuthoritiesConverter.PLATFORM_ADMIN)",
-     "ObservedChangesController.PATH)\n                                .hasRole(AdminAuthoritiesConverter.PLATFORM_ADMIN)\n                        .requestMatchers(HttpMethod.GET, GovernanceController.EVALUATION_MATCHER).authenticated()", T),
-    ("access: any other method is let through", S, "                        .anyRequest().denyAll())", "                        .anyRequest().permitAll())", T),
-    ("access: nobody signs in for the evaluations", S, "GovernanceController.EVALUATIONS_PATH,\n                                GovernanceController.EVALUATION_MATCHER, ObservedChangesController.PATH)\n                                .hasRole(AdminAuthoritiesConverter.PLATFORM_ADMIN)",
-     "ObservedChangesController.PATH)\n                                .hasRole(AdminAuthoritiesConverter.PLATFORM_ADMIN)\n                        .requestMatchers(HttpMethod.GET, GovernanceController.EVALUATIONS_PATH, GovernanceController.EVALUATION_MATCHER).permitAll()", T),
-    ("access: a refusal of the list is unmapped", "AuditConfiguration.java", "GovernanceController.EVALUATIONS_PATH, ", "", T),
-    ("access: a refusal of one evaluation is unmapped", "AuditConfiguration.java", "GovernanceController.EVALUATION_PATH,", "", T),
+    ("access: the list needs no role", S, RULE, anyone("/governance/evaluations"), T),
+    ("access: one evaluation needs no role", S, RULE, anyone("/governance/evaluations/{sequence}"), T),
+    ("access: the attempts need no role", S, RULE, anyone("/governance/attempts"), T),
+    ("access: any other method is let through", S, "auth.anyRequest().denyAll();", "auth.anyRequest().permitAll();", T),
+    ("access: nobody signs in for the evaluations", S, RULE, anyone("/governance/evaluations", "permitAll"), T),
+    ("access: the list is not a route", "AdminRoutes.java", "            get(GovernanceController.EVALUATIONS_PATH, Need.READ),\n", "", T),
+    ("access: one evaluation is not a route", "AdminRoutes.java", "            get(GovernanceController.EVALUATION_PATH, Need.READ),\n", "", T),
 ]

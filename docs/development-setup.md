@@ -62,6 +62,7 @@ To run a single runtime locally (from M0.3 the core needs the platform database:
 
 ```bash
 IDENTIVYR_CORE_SECRETS_DIR=infra/admin-plane/.secrets/core-runtime \
+IDENTIVYR_VIEWED_OBJECT_KEYS_FILE=infra/admin-plane/.secrets/core-viewed-objects/viewed_object_keys \
   java -jar backend/apps/core-app/target/core-app-0.1.0-SNAPSHOT-exec.jar
 curl http://127.0.0.1:8080/actuator/health/readiness   # {"status":"UP"} (503 while the database is unreachable)
 curl -i http://127.0.0.1:8080/api                      # 401
@@ -88,14 +89,15 @@ npm start              # dev server on http://localhost:4200
 
 | Variable | Default | Applies to |
 | --- | --- | --- |
-| `IDENTIVYR_BIND_ADDRESS` | `127.0.0.1` | all runtimes |
+| `IDENTIVYR_BIND_ADDRESS` | `127.0.0.1` | all runtimes; an address of this computer only |
 | `IDENTIVYR_CORE_PORT` | `8080` | core-app |
 | `IDENTIVYR_READ_PLANE_PORT` | `8081` | read-plane-app |
 | `IDENTIVYR_EXECUTOR_PORT` | `8082` | executor-app |
 | `IDENTIVYR_APPROVAL_AUTHORITY_PORT` | `8083` | approval-authority-app |
-| `IDENTIVYR_ADMIN_OIDC_ISSUER_URI` | `http://localhost:8180/realms/identivyr-admin` | core-app (M0.2): expected issuer of admin access tokens |
+| `IDENTIVYR_ADMIN_OIDC_ISSUER_URI` | `https://localhost:8180/realms/identivyr-admin` | core-app (M0.2): expected issuer of admin access tokens |
 | `IDENTIVYR_ADMIN_OIDC_JWK_SET_URI` | issuer + `/protocol/openid-connect/certs` | core-app (M0.2): signing keys of the issuer |
 | `IDENTIVYR_CORE_SECRETS_DIR` | `/run/secrets/identivyr-core` | core-app (M0.3): directory holding the files `identivyr_app_db_password` (Spring config tree) and `database_certificate.pem` |
+| `IDENTIVYR_VIEWED_OBJECT_KEYS_FILE` | `/run/secrets/identivyr-viewed-objects/viewed_object_keys` | core-app: the keys with which the ledger names a viewed account ([guide](who-looked-at-an-account.md)). The core does not start without them |
 | `IDENTIVYR_PLATFORM_DB_HOST`, `IDENTIVYR_PLATFORM_DB_PORT` | `127.0.0.1`, `15432` | core-app (M0.3): platform database |
 | `IDENTIVYR_PLATFORM_DB_URL`, `IDENTIVYR_MIGRATION_SECRETS_DIR` | `jdbc:postgresql://127.0.0.1:15432/identivyr`, none | core-app `migrate` command only (M0.3) |
 

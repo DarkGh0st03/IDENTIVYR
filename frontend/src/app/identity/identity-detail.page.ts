@@ -15,17 +15,18 @@ import { queryKey } from './url-state';
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <p><a [routerLink]="['/identities']">← Organizational identities</a></p>
-    <h2>Organizational identity</h2>
+    <h2 #heading tabindex="-1">Organizational identity</h2>
     @if (!valid()) {
       <div class="alert" role="alert" data-testid="invalid-id">
         <strong>Invalid identity identifier</strong>
         <p>The address does not carry a well-formed identity identifier. No request was sent.</p>
       </div>
     } @else if (page.error(); as error) {
-      <idv-api-error [error]="error" (retry)="page.retry()" />
+      <idv-api-error [error]="error" (retry)="heading.focus(); page.retry()" />
     } @else if (detail.hasValue()) {
       @let d = detail.value();
       <p class="evaluation-line">Evaluation of {{ d.context.evaluatedAt }}</p>
+      <p class="related"><a [routerLink]="['/graph']" [queryParams]="{ identity: d.identity.identityId }" data-testid="relations">Relations</a> of this identity, one step at a time</p>
       <section class="panel" aria-labelledby="identity-heading">
         <h3 id="identity-heading" class="ref-id" data-testid="identity-id">{{ d.identity.identityId }}</h3>
         <dl class="facts">

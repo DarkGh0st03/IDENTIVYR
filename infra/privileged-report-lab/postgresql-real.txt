@@ -1,0 +1,13 @@
+# 2026-12-25T21:16:11Z privileged-report vs PostgreSQL 18-alpine real server, all eight criteria
+# One role per criterion and its opposite, plus the plain GRANT (INHERIT+SET together -> pg-predefined AND pg-can-set-role), SET ROLE toward a superuser and a CREATEROLE role, ADMIN OPTION on a predefined role, on a superuser (no row: only a superuser may grant a superuser) and through an inherited role. Discovered by the real PostgreSqlConnector as idv_diff_discovery; read by PostgresqlPrivileges; compared with pg_roles, pg_has_role('USAGE'/'SET') toward ANY powerful role, pg_auth_members.admin_option (a superuser target excluded).
+# privileged-report vs PostgreSQL 18 (127.0.0.1:32771), all eight criteria
+pg-superuser         report   3  server   3  MATCH
+pg-bypassrls         report   1  server   1  MATCH
+pg-createrole        report   2  server   2  MATCH
+pg-createdb          report   1  server   1  MATCH
+pg-replication       report   1  server   1  MATCH
+pg-predefined        report   4  server   4  MATCH
+pg-can-set-role      report   4  server   4  MATCH
+pg-can-grant-itself  report   3  server   3  MATCH
+missing: none
+RESULT: the eight PostgreSQL criteria agree with the server, both directions.

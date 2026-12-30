@@ -11,6 +11,7 @@ import io.identivyr.access.directory.DirectoryMembershipEvaluator;
 import io.identivyr.app.core.access.SourceLoader.Loaded;
 import io.identivyr.app.core.access.SourceLoader.Refused;
 import io.identivyr.app.core.access.SourceLoader.SourceFacts;
+import io.identivyr.app.core.command.ReportOutput;
 import io.identivyr.app.core.observation.ConnectorAuthorization;
 import io.identivyr.app.core.observation.ObservationIngestProperties;
 import io.identivyr.app.core.persistence.CommandDataSource;
@@ -18,9 +19,9 @@ import io.identivyr.app.core.projection.JdbcCurrentStateProjection;
 import io.identivyr.app.core.projection.ProjectionProperties;
 import io.identivyr.observation.projection.Projection.Applicability;
 import io.identivyr.observation.projection.Projection.ObjectState;
+import io.identivyr.platform.security.commands.CommandEvent;
+import io.identivyr.platform.security.commands.CommandEvent.WhenStopped;
 import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -86,6 +87,10 @@ public final class DirectoryMembershipReport {
     }
 
     static int run(String[] args) {
+        return CommandEvent.record(DirectoryMembershipReport.class, "identivyr-core", "directory-membership-report", WhenStopped.SAY_SO, System.err, event -> run(args, event));
+    }
+
+    private static int run(String[] args, CommandEvent event) {
         try (ConfigurableApplicationContext context = new SpringApplicationBuilder(ReportConfiguration.class)
                 .web(WebApplicationType.NONE)
                 .properties("spring.main.banner-mode=off", "logging.level.root=WARN")
@@ -93,17 +98,15 @@ public final class DirectoryMembershipReport {
             Map<String, Object> report = report(context.getBean(SourceLoader.class),
                     context.getEnvironment().getRequiredProperty("identivyr.directory-membership-report.source"), MAX_QUESTIONS);
             byte[] json = JsonMapper.builder().build().writeValueAsBytes(report);
-            String target = System.getenv("IDENTIVYR_DIRECTORY_MEMBERSHIP_REPORT");
-            if (target == null || target.isBlank()) {
-                System.out.write(json);
-                System.out.write('\n');
-                System.out.flush();
-            } else {
-                Files.write(Path.of(target), json);
+            ReportOutput.write(json, System.getenv("IDENTIVYR_DIRECTORY_MEMBERSHIP_REPORT"));
+            if (report.containsKey("refused")) {
+                event.reason("refused");
+                return 3;
             }
-            return report.containsKey("refused") ? 3 : 0;
+            return 0;
         } catch (IOException | RuntimeException e) {
             System.err.println("directory-membership-report failed: " + e.getClass().getSimpleName());
+            event.failed(e).reason("command-failed");
             return 1;
         }
     }
@@ -133,7 +136,7 @@ public final class DirectoryMembershipReport {
         if ((long) principals.size() * groups.size() > maxQuestions) {
             return refused(out, "too-many-questions");
         }
-        DirectoryFacts facts = new DirectoryFacts(s.state(), s.objects(), s.relationships(), s.coverage());
+        DirectoryFacts facts = DirectoryDomain.facts(s);
         DirectoryMembershipEvaluator evaluator = DirectoryMembershipEvaluator.of(s.state());
         EvaluationProvenance provenance = DirectoryMembershipEvaluator.provenance(loaded.context(), s.state().source());
         Map<String, Integer> counts = new TreeMap<>();

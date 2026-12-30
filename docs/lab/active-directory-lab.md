@@ -20,6 +20,7 @@ A disposable Samba AD domain controller is the target of Active Directory discov
 infra/active-directory-lab/ad-lab.sh bootstrap | fixtures | identity | credential | rotate | denials
                                      accepts DIR
                                      delete-user SAM | reader-changes USN | churn SECONDS | usn | membership STEP
+                                     relay once|binds|none | relay-stop
                                      reprovision | facts | status | teardown
 infra/admin-plane/admin-plane.sh active-directory-discover    # the scenario below, on a running lab
 infra/admin-plane/admin-plane.sh active-directory-lifecycle   # admin plane + DC + scenario + teardown (CI)
@@ -92,7 +93,10 @@ A probe container runs on the lab network with the DC image: read-only, `cap-dro
 
 1. Fixtures, identity, credential and denials. The core starts with a policy for `corp-ad-dc1`: partition `subtree:ou=idv-sample-bank,dc=lab,dc=identivyr,dc=test`, consistency `BRACKETED`, capabilities FULL_DISCOVERY, PAGINATION and CHANGE_BRACKETING, and the source identity pinned to the domain SID.
 2. **Run 1.** PUBLISHED, COMPLETE, BRACKETED. Six coverage entries, all COMPLETE BRACKETED. The source version is `invocation=<guid>;usn=N-N`. The comparison with the manifest is equal.
-3. **Run 2.** Unchanged directory: no new version, and every object is observed again. Then `rotate` and one more run: the same facts with the new password, and `denials` again.
+3. **Run 2.** Unchanged directory: no new version, and every object is observed again. Then `rotate` and one more run: the same facts with the new password, and `denials` again. Then the DC answers "busy" (51) to some requests. Samba cannot be told to: `relay` stands in front of it on another port, with its certificate, and passes on everything else ([busy_relay.py](../../infra/active-directory-lab/busy_relay.py)).
+   - Always, at the bind: five binds (one of the health check, four of the run), then the run fails with `active-directory.busy`. Nothing is published, and nothing is marked not observed.
+   - Once at a bind, a search and a further page: the run is complete and bracketed, with the same facts.
+   - A wrong password: one bind of the health check, one of the run.
 4. **Incremental evidence.** After a user is deleted, a `uSNChanged` query by the read identity sees no tombstone, not the user, and **not the groups it belonged to**, whose `uSNChanged` does not move. See ADR-040 §4.
 5. **Run 3.** The deleted user is `NOT_OBSERVED_IN_COMPLETE_RUN`, and none of its memberships is still observed. The comparison holds with `--absent`.
 6. **Run 4, under concurrent change.** A second user is deleted, then one group's description changes about 30 times a second during the scan ([why](#concurrent-change)):

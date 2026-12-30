@@ -6,7 +6,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.identivyr.app.core.observation.JdbcObservationStore;
 import io.identivyr.app.core.observation.JdbcObservationStore.ObservationStoreUnavailableException;
+import io.identivyr.app.core.observation.ObservationIngestProperties.Grant;
 import io.identivyr.app.core.persistence.PlatformTestDatabase;
+import io.identivyr.observation.RunId;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.Statement;
@@ -14,6 +16,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -83,7 +86,11 @@ class PublicationSlicingIT {
 
     /** {@code n} accounts, each bound to the one role; {@code from} the first account's number. */
     private static ProjectionLab.Run run(ProjectionLab lab, String source, String prefix, int from, int n, String revision) {
-        ProjectionLab.Run run = lab.run(source).object(NS, "k8s.role", "role");
+        return filled(lab.run(source), prefix, from, n, revision);
+    }
+
+    private static ProjectionLab.Run filled(ProjectionLab.Run run, String prefix, int from, int n, String revision) {
+        run.object(NS, "k8s.role", "role");
         for (int i = from; i < from + n; i++) {
             run.object(NS, "k8s.service-account", prefix + i, "revision", i % 3 == 0 ? revision : "1");
         }
@@ -148,10 +155,10 @@ class PublicationSlicingIT {
 
     @ParameterizedTest(name = "{0} {1}")
     @CsvSource({
-            // 12 accounts and the role in batches of 2, slices of 4: rows 0, 6 and 11 are in the first, a middle and
-            // the last slice of the objects and of the relationships; "gone" rows fail while absence is recorded
-            "sa-0,OBSERVED", "sa-6,OBSERVED", "sa-11,OBSERVED",
-            "rel-0,OBSERVED", "rel-6,OBSERVED", "rel-11,OBSERVED",
+            // 12 accounts and the role in batches of 2, slices of 4 in the order of the keys (sa-10 follows sa-1): these are in
+            // the first, a middle and the last slice of the objects and of the relationships; "gone" rows fail while absence is recorded
+            "sa-0,OBSERVED", "sa-6,OBSERVED", "sa-9,OBSERVED",
+            "rel-0,OBSERVED", "rel-4,OBSERVED", "rel-9,OBSERVED",
             "old-0,NOT_OBSERVED_IN_COMPLETE_RUN", "old-6,NOT_OBSERVED_IN_COMPLETE_RUN", "old-11,NOT_OBSERVED_IN_COMPLETE_RUN"})
     void aFailureInAnySlicePublishesNothingAndTheRetryPublishesOnce(String row, String presence) {
         String s = ProjectionLab.key("failure");
@@ -200,11 +207,11 @@ class PublicationSlicingIT {
         ProjectionLab lab = lab(s, SLICE);
         assertThat(run(lab, s, "sa-", 0, 12, "1").publish()).isEqualTo("PUBLISHED");
         lab.advance(Duration.ofMinutes(1));
-        // the last relationship waits: every slice before it, objects included, has been written by then
+        // the last relationship, in the order of the keys, waits: every slice before it, objects included, has been written by then
         ProjectionLab.Run run = lab.run(s).object(NS, "k8s.role", "role", "revision", "2");
         for (int i = 0; i < 11; i++) {
-            run.object(NS, "k8s.service-account", "new-" + i);
-            run.relationship(NS, "k8s.binds-role", "k8s.service-account", "new-" + i, "k8s.role", "role");
+            run.object(NS, "k8s.service-account", "fresh-" + i);
+            run.relationship(NS, "k8s.binds-role", "k8s.service-account", "fresh-" + i, "k8s.role", "role");
         }
         run.relationship(NS, "k8s.binds-role", "k8s.service-account", "gate-1", "k8s.role", "role");
         run.delivered();
@@ -265,6 +272,92 @@ class PublicationSlicingIT {
         throw new AssertionError("fewer than " + waiting + " operations are waiting");
     }
 
+    private static int ids;
+
+    private static RunId id(String prefix) {
+        return RunId.parse(prefix + "%012d".formatted(++ids));
+    }
+
+    /** The observations of a run lie between those of other runs in the index: a slice that reaches the end takes none of theirs. */
+    @ParameterizedTest(name = "{0} objects, {1} relationships")
+    @CsvSource({"8,8", "4,4", "9,5", "5,9", "0,8", "0,5", "8,0", "9,0", "0,0"})
+    void theNextRunIsNotRead(int objects, int relationships) {
+        for (int slice : new int[] {SLICE, Integer.MAX_VALUE}) {
+            // the run before and the run after are still open, with the same keys but for the source; so their sources stay empty
+            String s = ProjectionLab.key("between");
+            ProjectionLab.Run before = filled(lab(s + "-a", slice).run(s + "-a", id("00000000-0000-4000-8000-")), "sa-", 0, 9, "1");
+            ProjectionLab.Run after = filled(lab(s + "-z", slice).run(s + "-z", id("ffffffff-ffff-4fff-bfff-")), "sa-", 0, 9, "1");
+            before.delivered();
+            after.delivered();
+            ProjectionLab lab = lab(s, slice);
+            ProjectionLab.Run run = lab.run(s);
+            for (int i = 0; i < objects; i++) {
+                run.object(NS, "k8s.service-account", "sa-" + i);
+            }
+            for (int i = 0; i < relationships; i++) {
+                run.relationship(NS, "k8s.binds-role", "k8s.service-account", "sa-" + i, "k8s.role", "role");
+            }
+            assertThat(run.delivered().complete().publication().orElseThrow()).satisfies(p -> {
+                assertThat(p.newObjects()).isEqualTo(objects);
+                assertThat(p.newRelationships()).isEqualTo(relationships);
+            });
+            assertThat(lab.objects(s)).hasSize(objects);
+            assertThat(lab.relationships(s)).hasSize(relationships);
+            assertThat(published(s + "-a").strip() + published(s + "-z").strip()).isEmpty();
+        }
+    }
+
+    /** Nine items that differ in one part of the key only, more than a slice holds: each part is needed to go on from the last one. */
+    @ParameterizedTest
+    @ValueSource(strings = {"object type", "object", "relationship type", "from type", "from", "to type", "to"})
+    void everyPartOfTheKeyTellsTheItemsApart(String part) {
+        String s = ProjectionLab.key("key");
+        ProjectionLab lab = new ProjectionLab(db, new JdbcObservationStore(new ProjectionLab.AppDataSource(db), SLICE))
+                .configure(s, "k8s-1", "kubernetes", "uid-a", grant(NS, numbered("k8s.kind-"), numbered("k8s.link-")));
+        lab.batchItems = 2;
+        ProjectionLab.Run run = lab.run(s);
+        boolean objects = part.startsWith("object");
+        for (int i = 0; i < 9; i++) {
+            if (objects) {
+                run.object(NS, "k8s.kind-" + (part.equals("object type") ? i : 0), "x-" + (part.equals("object") ? i : 0));
+            } else {
+                run.relationship(NS, "k8s.link-" + (part.equals("relationship type") ? i : 0),
+                        "k8s.kind-" + (part.equals("from type") ? i : 0), "x-" + (part.equals("from") ? i : 0),
+                        "k8s.kind-" + (part.equals("to type") ? i : 0), "y-" + (part.equals("to") ? i : 0));
+            }
+        }
+        assertThat(run.delivered().complete().publication().orElseThrow()).satisfies(p -> {
+            assertThat(p.newObjects()).isEqualTo(objects ? 9 : 0);
+            assertThat(p.newRelationships()).isEqualTo(objects ? 0 : 9);
+        });
+    }
+
+    private static List<String> numbered(String prefix) {
+        return IntStream.range(0, 9).mapToObj(i -> prefix + i).toList();
+    }
+
+    /** An item observed in another partition than before is published in the new one. */
+    @Test
+    void anItemMovesToThePartitionInWhichItWasObserved() {
+        String s = ProjectionLab.key("moves");
+        ProjectionLab lab = new ProjectionLab(db, new JdbcObservationStore(new ProjectionLab.AppDataSource(db), SLICE))
+                .configure(s, "k8s-1", "kubernetes", "uid-a",
+                        new Grant(List.of(NS, "namespace:other"), List.of("k8s.service-account"), List.of("k8s.binds-role")));
+        for (String partition : new String[] {NS, "namespace:other"}) {
+            ProjectionLab.Run run = lab.run(s);
+            for (int i = 0; i < 9; i++) {
+                run.object(partition, "k8s.service-account", "sa-" + i);
+                run.relationship(partition, "k8s.binds-role", "k8s.service-account", "sa-" + i, "k8s.role", "role");
+            }
+            assertThat(run.publish()).isEqualTo("PUBLISHED");
+            for (String table : new String[] {"source_object", "source_relationship"}) {
+                assertThat(db.superuser("SELECT partition, presence, count(*) FROM identivyr." + table + " WHERE source_system = '" + s
+                        + "' GROUP BY 1, 2")).isEqualTo(partition + "|OBSERVED|9");
+            }
+            lab.advance(Duration.ofMinutes(1));
+        }
+    }
+
     /** No batch at all, then relationships only: neither has a slice of the other kind. */
     @Test
     void runsWithoutObjectsOrWithoutAnyBatchArePublished() {
@@ -290,17 +383,16 @@ class PublicationSlicingIT {
         });
     }
 
-    /**
-     * The slices trust the count each batch was stored with. If two of those counts were wrong and their sum
-     * right, a batch would be left out: the publication must fail as a whole, not publish less.
-     */
-    @Test
-    void aBatchThatNoSliceCoversFailsThePublication() {
+    /** What was delivered is counted when it is received. If a part of it is gone by then, the publication fails as a whole. */
+    @ParameterizedTest
+    @ValueSource(strings = {"object_observation", "relationship_observation"})
+    void anObservationThatNoSliceCoversFailsThePublication(String table) {
         String s = ProjectionLab.key("counts");
         ProjectionLab lab = lab(s, SLICE);
-        ProjectionLab.Run run = run(lab, s, "sa-", 0, 3, "1").delivered(); // batches: 2 objects, 2 objects, 2 relationships, 1 relationship
-        db.superuser("SET session_replication_role = replica; UPDATE identivyr.observation_batch SET object_count ="
-                + " relationship_count, relationship_count = object_count WHERE sequence IN (0, 2) AND run_id = '" + run.id.value() + "'");
+        ProjectionLab.Run run = run(lab, s, "sa-", 0, 9, "1").delivered();
+        run.receive();
+        db.superuser("SET session_replication_role = replica; DELETE FROM identivyr." + table + " WHERE run_id = '" + run.id.value()
+                + "' AND locator LIKE 'it:sa-4%'");
         assertThatThrownBy(run::complete).isInstanceOf(IllegalStateException.class).hasMessageContaining("did not cover");
         assertThat(status(run)).isEqualTo("COMPLETING");
         assertThat(published(s).strip()).isEmpty();

@@ -3,8 +3,9 @@ import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, afterNextRe
 import { Router, RouterLink } from '@angular/router';
 import { visible } from '../access/access-text';
 import { AuthService } from '../auth/auth.service';
+import { SessionRoles } from '../auth/session-roles';
 import { BindingDivergence, FindingDocument } from '../governance/governance.models';
-import { ProposalFailure, REMEDIATIONS_URL, isRemediation, notProposable, proposalFailure } from './remediation-api';
+import { ProposalFailure, REMEDIATIONS_URL, isRemediation, neverProposable, notProposable, proposalFailure } from './remediation-api';
 
 /**
  * Proposes the deletion of the binding of a finding (M4-C, ADR-054). It sends the key of the finding and nothing else: the core
@@ -76,6 +77,7 @@ export class ProposeCorrection {
   private readonly http = inject(HttpClient);
   private readonly router = inject(Router);
   private readonly auth = inject(AuthService);
+  private readonly roles = inject(SessionRoles);
   private readonly injector = inject(Injector);
   private destroyed = false;
 
@@ -86,8 +88,12 @@ export class ProposeCorrection {
   protected readonly open = signal(false);
   protected readonly busy = signal(false);
   protected readonly failure = signal<ProposalFailure | null>(null);
-  protected readonly obstacle = computed(() =>
-    this.doubtful() ? 'The parts of this finding disagree about its state. A new evaluation comes first.' : notProposable(this.finding()),
+  /** What no evaluation can change comes first: the others tell what to wait for. */
+  protected readonly obstacle = computed(
+    () =>
+      this.roles.whyNotAct() ??
+      neverProposable(this.finding(), this.doubtful()) ??
+      (this.doubtful() ? 'The parts of this finding disagree about its state. A new evaluation comes first.' : notProposable(this.finding())),
   );
   /** Read only where there is no obstacle, so the detail is one of a binding. */
   protected readonly binding = computed(() => this.finding().shown.detail as BindingDivergence);

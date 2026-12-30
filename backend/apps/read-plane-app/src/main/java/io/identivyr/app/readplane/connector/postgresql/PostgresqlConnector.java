@@ -1,5 +1,6 @@
 package io.identivyr.app.readplane.connector.postgresql;
 
+import io.identivyr.app.readplane.connector.Attempts;
 import io.identivyr.app.readplane.connector.CoveragePlan;
 import io.identivyr.connector.spi.Capability;
 import io.identivyr.connector.spi.CapabilityDeclaration;
@@ -28,6 +29,7 @@ import io.identivyr.observation.SourceLocator;
 import io.identivyr.observation.SourceObjectRef;
 import io.identivyr.observation.SourceSystemKey;
 import io.identivyr.observation.Uncertainty;
+import java.net.ConnectException;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -171,9 +173,16 @@ public final class PostgresqlConnector implements Connector {
     private final Optional<String> expectedSystem;
     private final Clock clock;
     private final Connections connections;
+    private final List<Duration> waits;
 
     public PostgresqlConnector(ConnectorConfiguration configuration, Clock clock, Connections connections)
             throws ConnectorException {
+        this(configuration, clock, connections, Attempts.WAITS);
+    }
+
+    PostgresqlConnector(ConnectorConfiguration configuration, Clock clock, Connections connections, List<Duration> waits)
+            throws ConnectorException {
+        this.waits = waits;
         this.source = configuration.source();
         this.clock = clock;
         this.connections = connections;
@@ -393,10 +402,40 @@ public final class PostgresqlConnector implements Connector {
             if (state.equals("57014")) {
                 return new Failure(ErrorClass.TIMEOUT, "postgresql.statement-timeout");
             }
+            if (state.equals("53300")) {
+                // All the server's slots, or the connection limit of the role or of the database.
+                return new Failure(ErrorClass.UNAVAILABLE, "postgresql.too-many-connections");
+            }
+            if (state.equals("57P03")) {
+                return new Failure(ErrorClass.UNAVAILABLE, "postgresql.starting-or-stopping");
+            }
             if (state.startsWith("08") || state.startsWith("53") || state.startsWith("57P")) {
                 return new Failure(ErrorClass.UNAVAILABLE, "postgresql.unavailable");
             }
             return new Failure(ErrorClass.INVALID_SOURCE_DATA, "postgresql.query-failed");
+        }
+
+        /** Whether a login refused with this may succeed later with nothing changed: no free connection, or no server yet. */
+        static boolean temporary(SQLException e) {
+            return "53300".equals(e.getSQLState()) || "57P03".equals(e.getSQLState()) || e.getCause() instanceof ConnectException;
+        }
+    }
+
+    /**
+     * Opens a connection, asking again only after a temporary refusal. A connection lost later is not opened again: its
+     * snapshot is gone, and what was read from it cannot be joined to another one.
+     */
+    private Connection open(String database, Attempts attempts) throws SQLException {
+        while (true) {
+            try {
+                Connection c = connections.open(database);
+                attempts.answered();
+                return c;
+            } catch (SQLException e) {
+                if (!Failure.temporary(e) || !attempts.again()) {
+                    throw e;
+                }
+            }
         }
     }
 
@@ -408,11 +447,12 @@ public final class PostgresqlConnector implements Connector {
         Set<Long> roles = null;
         List<String> versions = new ArrayList<>();
         Failure lastFailure = null;
+        Attempts attempts = new Attempts(clock, request.deadline(), waits);
         for (String db : databases) {
             Map<Partition, List<ObservedType>> own = new LinkedHashMap<>();
             own.put(Partition.database(db), DATABASE_TYPES);
             schemas.get(db).forEach(s -> own.put(Partition.schema(db, s), SCHEMA_TYPES));
-            try (Connection c = connections.open(db)) {
+            try (Connection c = open(db, attempts)) {
                 Snapshot snapshot = begin(c);
                 if (identity == null) {
                     identity = readIdentity(c);

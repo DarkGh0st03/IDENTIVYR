@@ -1,6 +1,7 @@
 package io.identivyr.app.core.identity;
 
 import io.identivyr.app.core.projection.JdbcCurrentStateProjection;
+import javax.sql.DataSource;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -13,5 +14,10 @@ public class IdentityConfigurationBeans {
     @Bean
     IdentityService identityService(JdbcCurrentStateProjection projection, IdentityProperties properties) {
         return new IdentityService(projection, properties);
+    }
+
+    @Bean
+    IdentityHistoryReader identityHistoryReader(DataSource dataSource) {
+        return new IdentityHistoryReader(dataSource);
     }
 }

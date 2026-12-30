@@ -1,4 +1,4 @@
-import { AccessEvaluation, StepKind } from './access.models';
+import { AccessEvaluation, RowPart, StepKind } from './access.models';
 
 /**
  * Presentation of the access API's vocabulary. A text never says more than the API: an UNKNOWN is not a refusal of
@@ -139,6 +139,7 @@ const PATH_TEXT: Readonly<Record<string, string>> = {
   'impersonation-of-a-user-or-group': 'Acting as a user or a group by impersonation',
   'login-as-another-role': 'Logging in as another role',
   'more-than-one-step': 'More than one step',
+  'namespace-not-observed': 'A namespace that is not read',
   'node-proxy': 'The proxy to a node',
   'program-or-file-on-the-server': 'A program or a file on the machine of the server',
   'security-definer-function': 'A function that runs with the privileges of its owner',
@@ -149,16 +150,24 @@ const PATH_TEXT: Readonly<Record<string, string>> = {
   'view-of-another-role': 'A view that reads with the privileges of another role',
 };
 
+/** What a way that nobody looked for is, in words. null: the console does not know the code. */
+export function pathText(code: string): string | null {
+  return Object.hasOwn(PATH_TEXT, code) ? PATH_TEXT[code] : null;
+}
+
 /** What the detail of a reason means, where the detail is itself made of codes. null: it is shown as it is. */
 export function detailMeaning(code: string, detail: string): string | null {
   if (code === 'path-not-modelled') {
-    return Object.hasOwn(PATH_TEXT, detail) ? PATH_TEXT[detail] : null;
+    return pathText(detail);
   }
   if (code === 'step-not-decided') {
     // step/identity/why: the identity is a name of the source, and only the two ends are codes.
     const step = stepText(detail.slice(0, Math.max(0, detail.indexOf('/'))));
     const why = codeMeaning(detail.slice(detail.lastIndexOf('/') + 1));
     return step === null || why === null ? null : `Whether it could ${step}. ${why}`;
+  }
+  if (code === 'role-settings-not-observed' && detail === 'pg.role/any') {
+    return 'Another role. The core cannot tell which one.';
   }
   return null;
 }
@@ -219,8 +228,15 @@ const CODE_TEXT: Readonly<Record<string, string>> = {
   'contact-not-representable': 'The connector cannot read which groups a contact belongs to.',
   'contradictory-facts': 'The observed facts about the object contradict each other.',
   'coverage-complete-not-eligible': 'This part of the source was read to the end, but the reading cannot establish that something is absent.',
+  'coverage-abandoned-run': 'The last discovery of this part of the source was given up before its end.',
+  'coverage-failed': 'The last reading of this part of the source failed.',
+  'coverage-failed-run': 'The last discovery of this part of the source failed.',
+  'coverage-never-attempted': 'This part of the source was never read.',
   'coverage-not-fresh': 'The coverage is older than its freshness threshold.',
   'coverage-not-reported': 'The projection does not report whether this part of the source was covered.',
+  'coverage-partial': 'The last reading of this part of the source did not get all of it.',
+  'coverage-rejected-run': 'The last discovery of this part of the source was rejected.',
+  'coverage-unsupported': 'The connector cannot read this part of the source.',
   'cross-consistency-scope': 'The facts were read apart from each other, so they may not describe one single moment.',
   'cross-domain-membership-not-observed': 'The account belongs to another domain, whose memberships are not observed here.',
   'cross-source-evidence-not-simultaneous': 'The people and the accounts were not read at the same moment.',
@@ -230,6 +246,8 @@ const CODE_TEXT: Readonly<Record<string, string>> = {
   'facts-incomplete': 'An object has fewer observed parts than it declares.',
   'facts-not-readable': 'An observed fact could not be interpreted.',
   'foreign-security-principal-not-representable': 'The connector cannot read which groups a principal of another domain belongs to.',
+  'freshness-missing': 'The age of this reading is not reported.',
+  'freshness-never-observed': 'This part of the source was never observed.',
   'granted-on-columns': 'The privilege is granted on single columns, and that grant reaches or may reach this role. It is not granted on the whole object.',
   'identity-in-question': 'The identity of the source is in conflict or not established.',
   'identity-not-recently-confirmed': 'The identity of the source was not confirmed recently.',
@@ -275,6 +293,23 @@ const CODE_TEXT: Readonly<Record<string, string>> = {
   'subjects-incomplete': 'The subjects of a grant were not all read, so one of them may be in no list.',
   'unresolved-reference': 'A fact refers to a role that was not observed.',
   'work-limit-reached': 'The work of one question is bounded, and it ran out before every subject was evaluated.',
+  'database-connection-limit-is-zero': 'The database accepts no connection, because its limit is 0.',
+  'database-is-invalid': 'The database was left behind by a deletion that did not finish. Nobody can connect to it.',
+  'database-takes-no-connection': 'The database is set to accept no connection.',
+  'foreign-data-not-observed': 'This is a foreign table: its rows are on another server, which is not observed here.',
+  'login-admitted': 'The server admits the login of the role to this database.',
+  'materialized-view-state-not-observed': 'This is a materialized view: whether and when it was filled, and with what, is not observed.',
+  'no-policy-lets-a-row-through': 'Row security is on, and no policy lets a row through for this role.',
+  'owner-can-change-row-security': 'The role is or may become the owner of the table, and an owner can change or switch off its row security.',
+  'password-expired': 'The password of the role is no longer valid, so a login with it would be refused.',
+  'pg-hba-not-observed': 'The rules of the server about who may log in, and from where (pg_hba.conf), are not observed.',
+  'policy-not-evaluated': 'This policy exists and applies to the role, or may apply. Its expression was not evaluated, so it is not known which rows it lets through.',
+  'privilege-not-held': 'The role does not have this privilege.',
+  'role-cannot-log-in': 'The role is not allowed to log in (NOLOGIN).',
+  'role-settings-not-observed':
+    'The role as it is would be refused, or would find no row. A session of it could begin as another role, by a setting of the role or of the database that is not observed.',
+  'role-connection-limit-is-zero': 'The role may open no connection, because its limit is 0.',
+  'view-definition-not-observed': 'This is a view: its rows are those of other tables, and what it reads is not observed.',
   'user-groups-not-observed': 'The groups of the user are not observed, and a grant to one of them would decide.',
 };
 
@@ -288,6 +323,11 @@ const RELATED_WAYS: ReadonlySet<string> = new Set([
 
 export function namesRelatedWay(answer: Pick<AccessEvaluation, 'outcome' | 'reasons'>): boolean {
   return answer.outcome === 'DENIED' && answer.reasons.some((r) => RELATED_WAYS.has(r.code));
+}
+
+/** The same for the parts of a question about rows, where an owner has one way more. */
+export function namesOtherWayToRows(part: Pick<RowPart, 'outcome' | 'reasons'>): boolean {
+  return part.outcome === 'DENIED' && part.reasons.some((r) => RELATED_WAYS.has(r.code) || r.code === 'owner-can-change-row-security');
 }
 
 /** A denial that leaves open whether the subject could take the access itself. */
@@ -312,6 +352,8 @@ const UNMODELLED_TEXT: Readonly<Record<string, string>> = {
   triggers: 'Triggers, which run on the changes of others',
   'row-security': 'Row security, which can hide or refuse rows',
   'server-programs-and-files': 'Programs and files on the machine of the server',
+  'policy-expressions': 'The expressions of the policies, which decide row by row',
+  'role-and-database-settings': 'Settings of the role and of the database, which can change the role at login or make transactions read-only',
   'other-domains': 'Groups and members of other domains',
   'sid-history': 'Identifiers kept from an earlier domain (SID history)',
   'computed-groups': 'Groups the system computes at logon, such as Authenticated Users',
@@ -335,6 +377,8 @@ export const FIELD_TEXT: Readonly<Record<string, string>> = {
   namespace: 'Namespace',
   url: 'URL path',
   declaredGroups: 'Supposed groups',
+  command: 'Statement',
+  login: 'Supposed about the login',
 };
 
 /**

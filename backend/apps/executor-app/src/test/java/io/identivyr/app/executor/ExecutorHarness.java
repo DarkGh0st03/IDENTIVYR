@@ -1,7 +1,10 @@
 package io.identivyr.app.executor;
 
+import static org.assertj.core.api.Assertions.assertThat;
+
 import io.identivyr.approval.RoleBindingDeletion;
 import io.identivyr.platform.security.DatabaseChannel;
+import io.identivyr.testsupport.CommandOutput;
 import io.identivyr.testsupport.TestServicePki;
 import io.identivyr.testsupport.TestServicePki.Store;
 import io.identivyr.testsupport.TestServicePki.Usage;
@@ -13,16 +16,23 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.security.PublicKey;
+import java.sql.DriverManager;
+import java.sql.SQLException;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * The executor as it is run, configuration file and secret files included, against the stand-ins of the authority and
@@ -60,7 +70,8 @@ final class ExecutorHarness implements AutoCloseable {
         }
     }
 
-    record Run(int status, String output) {
+    /** @param output without the event, which is held to its own rules */
+    record Run(int status, String output, CommandOutput event) {
     }
 
     final ExecutorTestDatabase database = ExecutorTestDatabase.shared();
@@ -70,6 +81,7 @@ final class ExecutorHarness implements AutoCloseable {
     final Path haltFile;
     final Properties configuration = new Properties();
     private final Map<String, String> environment = new HashMap<>();
+    private final AtomicInteger running = new AtomicInteger();
     /** Everything the executor printed, for the search for secrets. */
     final StringBuilder log = new StringBuilder();
 
@@ -130,10 +142,17 @@ final class ExecutorHarness implements AutoCloseable {
     }
 
     Map<String, String> environment() throws IOException {
-        try (var out = Files.newBufferedWriter(directory.resolve("executor.properties"))) {
+        store(configuration, directory.resolve("executor.properties"));
+        return environment;
+    }
+
+    /** In one step: a process that was started just before may be reading the file, and would find it empty. */
+    static void store(Properties configuration, Path file) throws IOException {
+        Path whole = Files.createTempFile(file.getParent(), "configuration", null);
+        try (var out = Files.newBufferedWriter(whole)) {
             configuration.store(out, null);
         }
-        return environment;
+        Files.move(whole, file, StandardCopyOption.ATOMIC_MOVE);
     }
 
     Run execute() throws IOException {
@@ -150,15 +169,57 @@ final class ExecutorHarness implements AutoCloseable {
 
     private Run run(Command command) throws IOException {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        int alone = running.incrementAndGet();
+        Map<String, Long> before = states();
         int status;
         try (PrintStream out = new PrintStream(bytes, true, StandardCharsets.UTF_8)) {
             status = command.run(out, out);
         }
-        Run run = new Run(status, bytes.toString(StandardCharsets.UTF_8));
+        String printed = bytes.toString(StandardCharsets.UTF_8);
         synchronized (log) {
-            log.append(run.output());
+            log.append(printed);
         }
-        return run;
+        CommandOutput output = CommandOutput.of(status, printed);
+        // The outcome is the word that the command itself printed last, and a status without one has a reason.
+        assertThat(output.get("identivyr.outcome")).isEqualTo(output.text().lines().filter(l -> l.matches("execute: [A-Z_]+"))
+                .map(l -> l.substring("execute: ".length())).findFirst().orElse(null));
+        assertThat(output.get("event.reason")).as(printed).isEqualTo(switch (status) {
+            case ExecutorCommands.CONFIGURATION_ERROR -> "configuration-error";
+            case ExecutorCommands.LEDGER_UNAVAILABLE -> "store-unavailable";
+            case 1 -> output.get("event.action").equals("abandon") ? "not-in-state-unknown" : null;
+            default -> null;
+        });
+        // UNSETTLED is the one end at which the executor cannot say what became of a deletion.
+        assertThat(output.get("event.outcome")).as(printed).isEqualTo(status == 0 ? "success"
+                : "UNSETTLED".equals(output.get("identivyr.outcome")) ? "unknown" : "failure");
+        Map<String, Long> after = states();
+        if (running.getAndDecrement() == 1 && alone == 1 && before != null && after != null) {
+            Map<String, Long> moved = new TreeMap<>(after);
+            before.forEach((state, n) -> moved.merge(state, -n, Long::sum));
+            moved.values().removeIf(n -> n == 0);
+            moved.remove("claimed"); // The start of an attempt; the executor does not say it.
+            Map<String, Long> said = output.counts();
+            said.keySet().removeAll(Set.of("operations", "migrations"));
+            if (output.get("event.action").equals("execute")) {
+                assertThat(said).as("the event and the ledger: %s", printed).isEqualTo(moved);
+            }
+        }
+        return new Run(status, output.text(), output);
+    }
+
+    /** How often each state is in the ledger; null while the database cannot be asked. */
+    private Map<String, Long> states() {
+        Map<String, Long> states = new TreeMap<>();
+        try (var connection = DriverManager.getConnection(database.url() + "?connectTimeout=5&socketTimeout=5",
+                "identivyr_executor", database.password);
+                var rows = connection.createStatement().executeQuery("SELECT state, count(*) FROM executor.attempt_history GROUP BY state")) {
+            while (rows.next()) {
+                states.put(rows.getString(1).toLowerCase(Locale.ROOT).replace('_', '-'), rows.getLong(2));
+            }
+            return states;
+        } catch (SQLException e) {
+            return null;
+        }
     }
 
     /** The {@code execute} command in its own JVM. */

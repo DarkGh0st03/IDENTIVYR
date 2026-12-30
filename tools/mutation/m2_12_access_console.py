@@ -18,6 +18,7 @@ import tempfile
 
 FRONTEND = pathlib.Path(__file__).resolve().parents[2] / "frontend"
 ACCESS = "src/app/access/"
+SPECS = "**/*.spec.ts"
 COPIES = 3
 
 # name, file under src/app/access, text, replacement (first occurrence)
@@ -37,14 +38,14 @@ FAULTS = [
     ('hypothesis left out of the title','access-text.ts',"answer.conditionalOn.length > 0 ?","answer.conditionalOn.length > 9 ?"),
     ('hypothesis notice hidden','access-answer.ts',"@if (a.conditionalOn.length > 0)","@if (a.conditionalOn.length > 9)"),
     ('unknown code dropped','access-text.ts',"Object.hasOwn(CODE_TEXT, code) ? CODE_TEXT[code] : null","CODE_TEXT[code] ?? null"),
-    ('incomplete answer shown','access.page.ts',"!this.askedWho() && isEvaluation(value) ? value","!this.askedWho() ? value as AccessEvaluation"),
+    ('incomplete answer shown','access.page.ts',"this.askedList() === null && isEvaluation(value) ? value","this.askedList() === null ? value as AccessEvaluation"),
     ('missing path silent','access-answer.ts','data-testid="missing-path"',''),
     ('refusal 422 guessed','access-api.ts',"QUESTION_CODES.has(refusal.code) ? 'question' : 'other'","'question'"),
-    ('429 without wait','access-api.ts',"error.headers.get('Retry-After')","null"),
+    ('429 without wait','../identity/identity-api.ts',"error.headers.get('Retry-After')","null"),
     ('refusal code hidden','access-refusal.ts',"{{ show(r.code) }}",""),
     ('refusal without disclaimer','access-refusal.ts',"this is neither a denial nor","this is"),
-    ('body of a 403 trusted','access-refusal.ts',"['unauthenticated', 'forbidden', 'network']","['unauthenticated', 'network']"),
-    ('question in the URL','access-api.ts',"{ url, method: 'POST'","{ url: url + '?u=' + JSON.stringify(question.request), method: 'POST'"),
+    ('body of a 403 trusted','access-refusal.ts',"['unauthenticated', 'forbidden', 'network', ","['unauthenticated', 'network', "),
+    ('question in the URL','access-api.ts',"{ url: URLS[question.format], method: 'POST'","{ url: URLS[question.format] + '?u=' + JSON.stringify(question), method: 'POST'"),
     ('question logged','access.page.ts',"this.cancelled.set(false);","this.cancelled.set(false); console.debug(JSON.stringify(question));"),
     ('question stored','access.page.ts',"this.cancelled.set(false);","this.cancelled.set(false); sessionStorage.setItem('q', JSON.stringify(question));"),
     ('field autocompletes','kubernetes-question.ts','<input id="access-user" class="wide" type="text" required autocomplete="off"','<input id="access-user" class="wide" type="text" required autocomplete="on"'),
@@ -101,9 +102,9 @@ FAULTS = [
     ('type of the object fixed', 'postgresql-question.ts', 'type: this.type(), nativeId: this.object()', "type: 'pg.relation', nativeId: this.object()"),
     ('PostgreSQL source chosen among several', 'postgresql-question.ts', 'sources.length === 1 ? sources[0]', 'sources.length > 0 ? sources[0]'),
     ('directory source chosen among several', 'directory-question.ts', 'sources.length === 1 ? sources[0]', 'sources.length > 0 ? sources[0]'),
-    ('change of the PostgreSQL form unsaid', 'access.page.ts', '(ask)="ask($event)" (edited)="edited.set(true)" />\n              } @else if (d.domain === directory)', '(ask)="ask($event)" />\n              } @else if (d.domain === directory)'),
-    ('change of the directory form unsaid', 'access.page.ts', '(ask)="ask($event)" (edited)="edited.set(true)" />\n              } @else {\n', '(ask)="ask($event)" />\n              } @else {\n'),
-    ('change of the domain unsaid', 'access.page.ts', '=== name));\n    this.edited.set(true);', '=== name));'),
+    ('change of the PostgreSQL form unsaid', 'access.page.ts', '(ask)="ask($event)" (edited)="change()" />\n              } @else if (d.domain === directory)', '(ask)="ask($event)" />\n              } @else if (d.domain === directory)'),
+    ('change of the directory form unsaid', 'access.page.ts', '(ask)="ask($event)" (edited)="change()" />\n              } @else {\n', '(ask)="ask($event)" />\n              } @else {\n'),
+    ('change of the domain unsaid', 'access.page.ts', '=== name));\n    this.change();', '=== name));'),
     ('membership without its reservations', 'access-text.ts', "'The directory stores this membership, but the evidence has reservations: the reasons below say which.'", "'The directory stores this membership.'"),
     ('non-membership without its reservations', 'access-text.ts', "'The evaluated data do not contain this membership, but the evidence has reservations: the reasons below say which.'", "'The evaluated data do not contain this membership.'"),
     ('another way beside any answer', 'access-text.ts', "answer.outcome === 'DENIED' && answer.reasons.some", 'answer.reasons.some'),
@@ -117,7 +118,7 @@ FAULTS = [
 
 def tests(copy):
     # A session of its own, so that a run that never ends is stopped with its children.
-    with subprocess.Popen(["npx", "ng", "test", "--watch=false", f"--include={ACCESS}**/*.spec.ts"], cwd=copy,
+    with subprocess.Popen(["npx", "ng", "test", "--watch=false", f"--include={ACCESS}{SPECS}"], cwd=copy,
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True) as run:
         try:
             output, _ = run.communicate(timeout=180)

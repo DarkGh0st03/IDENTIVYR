@@ -1,0 +1,872 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:identivyr:row-access-evaluation:1",
+  "title": "row-access-evaluation/1",
+  "description": "What a role, logged in as itself, can do with the rows of a PostgreSQL relation (FR-046, ADR-049 §10 to §12). A refusal is another document, access-refusal/1.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "question",
+    "outcome",
+    "currency",
+    "definitive",
+    "conditionalOn",
+    "causes",
+    "layers",
+    "privileges",
+    "digests",
+    "limits"
+  ],
+  "properties": {
+    "format": {
+      "const": "row-access-evaluation/1"
+    },
+    "question": {
+      "$ref": "#/$defs/question"
+    },
+    "outcome": {
+      "enum": [
+        "CONFIRMED",
+        "DENIED",
+        "UNKNOWN"
+      ],
+      "description": "Never more than the weakest layer. There is no POTENTIAL."
+    },
+    "currency": {
+      "enum": [
+        "CONTEMPORARY",
+        "UNCERTAIN",
+        null
+      ]
+    },
+    "definitive": {
+      "type": "boolean",
+      "description": "The only field that allows using the outcome as an established fact, together with the layer."
+    },
+    "conditionalOn": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "postgresql-login, when the question supposes something about the login and the outcome is decided. On a DENIED it is there also if the login has nothing to do with it: read causes."
+    },
+    "causes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/cause"
+      },
+      "description": "Why it is DENIED. Empty for any other outcome."
+    },
+    "layers": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "privileges",
+        "rowSecurity",
+        "login"
+      ],
+      "properties": {
+        "privileges": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/result"
+            },
+            {
+              "properties": {
+                "layer": {
+                  "const": "L1"
+                },
+                "privilege": false,
+                "on": false
+              }
+            }
+          ],
+          "description": "The three privileges together."
+        },
+        "rowSecurity": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/result"
+            },
+            {
+              "properties": {
+                "layer": {
+                  "const": "L2"
+                },
+                "privilege": false,
+                "on": false
+              }
+            }
+          ],
+          "description": "What row security leaves. DENIED alone is no error of the server: where the privileges and the login are CONFIRMED, reading, changing and deleting find no row, and only an INSERT fails, unless a setting that is not observed makes the server refuse."
+        },
+        "login": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/result"
+            },
+            {
+              "properties": {
+                "layer": {
+                  "const": "L3"
+                },
+                "privilege": false,
+                "on": false
+              }
+            }
+          ],
+          "description": "Whether the role can log in to the database."
+        }
+      }
+    },
+    "privileges": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": {
+        "$ref": "#/$defs/privilege"
+      },
+      "description": "CONNECT on the database, USAGE on the schema and the privilege on the relation, in this order. One that is DENIED does not always deny layer L1: it may be held on every column, and L1 is then UNKNOWN."
+    },
+    "digests": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "question"
+      ],
+      "properties": {
+        "question": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "limits": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "What no answer covers. The first says when CONFIRMED can be wrong."
+    }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "outcome": {
+          "const": "CONFIRMED"
+        },
+        "currency": {
+          "enum": [
+            "CONTEMPORARY",
+            "UNCERTAIN"
+          ]
+        },
+        "definitive": {
+          "const": false
+        },
+        "conditionalOn": {
+          "minItems": 1
+        },
+        "causes": {
+          "maxItems": 0
+        },
+        "question": {
+          "properties": {
+            "hypotheses": {
+              "properties": {
+                "login": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "layers": {
+          "properties": {
+            "privileges": {
+              "properties": {
+                "outcome": {
+                  "const": "CONFIRMED"
+                }
+              }
+            },
+            "rowSecurity": {
+              "properties": {
+                "outcome": {
+                  "const": "CONFIRMED"
+                }
+              }
+            },
+            "login": {
+              "properties": {
+                "outcome": {
+                  "const": "CONFIRMED"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "properties": {
+        "outcome": {
+          "const": "DENIED"
+        },
+        "currency": {
+          "enum": [
+            "CONTEMPORARY",
+            "UNCERTAIN"
+          ]
+        },
+        "causes": {
+          "minItems": 1
+        },
+        "layers": {
+          "anyOf": [
+            {
+              "properties": {
+                "privileges": {
+                  "properties": {
+                    "outcome": {
+                      "const": "DENIED"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "properties": {
+                "rowSecurity": {
+                  "properties": {
+                    "outcome": {
+                      "const": "DENIED"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "properties": {
+                "login": {
+                  "properties": {
+                    "outcome": {
+                      "const": "DENIED"
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "properties": {
+        "outcome": {
+          "const": "UNKNOWN"
+        },
+        "currency": {
+          "const": null
+        },
+        "definitive": {
+          "const": false
+        },
+        "conditionalOn": {
+          "maxItems": 0
+        },
+        "causes": {
+          "maxItems": 0
+        },
+        "layers": {
+          "allOf": [
+            {
+              "properties": {
+                "privileges": {
+                  "properties": {
+                    "outcome": {
+                      "enum": [
+                        "CONFIRMED",
+                        "UNKNOWN"
+                      ]
+                    }
+                  }
+                },
+                "rowSecurity": {
+                  "properties": {
+                    "outcome": {
+                      "enum": [
+                        "CONFIRMED",
+                        "UNKNOWN"
+                      ]
+                    }
+                  }
+                },
+                "login": {
+                  "properties": {
+                    "outcome": {
+                      "enum": [
+                        "CONFIRMED",
+                        "UNKNOWN"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "anyOf": [
+                {
+                  "properties": {
+                    "privileges": {
+                      "properties": {
+                        "outcome": {
+                          "const": "UNKNOWN"
+                        }
+                      }
+                    }
+                  }
+                },
+                {
+                  "properties": {
+                    "rowSecurity": {
+                      "properties": {
+                        "outcome": {
+                          "const": "UNKNOWN"
+                        }
+                      }
+                    }
+                  }
+                },
+                {
+                  "properties": {
+                    "login": {
+                      "properties": {
+                        "outcome": {
+                          "const": "UNKNOWN"
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "question": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "format",
+        "domain",
+        "source",
+        "subject",
+        "request",
+        "hypotheses"
+      ],
+      "properties": {
+        "format": {
+          "const": "access-question/1"
+        },
+        "domain": {
+          "const": "postgresql-rows"
+        },
+        "source": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,62}$"
+        },
+        "subject": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "nativeId"
+          ],
+          "properties": {
+            "kind": {
+              "const": "role"
+            },
+            "nativeId": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "request": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "command",
+            "type",
+            "nativeId"
+          ],
+          "properties": {
+            "command": {
+              "enum": [
+                "READ_ROWS",
+                "INSERT_ROWS",
+                "UPDATE_ROWS",
+                "DELETE_ROWS"
+              ]
+            },
+            "type": {
+              "const": "pg.relation"
+            },
+            "nativeId": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "hypotheses": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "login"
+          ],
+          "properties": {
+            "login": {
+              "enum": [
+                "admitted-with-password",
+                "admitted-without-password",
+                null
+              ]
+            }
+          }
+        }
+      },
+      "description": "The question as it was understood. login null: nothing is supposed about the login."
+    },
+    "cause": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "detail"
+      ],
+      "properties": {
+        "code": {
+          "enum": [
+            "privilege-not-held",
+            "no-policy-lets-a-row-through",
+            "role-cannot-log-in",
+            "role-connection-limit-is-zero",
+            "password-expired",
+            "database-takes-no-connection",
+            "database-is-invalid",
+            "database-connection-limit-is-zero"
+          ]
+        },
+        "detail": {
+          "enum": [
+            "",
+            "CONNECT",
+            "USAGE",
+            "SELECT",
+            "INSERT",
+            "UPDATE",
+            "DELETE"
+          ]
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "layer",
+        "outcome",
+        "currency",
+        "definitive",
+        "conditionalOn",
+        "reasons",
+        "provenance",
+        "digests"
+      ],
+      "properties": {
+        "layer": {
+          "enum": [
+            "L1",
+            "L2",
+            "L3"
+          ]
+        },
+        "privilege": {
+          "enum": [
+            "CONNECT",
+            "USAGE",
+            "SELECT",
+            "INSERT",
+            "UPDATE",
+            "DELETE"
+          ]
+        },
+        "on": {
+          "$ref": "#/$defs/reference"
+        },
+        "outcome": {
+          "enum": [
+            "CONFIRMED",
+            "DENIED",
+            "UNKNOWN"
+          ]
+        },
+        "currency": {
+          "enum": [
+            "CONTEMPORARY",
+            "UNCERTAIN",
+            null
+          ]
+        },
+        "definitive": {
+          "type": "boolean"
+        },
+        "conditionalOn": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Hypotheses of the question the outcome depends on; their values are in provenance.assumptions."
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/reason"
+          },
+          "description": "Why a decided outcome is not contemporary, or why nothing was decided."
+        },
+        "path": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/step"
+          }
+        },
+        "coverage": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/coverageEntry"
+          }
+        },
+        "residualConditions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/reason"
+          },
+          "description": "UNKNOWN: what would decide, if known."
+        },
+        "provenance": {
+          "$ref": "#/$defs/provenance"
+        },
+        "digests": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "semantic",
+            "content",
+            "context"
+          ],
+          "properties": {
+            "semantic": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "content": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "context": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "path"
+          ],
+          "properties": {
+            "outcome": {
+              "const": "CONFIRMED"
+            },
+            "currency": {
+              "enum": [
+                "CONTEMPORARY",
+                "UNCERTAIN"
+              ]
+            },
+            "coverage": false,
+            "residualConditions": false
+          }
+        },
+        {
+          "required": [
+            "coverage"
+          ],
+          "properties": {
+            "outcome": {
+              "const": "DENIED"
+            },
+            "currency": {
+              "enum": [
+                "CONTEMPORARY",
+                "UNCERTAIN"
+              ]
+            },
+            "path": false,
+            "residualConditions": false
+          }
+        },
+        {
+          "required": [
+            "residualConditions"
+          ],
+          "properties": {
+            "outcome": {
+              "const": "UNKNOWN"
+            },
+            "currency": {
+              "const": null
+            },
+            "path": false,
+            "coverage": false,
+            "definitive": {
+              "const": false
+            },
+            "reasons": {
+              "minItems": 1
+            },
+            "conditionalOn": {
+              "maxItems": 0
+            }
+          }
+        }
+      ]
+    },
+    "privilege": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/result"
+        },
+        {
+          "required": [
+            "privilege",
+            "on"
+          ],
+          "properties": {
+            "layer": {
+              "const": "L1"
+            }
+          }
+        }
+      ]
+    },
+    "reason": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "detail"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+        },
+        "detail": {
+          "type": "string"
+        }
+      }
+    },
+    "reference": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source",
+        "type",
+        "nativeId"
+      ],
+      "properties": {
+        "source": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "type": "string",
+          "minLength": 1
+        },
+        "nativeId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "description": "A native reference: an OID, except for a schema that was not found or whose name is ambiguous, which is database:<database>/<schema>."
+    },
+    "step": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "name",
+        "from",
+        "to",
+        "applicability",
+        "findings",
+        "run",
+        "observation"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "DECLARATION",
+            "MEMBERSHIP",
+            "IDENTITY_SWITCH",
+            "RULE",
+            "ASSUMPTION"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "from": {
+          "$ref": "#/$defs/reference"
+        },
+        "to": {
+          "$ref": "#/$defs/reference"
+        },
+        "applicability": {
+          "enum": [
+            "CONTEMPORARY",
+            "UNCERTAIN",
+            null
+          ]
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "run": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+        },
+        "observation": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+        }
+      },
+      "description": "An observed step names its run and observation; a rule and an assumption have none."
+    },
+    "coverageEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source",
+        "partition",
+        "kind",
+        "type",
+        "latestResult",
+        "freshness"
+      ],
+      "properties": {
+        "source": {
+          "type": "string",
+          "minLength": 1
+        },
+        "partition": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "enum": [
+            "OBJECT",
+            "RELATIONSHIP"
+          ]
+        },
+        "type": {
+          "type": "string",
+          "minLength": 1
+        },
+        "latestResult": {
+          "type": "string",
+          "minLength": 1
+        },
+        "freshness": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "evaluatedAt",
+        "configurationDigest",
+        "epochs",
+        "evaluator",
+        "evaluatorVersion",
+        "domain",
+        "assumptions"
+      ],
+      "properties": {
+        "evaluatedAt": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z$"
+        },
+        "configurationDigest": {
+          "type": "string",
+          "minLength": 1
+        },
+        "epochs": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "evaluator": {
+          "type": "string",
+          "minLength": 1
+        },
+        "evaluatorVersion": {
+          "type": "string",
+          "minLength": 1
+        },
+        "domain": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "assumptions": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

@@ -36,7 +36,7 @@ import org.springframework.security.web.authentication.AuthenticationFailureHand
  *       <td>{@code Bearer realm="identivyr-admin-api", error="invalid_token"}</td></tr>
  *   <tr><td>Administrative mutation, IdP cannot confirm the session</td><td>503</td><td>none</td></tr>
  *   <tr><td>Token cannot be checked because the signing keys cannot be retrieved</td><td>503</td>
- *       <td>none</td></tr>
+ *       <td>none; {@code Retry-After}</td></tr>
  * </table>
  *
  * <p>Every rejection reason (signature, issuer, audience, expiry, {@code acr}, and so on) gives
@@ -51,6 +51,9 @@ final class AdminApiErrorResponses implements AuthenticationEntryPoint, Authenti
     static final String REALM = "identivyr-admin-api";
     /** RFC 9470 §3. */
     static final String INSUFFICIENT_USER_AUTHENTICATION = "insufficient_user_authentication";
+
+    /** Seconds, as {@code SigningKeys} limits how often the keys are read. */
+    static final String KEYS_RETRY_AFTER = "10";
 
     private static final Logger LOG = LoggerFactory.getLogger(AdminApiErrorResponses.class);
 
@@ -75,6 +78,7 @@ final class AdminApiErrorResponses implements AuthenticationEntryPoint, Authenti
             AuthenticationException exception) {
         if (exception instanceof AuthenticationServiceException) {
             LOG.warn("Admin API request not authenticated: the token signing keys could not be retrieved");
+            response.setHeader(HttpHeaders.RETRY_AFTER, KEYS_RETRY_AFTER);
             response.setStatus(HttpStatus.SERVICE_UNAVAILABLE.value());
             return;
         }

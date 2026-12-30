@@ -22,6 +22,7 @@ import io.identivyr.observation.projection.Projection.ObjectState;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
@@ -108,6 +109,37 @@ class SourceLoaderIT {
             assertThat(f.objects().stream().filter(o -> o.type().equals("k8s.role")).map(ObjectState::nativeId))
                     .containsExactlyInAnyOrderElementsOf(ids);
             assertThat(f.relationships()).hasSize(3 * ids.size()).doesNotHaveDuplicates();
+        }
+    }
+
+    @Test
+    @DisplayName("One type of a source read in part is the same as in a full read, at every page size, with others before and after it")
+    void onlyOneType() {
+        String s = ProjectionLab.key("load-part");
+        ProjectionLab lab = k8s(s).configure(s, "k8s-1", "kubernetes", "uid-a",
+                grant(NS, List.of("k8s.role", "k8s.role-binding", "k8s.service-account"), List.of("k8s.binds-role")));
+        filled(lab, s, 9, 4).publish();
+        lab.advance(Duration.ofMinutes(5));
+        Run second = filled(lab, s, 6, 4);
+        for (String id : List.of("a", "B", "b", "10", "9", "é", "system:x")) {
+            second.object(NS, "k8s.role-binding", id);
+        }
+        second.publish();
+        SourceFacts whole = facts(load(lab, WIDE, 1000, s), s);
+        for (int cap : new int[] {1, 2, 3, 7, 8, 1000}) {
+            for (String type : List.of("k8s.role", "k8s.role-binding", "k8s.service-account", "k8s.pod")) {
+                SourceFacts part = facts(new SourceLoader(lab.projection(new ProjectionProperties(null, cap, null)), WIDE)
+                        .load(List.of(), Map.of(s, type)), s);
+                assertThat(part.objects()).as("%s, cap %s", type, cap).hasSize(switch (type) {
+                    case "k8s.role" -> 4;
+                    case "k8s.role-binding" -> 7;
+                    case "k8s.service-account" -> 9;
+                    default -> 0;
+                }).containsExactlyElementsOf(whole.objects().stream().filter(o -> o.type().equals(type)).toList());
+                assertThat(part.relationships()).isEmpty();
+                assertThat(part.coverage()).isEqualTo(whole.coverage());
+                assertThat(part.state()).isEqualTo(whole.state());
+            }
         }
     }
 

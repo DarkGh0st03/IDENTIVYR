@@ -9,6 +9,7 @@ import io.identivyr.app.core.access.SourceLoader.Loaded;
 import io.identivyr.app.core.observation.ObservationIngestProperties.Grant;
 import io.identivyr.app.core.persistence.PlatformTestDatabase;
 import io.identivyr.app.core.projection.ProjectionLab.Run;
+import io.identivyr.observation.projection.CurrentStateProjection.ObjectKey;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
@@ -80,6 +81,54 @@ class ProjectionPlanIT {
             assertThat(rows.get("object_observation")).as("%s: it was 9,003,000 rows with the statistics of before", when).isBetween(2L * PAIRS, 3L * PAIRS);
             assertThat(rows.get("relationship_observation")).as(when).isBetween((long) PAIRS, 2L * PAIRS);
         });
+    }
+
+    /**
+     * The members of a group are found by going through the relationships of the source, because no index begins with the end that is
+     * named (UIR-005). So a page may go through them once to count and once to choose, and looks up the rest only for the rows it shows.
+     */
+    @Test
+    @DisplayName("A page of the members of a group goes through the source twice and no more, whatever the statistics")
+    void members() throws Exception {
+        ProjectionLab lab = new ProjectionLab(db);
+        int page = 50;
+        members(lab, "group-first", PAIRS);
+        Map<String, Map<String, Long>> read = new LinkedHashMap<>();
+        read.put("no statistics", page(lab, "group-first", page));
+        db.superuser("ANALYZE");
+        members(lab, "group-second", PAIRS);
+        read.put("statistics of before", page(lab, "group-second", page));
+        db.superuser("ANALYZE");
+        read.put("statistics", page(lab, "group-second", page));
+        long all = Long.parseLong(db.superuser("SELECT count(*) FROM identivyr.source_relationship").strip());
+        read.forEach((when, rows) -> {
+            assertThat(rows.get("source_relationship")).as(when).isBetween((long) page, 2 * all + 2L * page);
+            assertThat(rows.get("relationship_observation")).as(when).isBetween((long) page, 2L * page);
+            assertThat(rows.get("object_observation")).as(when).isBetween((long) page, 2L * page + 4);
+        });
+    }
+
+    private static void members(ProjectionLab lab, String source, int members) {
+        lab.configure(source, source + "-1", "active-directory", "domain-" + source, grant("subtree:dc=lab", List.of("ad.group", "ad.user"), List.of("ad.member-of")));
+        Run run = lab.run(source).object("subtree:dc=lab", "ad.group", "g");
+        for (int i = 0; i < members; i++) {
+            run.object("subtree:dc=lab", "ad.user", "u" + i).relationship("subtree:dc=lab", "ad.member-of", "ad.user", "u" + i, "ad.group", "g");
+        }
+        assertThat(run.publish()).isEqualTo("PUBLISHED");
+    }
+
+    /** The rows read from each table by one page of the members, with everything the route asks for. */
+    private static Map<String, Long> page(ProjectionLab lab, String source, int limit) throws InterruptedException {
+        Map<String, Long> before = counters(db);
+        ObjectKey group = new ObjectKey("ad.group", "g");
+        lab.projection().readNeighbours(lab.now, session -> {
+            assertThat(session.object(source, group)).isPresent();
+            assertThat(session.neighbourCounts(source, group)).hasSize(1);
+            return assertThat(session.neighbours(source, group, NeighbourSession.Filter.ALL, Optional.empty(), limit)).hasSize(limit);
+        });
+        Map<String, Long> after = counters(db);
+        after.replaceAll((t, n) -> n - before.get(t));
+        return after;
     }
 
     /**
@@ -206,15 +255,15 @@ class ProjectionPlanIT {
 
     /** The rows read from each table by one scan of the whole source. */
     private static Map<String, Long> scan(ProjectionLab lab, String source) throws InterruptedException {
-        Map<String, Long> before = counters();
+        Map<String, Long> before = counters(db);
         assertThat(load(lab, source).sources().get(source).objects()).hasSize(2 * PAIRS);
-        Map<String, Long> after = counters();
+        Map<String, Long> after = counters(db);
         after.replaceAll((t, n) -> n - before.get(t));
         return after;
     }
 
     /** PostgreSQL counts what a connection read when the connection ends, a moment later: waits until nothing changes any more. */
-    private static Map<String, Long> counters() throws InterruptedException {
+    static Map<String, Long> counters(PlatformTestDatabase db) throws InterruptedException {
         Map<String, Long> last = Map.of();
         for (int same = 0; same < 3;) {
             Thread.sleep(200);

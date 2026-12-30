@@ -96,6 +96,8 @@ class KeycloakAdminAuthenticationIT {
             // The rest of the realm file, not used by the core (ADR-052).
             .withEnv("IDV_INITIAL_APPROVER_PASSWORD", KeycloakBrowserLogin.randomToken(24))
             .withEnv("IDV_APPROVAL_CLIENT_SECRET", KeycloakBrowserLogin.randomToken(24))
+            .withEnv("IDV_INITIAL_AUDITOR_PASSWORD", KeycloakBrowserLogin.randomToken(24))
+            .withEnv("IDV_EVENTS_CLIENT_SECRET", KeycloakBrowserLogin.randomToken(24))
             .withCopyFileToContainer(
                     MountableFile.forHostPath(REPOSITORY.resolve("infra/admin-plane/keycloak/import/identivyr-admin-realm.json")),
                     "/opt/keycloak/data/import/identivyr-admin-realm.json")
@@ -112,6 +114,7 @@ class KeycloakAdminAuthenticationIT {
     private static TestUser adminForDisable;
     private static TestUser adminForRoleRemoval;
     private static TestUser adminForStepUp;
+    private static final Map<String, TestUser> BY_ROLE = new java.util.TreeMap<>();
     private static TestUser adminRevokedByLogout;
     private static TestUser adminRevokedByDisable;
     private static TestUser adminRevokedByRoleRemoval;
@@ -262,7 +265,7 @@ class KeycloakAdminAuthenticationIT {
         assertThat(claims.get("acr").asString()).isEqualTo("mfa");
         var session = callSession(token);
         assertThat(session.statusCode()).isEqualTo(200);
-        assertThat(session.body()).contains("\"username\":\"idv-admin\"").contains("\"roles\":[\"platform-admin\"]");
+        assertThat(session.body()).contains("\"username\":\"idv-admin\"").contains("\"roles\":[\"platform-operator\"]");
 
         JsonNode user = adminGet("/realms/" + REALM + "/users?exact=true&username=idv-admin").get(0);
         assertThat(user.get("requiredActions").size()).isZero();
@@ -466,10 +469,42 @@ class KeycloakAdminAuthenticationIT {
             var refused = postAdmin(path, access);
             if (entry.getKey().equals("role removal")) {
                 assertRejected(refused, 403, INSUFFICIENT_SCOPE);
+                assertThat(lastDenialReason(access)).isEqualTo("none");
             } else {
                 assertRejected(refused, 401, INVALID_TOKEN);
             }
         }
+    }
+
+    @Test
+    @Order(82)
+    @DisplayName("SR-005, SR-006: the three roles of the realm, with their real tokens; an operator who becomes an auditor stops acting at once, and the ledger says why")
+    void theThreeRolesOfTheRealm() throws Exception {
+        String abandon = "/api/v1/admin/observation-runs/" + java.util.UUID.randomUUID() + "/abandonment";
+        String ledger = "/api/v1/admin/audit-events";
+        String sources = "/api/v1/admin/projection/sources";
+        Map<String, List<Integer>> expected = Map.of(
+                "platform-viewer", List.of(200, 200, 403, 403),
+                "platform-operator", List.of(200, 200, 403, 404), // the run does not exist: the request got through
+                "platform-auditor", List.of(200, 403, 200, 403));
+        for (var e : BY_ROLE.entrySet()) {
+            String access = mfaTokens(e.getValue()).get("access_token").asString();
+            assertThat(callSession(access).body()).contains("\"roles\":[\"" + e.getKey() + "\"]");
+            assertThat(List.of(callSession(access).statusCode(), send(sources, access).statusCode(), send(ledger, access).statusCode(),
+                    postAdmin(abandon, access).statusCode())).as(e.getKey()).isEqualTo(expected.get(e.getKey()));
+            if (e.getKey().equals("platform-operator")) {
+                clientRole("POST", e.getValue(), "identivyr-core-api", "platform-auditor");
+                assertRejected(postAdmin(abandon, access), 403, INSUFFICIENT_SCOPE);
+                assertThat(lastDenialReason(access)).as("the ledger says why, for the token issued earlier too").isEqualTo("roles-not-separated");
+                assertThat(send(ledger, access).statusCode()).as("the token issued earlier does not read the ledger").isEqualTo(403);
+            }
+        }
+    }
+
+    /** The reason of the last refusal that the ledger holds for the person of this token. */
+    private static String lastDenialReason(String token) throws Exception {
+        return PlatformTestDatabase.shared().superuser("SELECT coalesce(payload::json ->> 'reason', 'none') FROM identivyr.ledger_event"
+                + " WHERE event_type = 'admin.access.denied' AND actor_id = '" + claims(token).get("sub").asString() + "' ORDER BY sequence DESC LIMIT 1");
     }
 
     private HttpResponse<String> postAdmin(String path, String token) throws IOException, InterruptedException {
@@ -561,19 +596,23 @@ class KeycloakAdminAuthenticationIT {
         adminRevokedByRoleRemoval = user("it-admin-revoked-role", true);
 
         ArrayNode users = JSON.createArrayNode();
-        users.add(userJson(admin, true));
-        users.add(userJson(adminForOtherClient, true));
-        users.add(userJson(viewer, false));
-        users.add(userJson(adminWithoutOtp, true));
-        users.add(userJson(adminWrongOtp, true));
-        users.add(userJson(adminForLogging, true));
-        users.add(userJson(adminForLogout, true));
-        users.add(userJson(adminForDisable, true));
-        users.add(userJson(adminForRoleRemoval, true));
-        users.add(userJson(adminForStepUp, true));
-        users.add(userJson(adminRevokedByLogout, true));
-        users.add(userJson(adminRevokedByDisable, true));
-        users.add(userJson(adminRevokedByRoleRemoval, true));
+        users.add(userJson(admin, "platform-admin"));
+        for (String role : List.of("platform-viewer", "platform-operator", "platform-auditor")) {
+            BY_ROLE.put(role, user("it-" + role, true));
+            users.add(userJson(BY_ROLE.get(role), role));
+        }
+        users.add(userJson(adminForOtherClient, "platform-admin"));
+        users.add(userJson(viewer));
+        users.add(userJson(adminWithoutOtp, "platform-admin"));
+        users.add(userJson(adminWrongOtp, "platform-admin"));
+        users.add(userJson(adminForLogging, "platform-admin"));
+        users.add(userJson(adminForLogout, "platform-admin"));
+        users.add(userJson(adminForDisable, "platform-admin"));
+        users.add(userJson(adminForRoleRemoval, "platform-admin"));
+        users.add(userJson(adminForStepUp, "platform-admin"));
+        users.add(userJson(adminRevokedByLogout, "platform-admin"));
+        users.add(userJson(adminRevokedByDisable, "platform-admin"));
+        users.add(userJson(adminRevokedByRoleRemoval, "platform-admin"));
 
         ObjectNode noAudienceClient = JSON.createObjectNode()
                 .put("clientId", NO_AUDIENCE_CLIENT)
@@ -610,7 +649,7 @@ class KeycloakAdminAuthenticationIT {
         return new TestUser(username, password, otpSecret);
     }
 
-    private static ObjectNode userJson(TestUser user, boolean platformAdmin) {
+    private static ObjectNode userJson(TestUser user, String... coreRoles) {
         ObjectNode node = JSON.createObjectNode()
                 .put("username", user.username())
                 .put("enabled", true)
@@ -627,9 +666,8 @@ class KeycloakAdminAuthenticationIT {
                     .put("secretData", JSON.createObjectNode().put("value", user.otpSecret()).toString())
                     .put("credentialData", "{\"subType\":\"totp\",\"digits\":6,\"counter\":0,\"period\":30,\"algorithm\":\"HmacSHA1\"}");
         }
-        if (platformAdmin) {
-            node.putObject("clientRoles").putArray("identivyr-core-api").add("platform-admin");
-        }
+        var roles = node.putObject("clientRoles").putArray("identivyr-core-api");
+        List.of(coreRoles).forEach(roles::add);
         return node;
     }
 
@@ -676,16 +714,20 @@ class KeycloakAdminAuthenticationIT {
     }
 
     private static void removeClientRole(TestUser user, String clientId, String role) throws Exception {
+        clientRole("DELETE", user, clientId, role);
+    }
+
+    private static void clientRole(String method, TestUser user, String clientId, String role) throws Exception {
         String client = adminGet("/realms/" + REALM + "/clients?clientId=" + clientId).get(0).get("id").asString();
         JsonNode roleRepresentation = adminGet("/realms/" + REALM + "/clients/" + client + "/roles/" + role);
         String path = adminApi() + "/realms/" + REALM + "/users/" + userId(user) + "/role-mappings/clients/" + client;
         var response = HTTP.send(HttpRequest.newBuilder(URI.create(path))
                 .header("Authorization", "Bearer " + masterAdminToken())
                 .header("Content-Type", "application/json")
-                .method("DELETE", HttpRequest.BodyPublishers.ofString("[" + roleRepresentation + "]")).build(),
+                .method(method, HttpRequest.BodyPublishers.ofString("[" + roleRepresentation + "]")).build(),
                 HttpResponse.BodyHandlers.ofString());
         if (response.statusCode() != 204) {
-            throw new IllegalStateException("role removal failed: " + response.statusCode());
+            throw new IllegalStateException("role change failed: " + response.statusCode());
         }
     }
 

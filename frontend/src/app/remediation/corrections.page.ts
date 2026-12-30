@@ -28,7 +28,7 @@ export const CORRECTIONS_ERRORS: Partial<Record<ApiProblem, string>> = {
     @if (page.error()) {
       <idv-api-error [error]="page.error()" [details]="errors" [titles]="titles" (retry)="again()" />
     } @else if (list(); as corrections) {
-      <p><button type="button" data-testid="read-again" (click)="page.retry()">Read again</button></p>
+      <p><button type="button" data-testid="read-again" (click)="again()">Read again</button></p>
       @if (corrections.length === 0) {
         <p data-testid="empty">No correction was proposed. This says nothing about the findings.</p>
       } @else {
@@ -101,7 +101,7 @@ export class CorrectionsPage {
   protected readonly show = visible;
   protected readonly stand = standing;
 
-  /** The button goes away with the failure: the focus must not go with it. */
+  /** A retry goes away with the failure, and "Read again" with the answer if the new reading fails: the focus must not go with them. */
   protected again(): void {
     this.heading().nativeElement.focus();
     this.page.retry();

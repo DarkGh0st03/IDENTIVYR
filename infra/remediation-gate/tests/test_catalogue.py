@@ -17,7 +17,7 @@ from gate.run import CASES, SCENARIOS  # noqa: E402
 
 HERE = Path(__file__).resolve().parents[1]
 # What verification.sh runs on the product: "-b" is a variant, C05 is not a case.
-VERIFICATION = ({c for c in verification.ALL if "-" not in c} - {"C05"}) | {"C01", "C02", "C03", "C04", "C06", "L01", "L02", "L03", "L04"}
+VERIFICATION = ({c for c in verification.ALL if "-" not in c} - {"C05"}) | {"C01", "C02", "C03", "C04", "C06", "C07", "C08", "C09", "C10", "C11", "C13", "L01", "L02", "L03", "L04", "L05", "L06", "L07", "S03"}
 REPORT = HERE.parents[1] / "docs" / "security" / "remediation-tests.md"
 
 
@@ -60,7 +60,7 @@ class Catalogue(unittest.TestCase):
 
     def test_every_case_of_the_verification_has_a_fault(self):
         seen = {c for _, cases, _ in verification_faults.ALL.values() for c in cases}
-        self.assertEqual({c for c in VERIFICATION if c[0] in "VE"} | {"C06"}, seen)
+        self.assertEqual({c for c in VERIFICATION if c[0] in "VE"} | {"C06", "C11", "C13", "L07"}, seen)
 
     def test_every_security_test_of_the_mandate_has_a_case(self):
         named = {st for c in CASES.values() for st in c["st"]}

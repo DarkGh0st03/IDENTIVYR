@@ -171,7 +171,7 @@ class AdminApiTokenValidationIT {
         return Stream.of(
                 Arguments.of("no roles", ISSUER.token(c -> c.claim("resource_access", null))),
                 Arguments.of("unknown client role", ISSUER.token(c -> c.claim("resource_access",
-                        Map.of(LocalIssuer.AUDIENCE, Map.of("roles", List.of("platform-auditor")))))),
+                        Map.of(LocalIssuer.AUDIENCE, Map.of("roles", List.of("platform-owner")))))),
                 Arguments.of("admin role of another client", ISSUER.token(c -> c.claim("resource_access",
                         Map.of("account", Map.of("roles", List.of("platform-admin")))))),
                 Arguments.of("admin as realm role", ISSUER.token(c -> c.claim("resource_access", null)
@@ -184,7 +184,7 @@ class AdminApiTokenValidationIT {
 
     @ParameterizedTest(name = "{0}")
     @MethodSource("tokensWithoutAdminRole")
-    @DisplayName("SR-004: valid token without the platform-admin client role is forbidden (403)")
+    @DisplayName("SR-004: valid token without a client role of the core is forbidden (403)")
     void insufficientPrivilegesAreForbidden(String description, String token) throws Exception {
         assertRejected(get(SESSION, bearer(token)), 403, INSUFFICIENT_SCOPE);
         assertRejected(get(VERIFICATION, bearer(token)), 403, INSUFFICIENT_SCOPE);

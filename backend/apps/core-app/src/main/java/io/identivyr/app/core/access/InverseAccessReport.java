@@ -27,15 +27,16 @@ import io.identivyr.access.postgresql.PostgresqlSubjects;
 import io.identivyr.app.core.access.SourceLoader.Loaded;
 import io.identivyr.app.core.access.SourceLoader.Refused;
 import io.identivyr.app.core.access.SourceLoader.SourceFacts;
+import io.identivyr.app.core.command.ReportOutput;
 import io.identivyr.app.core.observation.ConnectorAuthorization;
 import io.identivyr.app.core.observation.ObservationIngestProperties;
 import io.identivyr.app.core.persistence.CommandDataSource;
 import io.identivyr.app.core.projection.JdbcCurrentStateProjection;
 import io.identivyr.app.core.projection.ProjectionProperties;
 import io.identivyr.observation.projection.Projection.EvaluationContext;
+import io.identivyr.platform.security.commands.CommandEvent;
+import io.identivyr.platform.security.commands.CommandEvent.WhenStopped;
 import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.time.Clock;
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -102,6 +103,10 @@ public final class InverseAccessReport {
     }
 
     static int run(String[] args) {
+        return CommandEvent.record(InverseAccessReport.class, "identivyr-core", "inverse-access-report", WhenStopped.SAY_SO, System.err, event -> run(args, event));
+    }
+
+    private static int run(String[] args, CommandEvent event) {
         try (ConfigurableApplicationContext context = new SpringApplicationBuilder(ReportConfiguration.class)
                 .web(WebApplicationType.NONE)
                 .properties("spring.main.banner-mode=off", "logging.level.root=WARN")
@@ -111,17 +116,15 @@ public final class InverseAccessReport {
                     env.getRequiredProperty(PREFIX + "action"), env.getRequiredProperty(PREFIX + "resource-type"),
                     env.getRequiredProperty(PREFIX + "resource-id")), InverseEvaluator.MAX_CANDIDATES, InverseEvaluator.MAX_WORK);
             byte[] json = JsonMapper.builder().build().writeValueAsBytes(report);
-            String target = System.getenv("IDENTIVYR_INVERSE_ACCESS_REPORT");
-            if (target == null || target.isBlank()) {
-                System.out.write(json);
-                System.out.write('\n');
-                System.out.flush();
-            } else {
-                Files.write(Path.of(target), json);
+            ReportOutput.write(json, System.getenv("IDENTIVYR_INVERSE_ACCESS_REPORT"));
+            if (report.containsKey("refused")) {
+                event.reason("refused");
+                return 3;
             }
-            return report.containsKey("refused") ? 3 : 0;
+            return 0;
         } catch (IOException | RuntimeException e) {
             System.err.println("inverse-access-report failed: " + e.getClass().getSimpleName());
+            event.failed(e).reason("command-failed");
             return 1;
         }
     }
@@ -135,7 +138,7 @@ public final class InverseAccessReport {
         out.put("action", question.action());
         out.put("resource", Map.of("type", question.resourceType(), "id", question.resourceId()));
         out.put("limits", LIMITS);
-        return switch (loader.load(List.of(question.source()))) {
+        return switch (loader.loadOnly(List.of(question.source()), KubernetesDomain::reads)) {
             case Refused r -> refused(out, r.reason().name().toLowerCase(Locale.ROOT).replace('_', '-'));
             case Loaded loaded -> answer(out, loaded.context(), loaded.sources().get(question.source()), question, maxCandidates, maxWork);
         };
@@ -147,14 +150,14 @@ public final class InverseAccessReport {
             case "active-directory" -> s.state().configuredBoundary().isEmpty() ? refused(out, "no-configured-subtree")
                     : ask(out, context, q, DirectoryMembershipEvaluator.of(s.state()), DirectoryMembershipEvaluator.NAME + "/"
                             + DirectoryMembershipEvaluator.VERSION, DirectoryMembershipEvaluator.DOMAIN, new DirectorySubjects(s.state(), context),
-                            new DirectoryFacts(s.state(), s.objects(), s.relationships(), s.coverage()),
+                            DirectoryDomain.facts(s),
                             new EntityRef(source, "ad.user", "00000000-0000-0000-0000-000000000000"), maxCandidates, maxWork);
             case "kubernetes" -> ask(out, context, q, new KubernetesRbacEvaluator(), KubernetesRbacEvaluator.NAME + "/" + KubernetesRbacEvaluator.VERSION,
                     KubernetesRbacEvaluator.DOMAIN, new KubernetesSubjects(s.state(), context),
-                    new KubernetesFacts(s.state(), s.objects(), s.relationships(), s.coverage()), new EntityRef(source, "k8s.user", "anybody"), maxCandidates, maxWork);
+                    KubernetesDomain.facts(s), new EntityRef(source, "k8s.user", "anybody"), maxCandidates, maxWork);
             case "postgresql" -> ask(out, context, q, new PostgresqlEvaluator(), PostgresqlEvaluator.NAME + "/" + PostgresqlEvaluator.VERSION,
                     PostgresqlEvaluator.DOMAIN, new PostgresqlSubjects(s.state(), context),
-                    new PostgresqlFacts(s.state(), s.objects(), s.relationships(), s.coverage()), PostgresqlRequest.everybody(source), maxCandidates, maxWork);
+                    PostgresqlDomain.facts(s), PostgresqlRequest.everybody(source), maxCandidates, maxWork);
             default -> refused(out, "no-evaluator-for-this-source");
         };
     }

@@ -3,6 +3,8 @@ package io.identivyr.app.core.console;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import io.identivyr.app.core.persistence.PlatformTestDatabase;
+import io.identivyr.testsupport.TestServicePki;
+import io.identivyr.testsupport.api.ShowsApi;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -18,6 +20,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
+@ShowsApi("GET /api/v1/sign-in")
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class ConsoleIT {
 
@@ -36,6 +39,7 @@ class ConsoleIT {
         Files.writeString(directory.resolve("index.html"), PAGE);
         Files.writeString(directory.resolve("main-ABCDEFGH.js"), "main()");
         registry.add("identivyr.console.directory", directory::toString);
+        registry.add("identivyr.identity-provider.ca-file", TestServicePki.create(Files.createTempDirectory("identivyr-console-pki")).caCertificate()::toString);
         registry.add("identivyr.security.admin-oidc.issuer-uri", () -> "https://keycloak.example:8443/realms/identivyr-admin");
     }
 
@@ -63,6 +67,24 @@ class ConsoleIT {
             assertThat(page.headers().firstValue("Cross-Origin-Resource-Policy")).hasValue("same-origin");
             assertThat(page.headers().firstValue("Permissions-Policy")).isPresent();
             assertThat(page.headers().firstValue("Set-Cookie")).isEmpty();
+        }
+    }
+
+    @Test
+    @DisplayName("The console asks where to sign in: an answer that is never stored, and the place its page may connect to")
+    void signIn() throws Exception {
+        HttpResponse<String> answer = send("GET", "/api/v1/sign-in", "application/json");
+        assertThat(answer.statusCode()).isEqualTo(200);
+        assertThat(answer.body()).isEqualTo("{\"issuer\":\"https://keycloak.example:8443/realms/identivyr-admin\"}");
+        assertThat(answer.headers().allValues("Cache-Control")).containsExactly("no-store");
+        assertThat(send("GET", "/", BROWSER).headers().firstValue("Content-Security-Policy").orElseThrow())
+                .contains("connect-src 'self' https://keycloak.example:8443;");
+        assertThat(send("GET", "/api/v1/sign-in", "text/csv").body()).isEqualTo(answer.body());
+        for (String method : new String[] {"POST", "PUT", "DELETE", "OPTIONS"}) {
+            assertThat(send(method, "/api/v1/sign-in", "*/*").statusCode()).as(method).isEqualTo(401);
+        }
+        for (String path : new String[] {"/api/v1/sign-in/", "/api/v1/sign-in/x"}) {
+            assertThat(send("GET", path, "*/*").statusCode()).as(path).isIn(400, 401);
         }
     }
 

@@ -36,6 +36,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -45,6 +46,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import javax.sql.DataSource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -79,8 +81,8 @@ import tools.jackson.databind.json.JsonMapper;
  * and the answer is "not yet" (ADR-047 §4).
  *
  * <p>Queries are keyed by run and bounded by the run's size limits; there are no unbounded scans. The
- * statements of a publication write at most {@link #PUBLICATION_SLICE} rows each, in one transaction (R-1).
- * What a statement reads is not bounded by it: it still grows with the run or with the source.
+ * statements of a publication write at most {@link #PUBLICATION_SLICE} rows each, in one transaction (R-1), and
+ * those that publish observations read no more of them than that. The search for what was not observed grows with the source.
  */
 public final class JdbcObservationStore {
 
@@ -240,11 +242,11 @@ public final class JdbcObservationStore {
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
     /**
-     * How many observations one publication statement writes at most (R-1). A publication is split into
-     * statements over whole delivered batches ({@link ObservationBatch#MAX_ITEMS} observations at most), all
-     * in the completion's single transaction, so that the rows one statement writes
-     * do not grow with the run. It does not bound the rows a statement has to search, so it is no guarantee
-     * against the runtime role's {@code statement_timeout} at any size. A bound of the implementation, not a policy.
+     * How many observations one publication statement reads and writes at most (R-1), as many as a delivered batch
+     * holds. A publication is split into statements over consecutive keys, all in the completion's single transaction,
+     * so that the work of a statement does not grow with the run, nor with the runs stored before it. The absence of
+     * what was not observed is searched in all the source ({@link #markAbsent}), so this is no guarantee against the
+     * runtime role's {@code statement_timeout} at any size. A bound of the implementation, not a policy.
      */
     static final int PUBLICATION_SLICE = ObservationBatch.MAX_ITEMS;
 
@@ -1083,55 +1085,48 @@ public final class JdbcObservationStore {
         }
     }
 
-    /** Consecutive delivered batches ({@code first} to {@code last}, inclusive) one publication statement reads. */
-    record Slice(int first, int last) {
-    }
+    /** The columns of the unique constraint on the observations of a run, in the order of its index. */
+    private static final List<String> OBJECT_KEY = List.of("run_id", "source_system", "object_type", "native_id");
+    private static final List<String> RELATIONSHIP_KEY = List.of("run_id", "source_system", "relationship_type", "from_type",
+            "from_native_id", "to_type", "to_native_id");
 
     /**
-     * Splits batches 0, 1, 2... into consecutive slices of at most {@code max} observations of one kind.
-     * {@code counts} holds how many of them each batch has. A batch is never divided, so a single batch
-     * larger than {@code max} is a slice of its own; batches without any are not read at all.
+     * The next observations of a run after a key, in key order, at most {@code size}. The parameters are the parts of
+     * the key, the run first (empty strings for the first slice: no other part is ever empty), and the run again.
+     *
+     * <p>The run is compared inside with the rest of the key, and for equality only outside, on purpose. So the one index
+     * that has the order asked for is that of the unique constraint, and at most {@code size} entries of it are read,
+     * whatever else is stored. With the equality inside, PostgreSQL may take the index by object instead and read the
+     * same objects in every run ever stored. The size is written in the text, so that a generic plan knows it too.
      */
-    static List<Slice> slices(int[] counts, int max) {
-        List<Slice> slices = new ArrayList<>();
-        int first = -1;
-        int last = -1;
-        long held = 0;
-        for (int sequence = 0; sequence < counts.length; sequence++) {
-            if (counts[sequence] == 0) {
-                continue;
-            }
-            if (first >= 0 && held + counts[sequence] > max) {
-                slices.add(new Slice(first, last));
-                first = -1;
-                held = 0;
-            }
-            if (first < 0) {
-                first = sequence;
-            }
-            last = sequence;
-            held += counts[sequence];
-        }
-        if (first >= 0) {
-            slices.add(new Slice(first, last));
-        }
-        return slices;
+    private static String slice(String table, List<String> key, String columns, int size) {
+        String names = String.join(", ", key);
+        return "WITH slice AS MATERIALIZED (SELECT * FROM (SELECT " + columns + " FROM " + table + " WHERE (" + names + ") > ("
+                + String.join(", ", Collections.nCopies(key.size(), "?")) + ") ORDER BY " + names + " LIMIT " + size
+                + ") following WHERE run_id = ?)";
     }
 
-    /** How many objects ({@code [0]}) and relationships ({@code [1]}) each delivered batch of the run has. */
-    private static int[][] batchCounts(Connection c, UUID run, int batches) throws SQLException {
-        int[][] counts = new int[2][batches];
-        try (PreparedStatement select = c.prepareStatement(
-                "SELECT sequence, object_count, relationship_count FROM observation_batch WHERE run_id = ?")) {
-            select.setObject(1, run);
-            try (ResultSet row = select.executeQuery()) {
-                while (row.next()) {
-                    counts[0][row.getInt(1)] = row.getInt(2);
-                    counts[1][row.getInt(1)] = row.getInt(3);
-                }
-            }
+    /** What an upsert of one slice answers: how many rows are new, how many were written, and the last key it read. */
+    private static String upserted(List<String> key) {
+        List<String> parts = key.subList(1, key.size());
+        return " SELECT (SELECT count(*) FROM upserted WHERE inserted), (SELECT count(*) FROM upserted), " + String.join(", ", parts)
+                + " FROM slice ORDER BY " + String.join(" DESC, ", parts) + " DESC LIMIT 1";
+    }
+
+    /** Before every key of a run. */
+    private static List<String> first(List<String> key) {
+        return Collections.nCopies(key.size() - 1, "");
+    }
+
+    /** Binds the run and the key after which the slice begins; returns the number of the next parameter. */
+    private static int bind(PreparedStatement statement, UUID run, List<String> after) throws SQLException {
+        int i = 1;
+        statement.setObject(i++, run);
+        for (String part : after) {
+            statement.setString(i++, part);
         }
-        return counts;
+        statement.setObject(i++, run);
+        return i;
     }
 
     /**
@@ -1145,76 +1140,75 @@ public final class JdbcObservationStore {
      * (equal digest) and the same source identity are marked. Nothing is deleted, and a negative
      * observation is never proof of deletion.
      *
-     * <p>The statements that write items handle at most {@code slice} of them (R-1). The
-     * result is that of one statement: a run observes an object or relationship once (unique per run), so no
-     * two slices touch the same row, and absence is assessed only after every slice. There is no
+     * <p>The statements that write items handle at most {@code slice} of them (R-1), in the order of their
+     * keys. The result is that of one statement: a run observes an object or relationship once (unique per run),
+     * so no two slices touch the same row, and absence is assessed only after every slice. There is no
      * intermediate commit: a failure in any slice rolls the whole completion back, and nothing is visible
-     * before the commit. What was written is counted against what the run announced: a delivered batch that no
-     * slice covered would otherwise be lost without a sign.
+     * before the commit. What was written is counted against what the run announced: an observation that no
+     * slice covered would otherwise be lost without a sign. More rows than announced end the loop at once.
      */
     private static Publication publish(Connection c, RunCompletion completion, OpenRun run, Instant now, int slice)
             throws SQLException {
         UUID runId = completion.run().value();
-        int[][] counts = batchCounts(c, runId, completion.batchCount());
         long newObjects = 0;
         long publishedObjects = 0;
         long versions = 0;
-        try (PreparedStatement objects = c.prepareStatement("WITH upserted AS ("
-                + " INSERT INTO source_object AS so (source_system, object_type, native_id, first_run_id, first_observed_at,"
-                + "   last_run_id, last_observed_at, presence, presence_run_id, current_version, partition)"
+        try (PreparedStatement objects = c.prepareStatement(slice("object_observation", OBJECT_KEY,
+                "run_id, source_system, object_type, native_id, observed_at, partition", slice)
+                + ", upserted AS (INSERT INTO source_object AS so (source_system, object_type, native_id, first_run_id,"
+                + "   first_observed_at, last_run_id, last_observed_at, presence, presence_run_id, current_version, partition)"
                 + " SELECT o.source_system, o.object_type, o.native_id, o.run_id, o.observed_at, o.run_id, o.observed_at,"
-                + "   'OBSERVED', o.run_id, 0, o.partition FROM object_observation o"
-                + "   WHERE o.run_id = ? AND o.sequence BETWEEN ? AND ?"
+                + "   'OBSERVED', o.run_id, 0, o.partition FROM slice o"
                 + " ON CONFLICT (source_system, object_type, native_id) DO UPDATE SET last_run_id = EXCLUDED.last_run_id,"
                 + "   last_observed_at = EXCLUDED.last_observed_at, presence = 'OBSERVED', presence_run_id = EXCLUDED.presence_run_id,"
                 + "   partition = EXCLUDED.partition"
-                + " RETURNING (xmax = 0) AS inserted)"
-                + " SELECT count(*) FILTER (WHERE inserted), count(*) FROM upserted");
-                PreparedStatement insertVersions = c.prepareStatement("INSERT INTO source_object_version (object_id, version, "
-                + "facts, facts_digest, run_id, observation_id, observed_at, recorded_at)"
+                + " RETURNING (xmax = 0) AS inserted)" + upserted(OBJECT_KEY));
+                // The new version and the number of the current one in one statement: only what changed is touched again.
+                PreparedStatement changes = c.prepareStatement(slice("object_observation", OBJECT_KEY,
+                "run_id, source_system, object_type, native_id, facts, facts_digest, observation_id, observed_at", slice)
+                + ", added AS (INSERT INTO source_object_version (object_id, version, facts, facts_digest, run_id, observation_id,"
+                + "   observed_at, recorded_at)"
                 + " SELECT so.object_id, so.current_version + 1, o.facts, o.facts_digest, o.run_id, o.observation_id,"
-                + "   o.observed_at, ? FROM object_observation o"
+                + "   o.observed_at, ? FROM slice o"
                 + " JOIN source_object so ON so.source_system = o.source_system AND so.object_type = o.object_type"
                 + "   AND so.native_id = o.native_id"
                 + " LEFT JOIN source_object_version v ON v.object_id = so.object_id AND v.version = so.current_version"
-                + " WHERE o.run_id = ? AND o.sequence BETWEEN ? AND ?"
-                + "   AND (v.object_id IS NULL OR v.facts_digest <> o.facts_digest)");
-                PreparedStatement advance = c.prepareStatement("UPDATE source_object so SET current_version = v.version"
-                + " FROM object_observation o, source_object_version v"
-                + " WHERE o.run_id = ? AND o.sequence BETWEEN ? AND ?"
-                + "   AND so.source_system = o.source_system AND so.object_type = o.object_type AND so.native_id = o.native_id"
-                + "   AND v.object_id = so.object_id AND v.run_id = o.run_id AND v.version = so.current_version + 1")) {
-            for (Slice part : slices(counts[0], slice)) {
-                bind(objects, 1, runId, part);
-                long[] written = pair(objects);
-                newObjects += written[0];
-                publishedObjects += written[1];
-                insertVersions.setObject(1, utc(now));
-                bind(insertVersions, 2, runId, part);
-                versions += insertVersions.executeUpdate();
-                bind(advance, 1, runId, part);
-                advance.executeUpdate();
+                + " WHERE v.object_id IS NULL OR v.facts_digest <> o.facts_digest"
+                + " RETURNING object_id, version)"
+                + " UPDATE source_object so SET current_version = added.version FROM added WHERE so.object_id = added.object_id")) {
+            List<String> after = first(OBJECT_KEY);
+            while (after != null) {
+                bind(objects, runId, after);
+                Upserted written = upsert(objects, after.size());
+                newObjects += written.inserted();
+                publishedObjects += written.rows();
+                if (written.rows() > 0) {
+                    changes.setObject(bind(changes, runId, after), utc(now));
+                    versions += changes.executeUpdate();
+                }
+                after = written.rows() == slice && publishedObjects <= completion.objectCount() ? written.last() : null;
             }
         }
         long newRelationships = 0;
         long publishedRelationships = 0;
-        try (PreparedStatement relationships = c.prepareStatement("WITH upserted AS ("
-                + " INSERT INTO source_relationship AS sr (source_system, relationship_type, from_type, from_native_id, to_type,"
-                + "   to_native_id, first_run_id, first_observed_at, last_run_id, last_observed_at, presence, presence_run_id,"
-                + "   partition)"
+        try (PreparedStatement relationships = c.prepareStatement(slice("relationship_observation", RELATIONSHIP_KEY,
+                "run_id, source_system, relationship_type, from_type, from_native_id, to_type, to_native_id, observed_at, partition", slice)
+                + ", upserted AS (INSERT INTO source_relationship AS sr (source_system, relationship_type, from_type, from_native_id,"
+                + "   to_type, to_native_id, first_run_id, first_observed_at, last_run_id, last_observed_at, presence,"
+                + "   presence_run_id, partition)"
                 + " SELECT r.source_system, r.relationship_type, r.from_type, r.from_native_id, r.to_type, r.to_native_id,"
-                + "   r.run_id, r.observed_at, r.run_id, r.observed_at, 'OBSERVED', r.run_id, r.partition"
-                + "   FROM relationship_observation r WHERE r.run_id = ? AND r.sequence BETWEEN ? AND ?"
+                + "   r.run_id, r.observed_at, r.run_id, r.observed_at, 'OBSERVED', r.run_id, r.partition FROM slice r"
                 + " ON CONFLICT (source_system, relationship_type, from_type, from_native_id, to_type, to_native_id)"
                 + " DO UPDATE SET last_run_id = EXCLUDED.last_run_id, last_observed_at = EXCLUDED.last_observed_at,"
                 + "   presence = 'OBSERVED', presence_run_id = EXCLUDED.presence_run_id, partition = EXCLUDED.partition"
-                + " RETURNING (xmax = 0) AS inserted)"
-                + " SELECT count(*) FILTER (WHERE inserted), count(*) FROM upserted")) {
-            for (Slice part : slices(counts[1], slice)) {
-                bind(relationships, 1, runId, part);
-                long[] written = pair(relationships);
-                newRelationships += written[0];
-                publishedRelationships += written[1];
+                + " RETURNING (xmax = 0) AS inserted)" + upserted(RELATIONSHIP_KEY))) {
+            List<String> after = first(RELATIONSHIP_KEY);
+            while (after != null) {
+                bind(relationships, runId, after);
+                Upserted written = upsert(relationships, after.size());
+                newRelationships += written.inserted();
+                publishedRelationships += written.rows();
+                after = written.rows() == slice && publishedRelationships <= completion.relationshipCount() ? written.last() : null;
             }
         }
         if (publishedObjects != completion.objectCount() || publishedRelationships != completion.relationshipCount()) {
@@ -1241,10 +1235,21 @@ public final class JdbcObservationStore {
                 relationshipsNotObserved, summary, eligibleEntries);
     }
 
-    private static void bind(PreparedStatement statement, int from, UUID run, Slice part) throws SQLException {
-        statement.setObject(from, run);
-        statement.setInt(from + 1, part.first());
-        statement.setInt(from + 2, part.last());
+    private record Upserted(long inserted, long rows, List<String> last) {
+    }
+
+    /** No row means that nothing was left to read. */
+    private static Upserted upsert(PreparedStatement statement, int parts) throws SQLException {
+        try (ResultSet row = statement.executeQuery()) {
+            if (!row.next()) {
+                return new Upserted(0, 0, List.of());
+            }
+            List<String> last = new ArrayList<>();
+            for (int i = 0; i < parts; i++) {
+                last.add(row.getString(3 + i));
+            }
+            return new Upserted(row.getLong(1), row.getLong(2), last);
+        }
     }
 
     /**
@@ -1399,13 +1404,6 @@ public final class JdbcObservationStore {
         try (ResultSet row = statement.executeQuery()) {
             row.next();
             return row.getLong(1);
-        }
-    }
-
-    private static long[] pair(PreparedStatement statement) throws SQLException {
-        try (ResultSet row = statement.executeQuery()) {
-            row.next();
-            return new long[] {row.getLong(1), row.getLong(2)};
         }
     }
 

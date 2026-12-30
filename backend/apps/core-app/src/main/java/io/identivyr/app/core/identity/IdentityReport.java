@@ -1,5 +1,6 @@
 package io.identivyr.app.core.identity;
 
+import io.identivyr.app.core.command.ReportOutput;
 import io.identivyr.app.core.observation.ConnectorAuthorization;
 import io.identivyr.app.core.observation.ObservationIngestProperties;
 import io.identivyr.app.core.persistence.CommandDataSource;
@@ -9,10 +10,9 @@ import io.identivyr.identity.EvaluationRefusedException;
 import io.identivyr.identity.IdentityConfiguration;
 import io.identivyr.identity.IdentityCorrelation;
 import io.identivyr.identity.Results.CorrelationResult;
+import io.identivyr.platform.security.commands.CommandEvent;
+import io.identivyr.platform.security.commands.CommandEvent.WhenStopped;
 import java.io.IOException;
-import java.io.OutputStream;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.time.Clock;
 import java.util.Map;
 import javax.sql.DataSource;
@@ -51,6 +51,10 @@ public final class IdentityReport {
     }
 
     public static int run(String[] args) {
+        return CommandEvent.record(IdentityReport.class, "identivyr-core", "identity-report", WhenStopped.SAY_SO, System.err, event -> run(args, event));
+    }
+
+    private static int run(String[] args, CommandEvent event) {
         try (ConfigurableApplicationContext context = new SpringApplicationBuilder(ReportConfiguration.class)
                 .web(WebApplicationType.NONE)
                 .properties("spring.main.banner-mode=off", "logging.level.root=WARN")
@@ -60,21 +64,15 @@ public final class IdentityReport {
             CorrelationResult result = projection.read(session -> IdentityCorrelation.evaluate(session, configuration));
             Map<String, Object> report = IdentityDocuments.full(result);
             byte[] json = JsonMapper.builder().enable(SerializationFeature.INDENT_OUTPUT).build().writeValueAsBytes(report);
-            String target = System.getenv("IDENTIVYR_IDENTITY_REPORT");
-            if (target == null || target.isBlank()) {
-                OutputStream out = System.out;
-                out.write(json);
-                out.write('\n');
-                out.flush();
-            } else {
-                Files.write(Path.of(target), json);
-            }
+            ReportOutput.write(json, System.getenv("IDENTIVYR_IDENTITY_REPORT"));
             return 0;
         } catch (EvaluationRefusedException e) {
             System.err.println("identity-report refused: " + e.code());
+            event.reason(e.code());
             return 3;
         } catch (IOException | RuntimeException e) {
             System.err.println("identity-report failed: " + e.getClass().getSimpleName());
+            event.failed(e).reason("command-failed");
             return 1;
         }
     }

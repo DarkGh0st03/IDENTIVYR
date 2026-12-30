@@ -48,7 +48,7 @@ class PublicationCostMigrationIT {
         prepare(db);
         v6.copyObservationsFrom(db);
         RUNS.put(v6, RUNS.get(db));
-        assertThat(version(db)).isEqualTo("10"); // V8, V9 and V10 change nothing of V7's
+        assertThat(version(db)).isEqualTo("17"); // V8, V9, V10, V12, V13, V14, V15, V16 and V17 change nothing of V7's
         assertThat(version(v6)).isEqualTo("6");
     }
 

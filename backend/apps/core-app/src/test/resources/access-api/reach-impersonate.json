@@ -1,0 +1,97 @@
+{
+  "format" : "access-reach-evaluation/1",
+  "question" : {
+    "format" : "access-reach-question/1",
+    "domain" : "kubernetes-rbac",
+    "source" : "cluster-steps-6-2fggd",
+    "subject" : {
+      "kind" : "user",
+      "name" : "system:serviceaccount:a:deputy"
+    },
+    "within" : "a"
+  },
+  "layer" : "L1",
+  "subjectObserved" : true,
+  "complete" : true,
+  "why" : [ ],
+  "counts" : {
+    "CONFIRMED" : 1,
+    "UNKNOWN" : 0,
+    "WITHOUT_EFFECT" : 0,
+    "NOT_EVALUATED" : 0
+  },
+  "withoutEffectReasons" : { },
+  "notEvaluated" : {
+    "onlyCounted" : false,
+    "bindings" : [ ],
+    "count" : [ ]
+  },
+  "lines" : [ {
+    "outcome" : "CONFIRMED",
+    "currency" : "UNCERTAIN",
+    "reasons" : [ {
+      "code" : "cross-consistency-scope",
+      "detail" : "k8s.binding-subject/b7:1>k8s.role-binding/b7"
+    }, {
+      "code" : "cross-consistency-scope",
+      "detail" : "k8s.role-reference/namespace:a/k8s.role/deputy>k8s.role/R-deputy"
+    }, {
+      "code" : "cross-consistency-scope",
+      "detail" : "k8s.role/R-deputy>k8s.policy-rule/R-deputy:1"
+    } ],
+    "namespace" : "a",
+    "binding" : {
+      "source" : "cluster-steps-6-2fggd",
+      "type" : "k8s.role-binding",
+      "nativeId" : "b7"
+    },
+    "ways" : [ {
+      "kind" : "ServiceAccount",
+      "name" : "deputy",
+      "subject" : {
+        "source" : "cluster-steps-6-2fggd",
+        "type" : "k8s.binding-subject",
+        "nativeId" : "b7:1"
+      },
+      "usable" : true
+    } ],
+    "role" : {
+      "source" : "cluster-steps-6-2fggd",
+      "type" : "k8s.role",
+      "nativeId" : "R-deputy"
+    },
+    "roleName" : "deputy",
+    "rule" : {
+      "source" : "cluster-steps-6-2fggd",
+      "type" : "k8s.policy-rule",
+      "nativeId" : "R-deputy:1"
+    },
+    "verbs" : [ "impersonate" ],
+    "apiGroups" : [ "" ],
+    "resources" : [ "serviceaccounts" ],
+    "names" : [ "reader" ],
+    "urls" : [ ],
+    "notGranted" : [ ],
+    "undecided" : [ ],
+    "uncertain" : [ ]
+  } ],
+  "provenance" : {
+    "evaluatedAt" : "2026-12-24T18:09:00.808329503Z",
+    "configurationDigest" : "12ba69e0e5b606a46dce19bb0bcc576c",
+    "epochs" : {
+      "cluster-steps-6-2fggd" : "56cd2eb2b1a2be37c3daa6da2ca2f46f"
+    },
+    "evaluator" : "kubernetes-rbac-reach",
+    "evaluatorVersion" : "1",
+    "domain" : {
+      "authorizers" : "Node,RBAC",
+      "rbac-api" : "rbac.authorization.k8s.io/v1",
+      "service-accounts" : "authenticated-by-their-own-tokens"
+    },
+    "assumptions" : { }
+  },
+  "digests" : {
+    "question" : "3b4f160bec8f8326eb8af7beb8c279b00b8b5e04b06c8808ab6f5293d81f749c"
+  },
+  "limits" : [ "direct access only: what the account could give itself is not followed, such as running a pod as another account, impersonating or granting itself a role; nor is any step to another system", "a rule says what can be asked for, not that there is anything: workloads, Secrets and what they contain are not observed", "rules are listed as they are written: which resources a * covers depends on what the cluster serves", "of a * among the verbs, the parts speak of the verbs of requests, and for roles of bind and escalate; what a rule for names leaves open for another verb, such as constrained impersonation for a collection, is not shown", "complete is about the evidence for direct grants within the boundary that was asked about, and about nothing else", "within keeps every binding of the whole cluster: if these alone are more than one answer may hold, there is no list", "layer L1 only: what the RBAC objects grant, not whether the subject can log in or reach the API server", "clusters whose authorizers are Node,RBAC: webhooks, ABAC and other authorizers are not evaluated", "admission control and object validation are not evaluated: a granted request can still be refused", "whether a resource that is not part of Kubernetes itself is namespaced is not known: an answer that depends on it says so", "a ServiceAccount is assumed to authenticate with its own tokens: a client certificate with its name can carry other groups", "roles, bindings, rules and subjects are read in separate lists: no decided answer is contemporary" ]
+}

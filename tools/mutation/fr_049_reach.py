@@ -1,0 +1,105 @@
+"""FR-049: deliberate faults in the list of what a ServiceAccount reaches, for mutate.py.
+
+  JAVA_HOME=JDK25 python3 tools/mutation/mutate.py . tools/mutation/fr_049_reach.py 3 \
+      --direct modules/access io.identivyr.access.kubernetes
+
+The walk and the reading of a rule are those of the forward question: their faults are in m2_4_kubernetes.py. Those of the API are in
+fr_049_reach_api.py.
+"""
+K = 'modules/access/src/main/java/io/identivyr/access/kubernetes/'
+REACH, PARTS, FACTS = K + 'KubernetesReach.java', K + 'RuleParts.java', K + 'KubernetesFacts.java'
+
+M = [(n, f, a, b, 'killed') for n, f, a, b in [
+    # Which bindings, and where they hold
+    ('scope-lost', REACH, 'return b.partition().equals(KubernetesFacts.CLUSTER) ? null : b.partition()', 'return b.partition().startsWith(NAMESPACE) ? null : b.partition()'),
+    ('cluster-bindings-left-out', REACH, 'new ArrayList<>(List.of(KubernetesFacts.CLUSTER));', 'new ArrayList<>();\n            if (within == null) {\n                places.add(KubernetesFacts.CLUSTER);\n            }'),
+    ('last-binding-skipped', REACH, 'while (!left.isEmpty()) {', 'while (left.size() > 1) {'),
+    ('last-binding-skipped-in-silence', REACH, '.flatMap(p -> facts.bindings(p).stream()).toList();', '.flatMap(p -> facts.bindings(p).stream().limit(3)).toList();'),
+    ('within-ignored', REACH, 'if (within != null) {\n                places.add(NAMESPACE + within);', 'if (within != null && facts.partitionsWithBindings().isEmpty()) {\n                places.add(NAMESPACE + within);'),
+    # What can be missing is said
+    ('all-namespaces-called-complete', REACH, '                because(Reason.of("only-configured-namespaces"));\n', ''),
+    ('coverage-not-looked-at', REACH, '            coverage(places).omissions().forEach(this::because);\n', ''),
+    ('missing-entry-not-said', REACH, '() -> missing.add(new DependencySet.Missing(facts.source(), key))', '() -> { }'),
+    ('namespaces-without-bindings-not-looked-at', REACH, '.forEach(partitions::add);', '.limit(0).forEach(partitions::add);'),
+    ('work-limit-not-said', REACH, '                because(Reason.of("work-limit-reached"));\n', ''),
+    ('doubts-dropped', REACH, '            doubts.forEach(this::because);\n', ''),
+    ('missing-role-not-said', REACH, '            doubts.add(about("role-not-found", b.item()));\n', ''),
+    ('unreadable-binding-not-said', REACH, '                open(s == null ? "facts-incomplete" : "facts-not-readable", s == null || s.item() == null ? b.item() : s.item());\n', ''),
+    ('unreadable-rule-not-said', REACH, '                open("facts-not-readable", rule.item() == null ? role.item() : rule.item());\n', ''),
+    ('more-reasons-not-said', REACH, '                of.add(new Reason("more-reasons", r.code()));', '                return;'),
+    ('always-complete', REACH, 'within, reasons.isEmpty(), Collections', 'within, true, Collections'),
+    ('account-always-observed', REACH, 'facts.observed(user.account().orElseThrow())', 'true'),
+    ('rest-not-named', REACH, 'left.stream().map(b -> ref(b.item())).toList(),', 'List.of(),'),
+    ('rest-without-bound', REACH, 'left.size() > MAX_NOT_EVALUATED', 'left.size() > Integer.MAX_VALUE - 1'),
+    ('rest-named-in-part', REACH, 'left.size() > MAX_NOT_EVALUATED ? List.of() : left.stream()', 'left.stream().limit(MAX_NOT_EVALUATED)'),
+    ('half-examined-binding', REACH, 'own.add(line(b, g, parts));', 'add(line(b, g, parts));'),
+    ('binding-dropped-when-work-ends', REACH, 'examine(left.getFirst());\n                    left = left.subList(1, left.size());', 'Binding next = left.getFirst();\n                    left = left.subList(1, left.size());\n                    examine(next);'),
+    # What a line says
+    ('part-not-granted-left-out', REACH, 'parts.notGranted(), parts.undecided(), parts.uncertain());', 'List.of(), parts.undecided(), parts.uncertain());'),
+    ('undecided-left-out', REACH, 'parts.notGranted(), parts.undecided(), parts.uncertain());', 'parts.notGranted(), List.of(), parts.uncertain());'),
+    ('undecided-as-not-granted', REACH, 'parts.notGranted(), parts.undecided(), parts.uncertain());',
+     'java.util.stream.Stream.concat(parts.notGranted().stream(), parts.undecided().stream()).toList(), List.of(), parts.uncertain());'),
+    ('uncertain-left-out', REACH, 'parts.notGranted(), parts.undecided(), parts.uncertain());', 'parts.notGranted(), parts.undecided(), List.of());'),
+    ('rule-without-effect-listed', REACH, 'if (parts.granted() || !parts.undecided().isEmpty()) {', 'if (parts.granted() || !parts.undecided().isEmpty() || !parts.notGranted().isEmpty()) {'),
+    ('undecided-rule-not-listed', REACH, 'if (parts.granted() || !parts.undecided().isEmpty()) {', 'if (parts.granted()) {'),
+    ('without-effect-not-counted', REACH, '            withoutEffect += nothing.size();\n', ''),
+    ('unusable-premise-confirmed', REACH, 'boolean usable = !ambiguous && unusable.isEmpty();', 'boolean usable = !ambiguous;'),
+    ('ambiguous-role-confirmed', REACH, 'boolean usable = !ambiguous && unusable.isEmpty();', 'boolean usable = unusable.isEmpty();'),
+    ('undecided-rule-confirmed', REACH, 'best.isPresent() && parts.granted();', 'best.isPresent();'),
+    ('always-contemporary', REACH, '!confirmed ? null : contemporary ?', '!confirmed ? null : contemporary || confirmed ?'),
+    ('unknown-scope-contemporary', REACH, '                contemporary &= parts.uncertain().isEmpty();\n', ''),
+    ('uncertain-without-its-reason', REACH, '                parts.uncertain().forEach(p -> reasons.add(about(p.reason(), g.rule().item())));\n', ''),
+    ('unknown-without-its-reason', REACH, 'reasons.addAll(best.isPresent() ? Set.of() : g.open());', 'g.open().size();'),
+    ('second-way-lost', REACH, 'g.ways().merge(s.kind() + " " + s.name(),', 'g.ways().merge("",'),
+    ('worse-way-kept', REACH, '(a, c) -> a.usable() ? a : c);', '(a, c) -> a.usable() ? c : a);'),
+    ('rules-of-two-roles-mixed', REACH, 'given.computeIfAbsent(role.item().id() + " " + rule.item().id(),', 'given.computeIfAbsent(role.item().id(),'),
+    ('rules-of-the-last-binding-kept', REACH, '            given.clear();\n', ''),
+    ('lines-not-bounded', REACH, 'if (lines.size() > maxLines) {', 'if (lines.size() > maxLines + 1) {'),
+    ('values-not-bounded', REACH, 'if (values > maxValues) {', 'if (values > maxValues + 1) {'),
+    ('parts-not-in-the-bound', REACH, 'return written.values() + ways.size() + Stream.of(notGranted, undecided, uncertain).flatMap(List::stream).mapToInt(Part::values).sum();', 'return written.values() + ways.size();'),
+    ('another-user-answered', REACH, 'if (account.account().isEmpty()) {', 'if (account == null) {'),
+    # What of a rule is given
+    ('whole-cluster-resource-given', PARTS, 'elsewhere ? WHOLE_CLUSTER : NOT_A_REQUEST', 'NOT_A_REQUEST'),
+    ('url-given-in-a-namespace', PARTS, 'if (namespace != null) {\n                    put(noUrls', 'if (namespace != null && url.isEmpty()) {\n                    put(noUrls'),
+    ('part-dropped-because-another-is-given', PARTS, 'if (nothing || !obvious) {', 'if (nothing) {'),
+    ('obvious-parts-listed', PARTS, 'if (nothing || !obvious) {', 'if (nothing || obvious || !obvious) {'),
+    ('undecided-in-not-granted', PARTS, 'add(open, v.reason(), t, verb, n);', 'add(no, v.reason(), t, verb, n);'),
+    ('undecided-is-granted', PARTS, 'if (v.covers() == Covers.YES) {', 'if (v.covers() != Covers.NO) {'),
+    ('collection-for-a-name-undecided', PARTS, '                        c = Covers.NO;\n', '                        c = Covers.ONLY_A_NAME;\n'),
+    ('unknown-scope-not-said', PARTS, 'scopeNotKnown.computeIfAbsent(t, k -> new TreeSet<>()).add(anyVerb ? ANY : verb);', 'scopeNotKnown.size();'),
+    ('unusual-method-not-said', PARTS, '                            doubtful.add(verb);\n', ''),
+    ('names-left-out-of-a-part', PARTS, 'e.getKey().names().stream().flatMap(n -> n.all.stream()).sorted().toList(), List.of())', 'List.of(), List.of())'),
+    ('one-name-for-all', PARTS, 'n.all.stream()).sorted()', 'Stream.of(n.example)).sorted()'),
+    ('rule-that-names-nothing-in-silence', PARTS, 'if (rule.urls().isEmpty() && (groups.isEmpty() || resources.isEmpty())) {', 'if (groups.isEmpty() && resources.isEmpty() && !rule.urls().isEmpty()) {'),
+    ('first-resource-only', PARTS, 'to.computeIfAbsent(alike, k -> new ArrayList<>()).add(one);', 'to.putIfAbsent(alike, new ArrayList<>(List.of(one)));'),
+    ('checks-of-roles-for-everything', PARTS, 'if (roles && CHECKS.contains(verb) && !isRole(a)) {', 'if (roles && verb.isEmpty() && !isRole(a)) {'),
+    ('own-namespace-not-tried', PARTS, 'if (namespace != null) {\n                out.add(namespace); //', 'if (namespace == null) {\n                out.add(namespace); //'),
+    ('verb-of-no-request-not-said-of-a-url', PARTS, 'if (!none.isEmpty()) {', 'if (none.size() == verbs.size()) {'),
+    ('every-verb-of-a-url-given', PARTS, 'new Alike(NOT_A_REQUEST, none, Set.of()), url', 'new Alike(NOT_A_REQUEST, verbs, Set.of()), url'),
+    ('every-url-in-doubt', PARTS, 'if (!doubtful.isEmpty()) {', 'if (!unusual.isEmpty() || !doubtful.isEmpty()) {'),
+    ('star-written-as-get', PARTS, 'none.add(verb);', 'none.add(method);'),
+    ('first-doubtful-verb-only', PARTS, 'if (covered.get().unusualMethod()) {', 'if (doubtful.isEmpty() && covered.get().unusualMethod()) {'),
+    ('whole-cluster-by-one-name-only', PARTS, 'examples(name).stream().anyMatch(asked -> request(null', 'examples(name).stream().limit(1).anyMatch(asked -> request(null'),
+    ('url-read-by-a-pattern', PARTS, 'RbacRule.withoutLast(\'*\', url)', 'url.replaceAll("\\\\*+$", "")'),
+    ('rule-for-a-url-read-by-a-pattern', K + 'RbacRule.java', 'withoutLast(\'*\', rule)', 'rule.replaceAll("\\\\*+$", "")'),
+    ('path-read-by-a-pattern', K + 'KubernetesRequest.java', 'RbacRule.withoutLast(\'/\', url.substring(start)).split', 'url.replaceAll("^/+|/+$", "").split'),
+    ('one-star-taken-away', K + 'RbacRule.java', 'while (end > 0 && text', 'if (end > 0 && text'),
+    # Names that are treated alike, and work
+    ('own-namespace-as-any-name', PARTS, 'return name.equals(namespace) ? "namespace" : "name";', 'return "name";'),
+    ('domain-as-any-path', PARTS, 'asked.indexOf(\'/\') == asked.length() - 2 ? "domain" : "path"', '"path"'),
+    ('path-as-no-request', PARTS, 'asked.equals(name) || !canBeAsked(asked) ? "in no request"', 'asked.indexOf(\'/\') < asked.length() - 2 ? "in no request"'),
+    ('empty-name-as-no-request', PARTS, 'if (name.isEmpty() || name.equals(ANY)) {', 'if (name.equals(ANY)) {'),
+    ('star-as-no-request', PARTS, 'if (name.isEmpty() || name.equals(ANY)) {', 'if (name.isEmpty()) {'),
+    ('each-domain-tried', PARTS, '"domain" : "path"', '"domain" + name : "path"'),
+    ('each-path-tried', PARTS, '"domain" : "path"', '"domain" : "path" + name'),
+    ('each-name-without-a-request-tried', PARTS, '? "in no request" :', '? "in no request" + name :'),
+    ('each-name-tried', PARTS, '"namespace" : "name";', '"namespace" : "name" + name;'),
+    ('requests-not-counted-as-work', PARTS, '            work.steps(REQUEST);\n            try {', '            try {'),
+    ('refused-requests-not-counted-as-work', PARTS, '                work.steps(REFUSED);\n', ''),
+    ('rule-worked-out-for-each-binding', REACH, '                    known.put(key, parts);\n', ''),
+    ('rule-worked-out-for-one-namespace', REACH, 'g.rule().item().id() + " " + namespace(b);', 'g.rule().item().id();'),
+    ('worst-way-decides', REACH, 'g.derivations().stream().min(PREFERENCE);', 'g.derivations().stream().max(PREFERENCE);'),
+    ('subresources-not-tried', PARTS, '            if (sub == null) {\n', '            if (sub != null && sub.isEmpty()) {\n'),
+]]
+# All the groups of a ServiceAccount follow from its name, so whether others are known changes nothing.
+M += [('groups-called-unknown', REACH, 'new RbacWalk(facts, user, Set.of(), true, work', 'new RbacWalk(facts, user, Set.of(), false, work', 'survives')]

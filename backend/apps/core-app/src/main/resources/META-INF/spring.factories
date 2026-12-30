@@ -1,1 +1,2 @@
-org.springframework.boot.diagnostics.FailureAnalyzer=io.identivyr.app.core.remediation.RemediationSwitch$Failure
+org.springframework.boot.diagnostics.FailureAnalyzer=io.identivyr.app.core.remediation.RemediationSwitch$Failure,\
+io.identivyr.app.core.audit.ViewedObjects$Failure

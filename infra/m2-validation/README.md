@@ -63,3 +63,5 @@ For gate 5, run a campaign again into another directory and copy its `kubernetes
 ## Limits
 
 A target made by a generator shows what the generator can make. Samba is not Windows. PostgreSQL 18 and 19 are not told apart in the projection. The size Large is not measured here.
+
+`experiments.py run OUT --set scale` is another set: one operation after the other at Small, Medium and Large. [What it gave](../../docs/architecture.md#large-sources). It changes nothing of the measurements of v1.0.

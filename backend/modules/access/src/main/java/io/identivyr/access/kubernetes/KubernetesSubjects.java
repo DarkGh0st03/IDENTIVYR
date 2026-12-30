@@ -13,8 +13,8 @@ import io.identivyr.observation.projection.Projection.EvaluationContext;
 import io.identivyr.observation.projection.Projection.SourceState;
 import io.identivyr.observation.projection.ProjectionEvidence.EntryKey;
 import io.identivyr.observation.projection.ProjectionEvidence.Kind;
-import java.util.ArrayList;
 import java.util.Collection;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -51,7 +51,8 @@ public final class KubernetesSubjects implements SubjectCatalog<KubernetesFacts>
 
     @Override
     public Collection<Candidate> candidates(KubernetesFacts facts) {
-        List<Candidate> out = new ArrayList<>();
+        // The bindings name the same subjects many times over: of a large cluster, each of these would be a copy.
+        Set<Candidate> out = new LinkedHashSet<>();
         String member = freeName(facts);
         facts.accounts().forEach(a -> out.add(account(facts, a)));
         facts.subjects().filter(s -> s.name() != null && !s.name().isBlank()).forEach(s -> out.add(switch (s.kind()) {

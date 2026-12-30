@@ -6,11 +6,11 @@ import java.util.regex.Pattern;
 
 /**
  * What a finding is about, stable across evaluations: the rule, the source and the native id of the object, and
- * of the related object where the rule is about a pair (a member and its group). No run, no time, no name.
+ * of the related object where the rule is about a pair (a member and its group, a person and a pair of groups). No run, no time, no name.
  */
 public record FindingKey(String value) implements Comparable<FindingKey> {
 
-    static final Pattern PATTERN = Pattern.compile("G0[1-5]:[0-9a-f]{64}");
+    static final Pattern PATTERN = Pattern.compile("G(0[1-9]|10):[0-9a-f]{64}");
 
     public FindingKey {
         if (value == null || !PATTERN.matcher(value).matches()) {

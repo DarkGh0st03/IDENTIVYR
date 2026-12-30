@@ -10,8 +10,8 @@ import static io.identivyr.app.core.projection.PublicationCostUpgradeIT.version;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import io.identivyr.app.core.governance.GovernanceEvaluator;
-import io.identivyr.app.core.governance.GovernanceHistory;
 import io.identivyr.app.core.governance.GovernanceHistory.Recorded;
+import io.identivyr.app.core.governance.HistoryOfBefore;
 import io.identivyr.app.core.persistence.PlatformTestDatabase;
 import io.identivyr.governance.Declarations;
 import io.identivyr.identity.IdentityConfiguration;
@@ -84,7 +84,7 @@ class GovernanceUpgradeIT {
                 "directories", List.of("ad"), "clusters", List.of("k8s"), "nonHumanOwners", List.of(), "roleBindings", List.of(),
                 "privilegedGroups", List.of(), "exceptions", List.of())));
         IdentityConfiguration identity = new IdentityConfiguration(Optional.of("hr"), true, List.of(), EvaluationBounds.laboratory());
-        return new GovernanceHistory(lab.dataSource).record(() ->
+        return HistoryOfBefore.on(lab.dataSource).record(() ->
                 new GovernanceEvaluator(lab.projection(), identity, GovernanceEvaluatorIT.BOUNDS).evaluate(declared));
     }
 }

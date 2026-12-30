@@ -1,0 +1,12 @@
+<!-- Gives an account. A role that is linked to a group of the directory also gives that membership (directory.xml). -->
+<role xmlns="http://midpoint.evolveum.com/xml/ns/public/common/common-3" xmlns:q="http://prism.evolveum.com/xml/ns/public/query-3" xmlns:t="http://prism.evolveum.com/xml/ns/public/types-3" xmlns:ri="http://midpoint.evolveum.com/xml/ns/public/resource/instance-3" xmlns:icfc="http://midpoint.evolveum.com/xml/ns/public/connector/icf-1/connector-schema-3" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" oid="{{oid}}">
+    <name>{{name}}</name>
+    {{more}}
+    <inducement>
+        <construction>
+            <resourceRef oid="e0800000-0000-0000-0000-000000000001" type="ResourceType"/>
+            <kind>account</kind>
+            <intent>default</intent>
+        </construction>
+    </inducement>
+</role>

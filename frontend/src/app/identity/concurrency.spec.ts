@@ -5,11 +5,14 @@
  * (overview, identity detail, source list, session view) are checked separately. Deterministic: every answer is
  * flushed explicitly through the HTTP testing backend.
  */
+import { HttpBackend } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
+import { Route, Router } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
 import { ID_ALICE, identityDetail, inventory, summary } from '../../testing/identity-fixtures';
 import { LAB_SESSION, LAB_SOURCES } from '../../testing/lab-documents';
 import { open, q, rows, settle } from '../../testing/page-harness';
+import { routes } from '../app.routes';
 import { ADMIN_SESSION_URL } from '../session.page';
 import { IDENTITY_DETAIL_URL, IDENTITY_INVENTORY_URL, IDENTITY_SUMMARY_URL, PROJECTION_SOURCES_URL } from './identity-api';
 import { InventoryStore } from './inventory.store';
@@ -35,10 +38,12 @@ describe('Concurrent requests and late answers', () => {
     expect(listing.cancelled).toBe(true);
     await harness.navigateByUrl('/principals');
     TestBed.tick();
+    expect(rows(render(harness), 'principals')).toHaveLength(0);
+    expect(TestBed.inject(InventoryStore).inventory.hasValue()).toBe(false);
+    http.expectOne(IDENTITY_INVENTORY_URL).flush({}, FORBIDDEN); // it asks again, once
     const el = await settle(harness);
     expect(rows(el, 'principals')).toHaveLength(0);
     expect(q(el, 'api-error')?.textContent).toContain('403');
-    expect(TestBed.inject(InventoryStore).inventory.hasValue()).toBe(false);
     http.expectNone(IDENTITY_INVENTORY_URL);
   });
 
@@ -120,16 +125,16 @@ describe('Concurrent requests and late answers', () => {
     }
   });
 
-  it('while a refusal stands a page sends no request; a new sign-in clears it', async () => {
+  it('while a 401 stands a page sends no request; a new sign-in clears it', async () => {
     const { harness, http, auth } = await open('/overview');
-    http.expectOne(IDENTITY_SUMMARY_URL).flush({}, FORBIDDEN);
+    http.expectOne(IDENTITY_SUMMARY_URL).flush({}, UNAUTHORIZED);
     let el = await settle(harness);
-    expect(q(el, 'api-error')?.textContent).toContain('403');
+    expect(q(el, 'api-error')?.textContent).toContain('401');
     expect(q(el, 'retry')).toBeNull(); // a refusal is not retried automatically or by a button
     await harness.navigateByUrl('/session');
     el = await settle(harness);
     http.expectNone(ADMIN_SESSION_URL);
-    expect(q(el, 'api-error')?.textContent).toContain('403');
+    expect(q(el, 'api-error')?.textContent).toContain('401');
     await auth.service.signOut();
     TestBed.tick();
     auth.state.set(true); // signed in again
@@ -140,6 +145,46 @@ describe('Concurrent requests and late answers', () => {
     el = await settle(harness);
     expect(q(el, 'evaluation')).not.toBeNull();
     expect(q(el, 'api-error')).toBeNull();
+  });
+
+  it('a 403 is of the page that got it: it asks nothing more, and another page asks for itself, once', async () => {
+    const { harness, http } = await open('/overview');
+    http.expectOne(IDENTITY_SUMMARY_URL).flush({}, FORBIDDEN);
+    let el = await settle(harness);
+    await harness.navigateByUrl('/overview?x=1');
+    el = await settle(harness);
+    http.expectNone(IDENTITY_SUMMARY_URL);
+    expect(q(el, 'api-error')?.textContent).toContain('403');
+    const asked = vi.spyOn(TestBed.inject(HttpBackend), 'handle');
+    await harness.navigateByUrl('/session');
+    render(harness);
+    expect(asked.mock.calls.map(([r]) => r.url)).toEqual([ADMIN_SESSION_URL]); // and the page that is left asks nothing
+    http.expectOne(ADMIN_SESSION_URL).flush(LAB_SESSION);
+    el = await settle(harness);
+    expect(q(el, 'admin-session')).not.toBeNull();
+    expect(q(el, 'api-error')).toBeNull();
+  });
+
+  it('a refused page that is left does not ask again on the way, where its refusal would close the next one', async () => {
+    const { harness, http } = await open('/posture');
+    harness.fixture.autoDetectChanges();
+    // As in a browser, where the next page has to be fetched first.
+    const slowly = (route: Route): Route => ({
+      ...route,
+      loadComponent: async () => {
+        await new Promise((go) => setTimeout(go, 20));
+        return import('./sources.page').then((m) => m.SourcesPage);
+      },
+    });
+    TestBed.inject(Router).resetConfig(routes.map((route) => (route.path === 'sources' ? slowly(route) : route)));
+    http.match(() => true).find((r) => !r.cancelled)!.flush({}, FORBIDDEN);
+    await harness.fixture.whenStable();
+    const asked = vi.spyOn(TestBed.inject(HttpBackend), 'handle');
+    await harness.navigateByUrl('/sources');
+    TestBed.tick();
+    expect(asked.mock.calls.map(([r]) => r.url)).toEqual([PROJECTION_SOURCES_URL]);
+    http.expectOne(PROJECTION_SOURCES_URL).flush(LAB_SOURCES);
+    expect(q(await settle(harness), 'sources')).not.toBeNull();
   });
 
   it('a page answer that arrives before any refusal stays shown (positive control)', async () => {

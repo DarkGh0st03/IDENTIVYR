@@ -7,6 +7,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.identivyr.access.AccessQuery;
 import io.identivyr.access.AccessResult;
+import io.identivyr.access.EvaluationRefusedException;
 import io.identivyr.access.Work;
 import io.identivyr.access.inverse.InverseEvaluator;
 import io.identivyr.access.kubernetes.KubernetesFacts;
@@ -20,12 +21,14 @@ import io.identivyr.app.core.access.AccessEvaluationService;
 import io.identivyr.app.core.access.AccessQuestion;
 import io.identivyr.app.core.access.AccessRefusal;
 import io.identivyr.app.core.access.Asker;
-import io.identivyr.app.core.access.JsonSchema;
 import io.identivyr.app.core.access.QuestionReader;
-import io.identivyr.app.core.access.SourceLoader;
+import io.identivyr.app.core.access.ReachQuestion;
 import io.identivyr.app.core.access.SourceLoader.Loaded;
 import io.identivyr.app.core.access.SourceLoader.SourceFacts;
+import io.identivyr.app.core.access.SourceLoader;
 import io.identivyr.app.core.access.SourceLoadingProperties;
+import io.identivyr.app.core.access.StepsQuestion;
+import io.identivyr.app.core.api.CoreApiWitness;
 import io.identivyr.app.core.identity.IdentityProperties;
 import io.identivyr.app.core.identity.IdentityService;
 import io.identivyr.app.core.observation.ConnectorAuthorization;
@@ -35,7 +38,11 @@ import io.identivyr.app.core.security.LocalIssuer;
 import io.identivyr.identity.IdentityId;
 import io.identivyr.observation.ConsistencyClass;
 import io.identivyr.observation.Uncertainty;
+import io.identivyr.platform.security.metrics.Metrics;
 import io.identivyr.testsupport.TestPorts;
+import io.identivyr.testsupport.api.ApiDescription;
+import io.identivyr.testsupport.api.JsonSchema;
+import io.identivyr.testsupport.api.ShowsApi;
 import java.io.IOException;
 import java.net.Socket;
 import java.net.URI;
@@ -46,7 +53,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
-import io.identivyr.platform.security.metrics.Metrics;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -79,6 +85,13 @@ import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 /** The access read API through the full HTTP stack, the real store and the real evaluator (M2-11, ADR-056). Data are synthetic. */
+@ShowsApi(value = {"GET /api/v1/admin/access/capabilities",
+        "POST /api/v1/admin/access/evaluations",
+        "POST /api/v1/admin/access/inverse-evaluations",
+        "POST /api/v1/admin/access/reach-evaluations"},
+        except = {"AccessEvaluation/oneOf/1", // RowAccessApiIT
+                "AccessReach/oneOf/1", "AccessReach/oneOf/2"}, // ReachAndStepsApiIT
+        also = {"POST /api/v1/admin/access/* 4*", "POST /api/v1/admin/access/* 503"})
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @ExtendWith(OutputCaptureExtension.class)
 class AccessApiIT {
@@ -86,12 +99,15 @@ class AccessApiIT {
     static final String BASE = "/api/v1/admin/access";
     static final String EVALUATIONS = BASE + "/evaluations";
     static final String INVERSE = BASE + "/inverse-evaluations";
+    static final String REACH = BASE + "/reach-evaluations";
+    static final String STEPS = BASE + "/step-chains";
     static final String CAPABILITIES = BASE + "/capabilities";
     static final LocalIssuer ISSUER = new LocalIssuer();
     static final PlatformTestDatabase DB = PlatformTestDatabase.shared();
     static final JsonMapper JSON = JsonMapper.builder().build();
     static final JsonSchema SCHEMA = JsonSchema.load("access-evaluation-1.schema.json");
     static final JsonSchema INVERSE_SCHEMA = JsonSchema.load("inverse-access-evaluation-1.schema.json");
+    static final JsonSchema REACH_SCHEMA = JsonSchema.load("access-reach-evaluation-1.schema.json");
     static final String K8S = ProjectionLab.key("cluster");
     static final String BIG = ProjectionLab.key("cluster-big");
     static final String HR = ProjectionLab.key("staff");
@@ -446,7 +462,7 @@ class AccessApiIT {
         String admin = ISSUER.adminToken();
         String body = question(K8S, "alice", "get", "pods").toString();
         long before = headSequence();
-        for (String[] r : new String[][] {{"GET", CAPABILITIES}, {"POST", EVALUATIONS}, {"POST", INVERSE}}) {
+        for (String[] r : new String[][] {{"GET", CAPABILITIES}, {"POST", EVALUATIONS}, {"POST", INVERSE}, {"POST", REACH}, {"POST", STEPS}}) {
             assertThat(send(r[0], r[1], null, body).statusCode()).as(r[1]).isEqualTo(401);
             assertThat(send(r[0], r[1], admin + "x", body).statusCode()).as(r[1]).isEqualTo(401);
             assertThat(send(r[0], r[1], viewer, body).statusCode()).as(r[1]).isEqualTo(403);
@@ -458,12 +474,15 @@ class AccessApiIT {
         for (String method : List.of("GET", "HEAD", "PUT", "DELETE", "PATCH", "OPTIONS")) {
             assertThat(send(method, EVALUATIONS, admin, body).statusCode()).as(method).isEqualTo(403);
             assertThat(send(method, INVERSE, admin, body).statusCode()).as(method).isEqualTo(403);
+            assertThat(send(method, REACH, admin, body).statusCode()).as(method).isEqualTo(403);
+            assertThat(send(method, STEPS, admin, body).statusCode()).as(method).isEqualTo(403);
         }
-        for (String path : List.of(BASE, BASE + "/", EVALUATIONS + "/", EVALUATIONS + "/1", INVERSE + "/", INVERSE + "/1", BASE + "/export")) {
+        for (String path : List.of(BASE, BASE + "/", EVALUATIONS + "/", EVALUATIONS + "/1", INVERSE + "/", INVERSE + "/1", REACH + "/", REACH + "/1", STEPS + "/", STEPS + "/1",
+                BASE + "/export")) {
             assertThat(send("POST", path, admin, body).statusCode()).as(path).isEqualTo(403);
             assertThat(send("GET", path, admin, body).statusCode()).as(path).isEqualTo(403);
         }
-        assertThat(eventsAfter(before)).contains("admin.access.denied DENIED").contains(EVALUATIONS, CAPABILITIES, "unmapped")
+        assertThat(eventsAfter(before)).contains("admin.access.denied DENIED").contains(EVALUATIONS, INVERSE, REACH, STEPS, CAPABILITIES, "unmapped")
                 .doesNotContain("alice", "admin.access.evaluated");
     }
 
@@ -493,7 +512,7 @@ class AccessApiIT {
             var projection = new JdbcCurrentStateProjection(dataSource, authorization, projectionProperties, ingest.abandonOpenRunsAfter(),
                     Clock.fixed(at, ZoneOffset.UTC));
             Loaded loaded = (Loaded) new SourceLoader(projection, loading.bounds()).load(List.of(question.source()));
-            AccessQuestion.Answer answer = question.evaluator().answer(loaded, projection.read(identity::evaluate), InverseEvaluator.MAX_WORK);
+            AccessQuestion.Answer answer = (AccessQuestion.Answer) question.evaluator().answer(loaded, projection.read(identity::evaluate), InverseEvaluator.MAX_WORK);
             AccessResult expected = answer.result();
             assertThat(d.get("digests").get("semantic").asString()).isEqualTo(expected.semanticDigest());
             assertThat(d.get("digests").get("content").asString()).isEqualTo(expected.contentDigest());
@@ -544,13 +563,13 @@ class AccessApiIT {
     void workOfOneQuestion() {
         for (String name : List.of("kubernetes-create-pod-as-potential", "postgresql-set-role-potential", "postgresql-denied")) {
             AccessQuestion question = questions.read(answered().get(name).toString().getBytes(StandardCharsets.UTF_8));
-            AccessQuestion.Answer whole = service.evaluate(question, new Asker("someone", () -> true));
+            AccessQuestion.Answer whole = (AccessQuestion.Answer) service.evaluate(question, new Asker("someone", () -> true));
             long enough = 1;
             while (enough < 10_000 && refusedForWork(question, enough)) {
                 enough++;
             }
             assertThat(enough).as(name).isBetween(2L, 9_999L);
-            assertThat(service.evaluate(question, new Asker("someone", () -> true), enough).result().semanticDigest()).isEqualTo(whole.result().semanticDigest());
+            assertThat(((AccessQuestion.Answer) service.evaluate(question, new Asker("someone", () -> true), enough)).result().semanticDigest()).isEqualTo(whole.result().semanticDigest());
             if (name.equals("kubernetes-create-pod-as-potential")) {
                 // The step was found with less: what was missing is the work of the direct access, which is taken from the same amount.
                 SourceFacts s = ((Loaded) new SourceLoader(currentState(), loading.bounds()).load(List.of(K8S_STEPS))).sources().get(K8S_STEPS);
@@ -605,7 +624,7 @@ class AccessApiIT {
     }
 
     private void compare(Map<String, Integer> changes, Loaded loaded, ObjectNode asked, Function<AccessQuery, AccessResult> before) {
-        AccessQuestion.Answer answer = questions.read(asked.toString().getBytes(StandardCharsets.UTF_8)).evaluator().answer(loaded, null, InverseEvaluator.MAX_WORK);
+        AccessQuestion.Answer answer = (AccessQuestion.Answer) questions.read(asked.toString().getBytes(StandardCharsets.UTF_8)).evaluator().answer(loaded, null, InverseEvaluator.MAX_WORK);
         AccessResult now = answer.result();
         AccessResult direct = before.apply(now.query());
         changes.merge(direct.outcome() + " " + now.outcome(), 1, Integer::sum);
@@ -785,6 +804,134 @@ class AccessApiIT {
                 .doesNotContain(guid("division"), guid("ann"), "CONFIRMED", "candidates");
     }
 
+    private static ObjectNode reachable(String source, String account, String within) {
+        ObjectNode q = JSON.createObjectNode().put("format", "access-reach-question/1").put("domain", "kubernetes-rbac").put("source", source);
+        q.putObject("subject").put("kind", "user").put("name", "system:serviceaccount:" + account);
+        return q.put("within", within);
+    }
+
+    private JsonNode reached(ObjectNode question) throws Exception {
+        HttpResponse<String> r = send("POST", REACH, ISSUER.adminToken(), question.toString());
+        assertThat(r.statusCode()).as(r.body()).isEqualTo(200);
+        assertThat(r.headers().firstValue("Cache-Control").orElse("")).contains("no-store");
+        JsonNode d = JSON.readTree(r.body());
+        assertThat(REACH_SCHEMA.errors(d)).as(r.body()).isEmpty();
+        assertThat(d.get("lines")).hasSize(d.get("counts").get("CONFIRMED").asInt() + d.get("counts").get("UNKNOWN").asInt());
+        return d;
+    }
+
+    private static void record(String name, JsonNode d) throws Exception {
+        Files.writeString(Files.createDirectories(Path.of("target", "access-api")).resolve(name + ".json"),
+                JSON.writerWithDefaultPrettyPrinter().writeValueAsString(d) + "\n");
+    }
+
+    @Test
+    @DisplayName("What an account reaches: its rules, what can be missing, and the same answers as the forward question")
+    void reach() throws Exception {
+        JsonNode d = reached(reachable(K8S_STEPS, "a:reader", null));
+        record("reach-kubernetes", d);
+        assertThat(d.get("subjectObserved").asBoolean()).isTrue();
+        assertThat(d.get("why").toString()).as("the boundary is every namespace, and a source has the configured ones").contains("only-configured-namespaces");
+        JsonNode inA = reached(reachable(K8S_STEPS, "a:reader", "a"));
+        record("reach-in-a-namespace", inA);
+        assertThat(inA.get("complete").asBoolean()).as(inA.get("why").toString()).isTrue();
+        assertThat(inA.get("lines")).isEqualTo(d.get("lines"));
+        assertThat(d.get("lines").valueStream().map(l -> l.get("outcome").asString() + " " + l.get("namespace").asString() + " " + l.get("verbs") + l.get("resources")).toList())
+                .containsExactlyInAnyOrder("CONFIRMED a [\"get\"][\"secrets\"]", "CONFIRMED a [\"get\"][\"configmaps\"]");
+        assertThat(d.get("provenance").get("evaluator").asString()).isEqualTo("kubernetes-rbac-reach");
+        assertThat(d.get("limits")).isNotEmpty();
+        // The list and the forward question agree, also where the list has nothing.
+        for (String resource : List.of("secrets", "configmaps", "pods")) {
+            String outcome = JSON.readTree(ask(question(K8S_STEPS, "system:serviceaccount:a:reader", "get", resource)).body()).get("outcome").asString();
+            assertThat(d.get("lines").toString().contains("\"" + resource + "\"")).as(resource).isEqualTo(outcome.equals("CONFIRMED"));
+        }
+        JsonNode deputy = reached(reachable(K8S_STEPS, "a:deputy", "a"));
+        record("reach-impersonate", deputy);
+        assertThat(deputy.get("lines")).hasSize(1);
+        assertThat(deputy.get("lines").get(0).get("names").toString()).isEqualTo("[\"reader\"]");
+        JsonNode nobody = reached(reachable(K8S, "a:nobody", null));
+        record("reach-not-observed", nobody);
+        assertThat(nobody.get("subjectObserved").asBoolean()).as("a name that nobody observed is said to be so").isFalse();
+        // With less work than it needs, the bindings that are left are said.
+        var question = questions.readReach(reachable(K8S_STEPS, "a:reader", null).toString().getBytes(StandardCharsets.UTF_8));
+        JsonNode cut = null;
+        for (long work = 1; cut == null || cut.get("lines").isEmpty(); work++) {
+            cut = JSON.valueToTree(service.evaluate(question, new Asker("someone", () -> true), work).document(question));
+            assertThat(REACH_SCHEMA.errors(cut)).as(cut.toString()).isEmpty();
+            assertThat(cut.get("complete").asBoolean()).isFalse();
+        }
+        record("reach-work-limit", cut);
+        assertThat(cut.get("counts").get("NOT_EVALUATED").asInt()).isPositive();
+        assertThat(metrics()).contains("identivyr_access_reach_evaluation_seconds_count{domain=\"kubernetes\",result=\"COMPLETE\"}",
+                "identivyr_access_reach_evaluation_seconds_count{domain=\"kubernetes\",result=\"WORK_LIMIT\"}").doesNotContain(K8S_STEPS);
+    }
+
+    @Test
+    @DisplayName("What an account reaches: refusals, the only place, the audit without the question")
+    void reachRefusals() throws Exception {
+        long before = headSequence();
+        String token = ISSUER.adminToken();
+        ObjectNode ok = reachable(K8S_STEPS, "a:reader", "a");
+        assertThat(send("POST", REACH, token, ok.toString()).statusCode()).isEqualTo(200);
+        assertRefused(ask(ok), 422, "unknown-field");
+        assertRefused(send("POST", REACH, token, question(K8S, "alice", "get", "pods").toString()), 422, "unknown-field");
+        assertRefused(send("POST", REACH, token, ok.deepCopy().put("domain", "postgresql-privileges").toString()), 422, "invalid-question");
+        assertRefused(send("POST", REACH, token, ok.deepCopy().put("domain", "postgresql-rows").toString()), 422, "reach-not-supported");
+        assertRefused(send("POST", REACH, token, reachable(PG, "a:reader", null).toString()), 422, "source-of-another-domain");
+        assertRefused(send("POST", REACH, token, reachable("no-such-source", "a:reader", null).toString()), 422, "unknown-source");
+        assertRefused(send("POST", REACH, token, reachable(BIG, "a:reader", null).toString()), 422, "too-many-items");
+        assertRefused(send("POST", REACH + "?within=a", token, ok.toString()), 422, "question-in-url");
+        assertRefused(send("POST", REACH, token, ok.toString(), "text/plain"), 415, "not-json-media-type");
+        HttpResponse<String> busy = service.withPlace(() -> {
+            try {
+                return send("POST", REACH, token, ok.toString());
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        assertRefused(busy, 429, "evaluation-running");
+        // A list that is too long is no answer, and the refusal says how to ask for a shorter one.
+        ReachQuestion q = questions.readReach(ok.toString().getBytes(StandardCharsets.UTF_8));
+        ReachQuestion longer = new ReachQuestion(q.domain(), q.source(), q.connectorType(), q.reads(), q.normalised(), (loaded, work) -> {
+            throw new EvaluationRefusedException("reach-max-lines");
+        });
+        assertThatThrownBy(() -> service.evaluate(longer, new Asker("someone", () -> true))).isInstanceOfSatisfying(AccessRefusal.class, e -> {
+            assertThat(e.code()).isEqualTo("reach-max-lines");
+            assertThat(e.getMessage()).contains("namespace");
+        });
+        assertThat(eventsAfter(before)).contains("admin.access.reach.evaluated SUCCESS", "admin.access.reach.evaluated FAILURE", "questionDigest")
+                .doesNotContain("a:reader", "CONFIRMED", "secrets");
+    }
+
+    private static ObjectNode stepsOf(String source, String account) {
+        ObjectNode q = reachable(source, account, null).put("format", "access-steps-question/1");
+        q.remove("within");
+        return q;
+    }
+
+    @Test
+    @DisplayName("Whom an account could become is asked by its own route, with its own event and its own metric (ReachAndStepsApiIT has the answers)")
+    void stepChains() throws Exception {
+        long before = headSequence();
+        ObjectNode q = stepsOf(K8S_STEPS, "a:runner");
+        JsonNode d = JSON.readTree(send("POST", STEPS, ISSUER.adminToken(), q.toString()).body());
+        assertThat(d.get("format").asString()).isEqualTo("access-steps-evaluation/1");
+        assertThat(d.get("complete").asBoolean()).as(d.toString()).isTrue();
+        assertRefused(send("POST", STEPS, ISSUER.adminToken(), stepsOf(BIG, "a:runner").toString()), 422, "too-many-items");
+        assertRefused(service.withPlace(() -> unchecked(() -> send("POST", STEPS, ISSUER.adminToken(), q.toString()))), 429, "evaluation-running");
+        assertThat(eventsAfter(before)).contains("admin.access.steps.evaluated SUCCESS", "admin.access.steps.evaluated FAILURE").doesNotContain("a:runner", "admin.access.reach");
+        assertThat(metrics()).contains("identivyr_access_steps_evaluation_seconds_count{domain=\"kubernetes\",result=\"COMPLETE\"} 1",
+                "identivyr_access_steps_evaluation_seconds_count{domain=\"kubernetes\",result=\"BOUND\"} 1");
+        StepsQuestion read = questions.readSteps(q.toString().getBytes(StandardCharsets.UTF_8));
+        StepsQuestion longer = new StepsQuestion(read.domain(), read.source(), read.connectorType(), read.reads(), read.normalised(), (loaded, work) -> {
+            throw new EvaluationRefusedException("steps-max-lines");
+        });
+        assertThatThrownBy(() -> service.evaluate(longer, new Asker("someone", () -> true))).isInstanceOfSatisfying(AccessRefusal.class, e -> {
+            assertThat(e.kind() + " " + e.code()).isEqualTo("BOUND steps-max-lines");
+            assertThat(e.getMessage()).contains("no narrower question");
+        });
+    }
+
     @Test
     @DisplayName("The capabilities name the domain, its own sources only, its limits, and what is not supported")
     void capabilities() throws Exception {
@@ -845,14 +992,39 @@ class AccessApiIT {
         assertRefused(ask(question(BIG, "alice", "get", "pods")), 422, "too-many-items");
         assertRefused(ask(ok.deepCopy().put("format", "access-question/2")), 422, "unknown-format");
         assertRefused(ask(ok.deepCopy().put("domain", "no-such-domain")), 422, "unknown-domain");
-        assertRefused(send("POST", EVALUATIONS, token, "{"), 400, "not-json");
-        assertRefused(send("POST", EVALUATIONS, token, null), 400, "not-json");
-        assertRefused(send("POST", EVALUATIONS, token, ok + " ".repeat(1_000_000)), 413, "question-too-large");
+        for (String path : List.of(EVALUATIONS, INVERSE, REACH, STEPS)) {
+            assertRefused(send("POST", path, token, "{"), 400, "not-json");
+            assertRefused(send("POST", path, token, null), 400, "not-json");
+            assertRefused(send("POST", path, token, ok + " ".repeat(1_000_000)), 413, "question-too-large");
+            assertRefused(send("POST", path, token, ok.toString(), "text/plain"), 415, "not-json-media-type");
+        }
         assertRefused(send("POST", EVALUATIONS + "?user=alice", token, ok.toString()), 422, "question-in-url");
         for (String type : List.of("text/plain", "application/x-www-form-urlencoded", "application/xml", "nonsense")) {
             assertRefused(send("POST", EVALUATIONS, token, ok.toString(), type), 415, "not-json-media-type");
         }
         assertThat(ask(ok).statusCode()).as("and the next question is answered").isEqualTo(200);
+    }
+
+    @Test
+    @DisplayName("NFR-018: a question is taken only with the fields that the description permits, in both directions")
+    void onlyTheDescribedFields() throws Exception {
+        ApiDescription api = ApiDescription.read(CoreApiWitness.FILE);
+        String token = ISSUER.adminToken();
+        // Listed: a request for one object of a namespace needs the namespace, which no schema says.
+        ObjectNode url = question(K8S, "alice", "get", "pods");
+        url.putObject("request").put("verb", "get").put("url", "/metrics");
+        for (ObjectNode q : List.of(withGroups(question(K8S, "alice", "list", "pods"), "staff"), url,
+                privilege(PG, "16390", "SELECT", "pg.relation", S + "/5.17000"),
+                member(AD, "ann", "division"), person(AD, "e1", "division"))) {
+            for (var path : Map.of(EVALUATIONS, q, INVERSE, everybody(q)).entrySet()) {
+                for (var variant : api.variants("POST " + path.getKey(), path.getValue().toString()).entrySet()) {
+                    assertThat(send("POST", path.getKey(), token, variant.getKey()).statusCode() != 422).as(variant.getKey()).isEqualTo(variant.getValue());
+                }
+            }
+        }
+        for (var variant : api.variants("POST " + REACH, reachable(K8S, "a:reader", "a").toString()).entrySet()) {
+            assertThat(send("POST", REACH, token, variant.getKey()).statusCode() != 422).as(variant.getKey()).isEqualTo(variant.getValue());
+        }
     }
 
     // --- Gate 4: one at a time -------------------------------------------------------------------
@@ -898,6 +1070,9 @@ class AccessApiIT {
             long before = headSequence();
             assertRefused(ask(q), 503, "source-not-loadable");
             assertThat(eventsAfter(before)).contains("admin.access.evaluated FAILURE").contains("source-not-loadable");
+            assertRefused(send("POST", INVERSE, ISSUER.adminToken(), everybody(q).toString()), 503, "source-not-loadable");
+            assertRefused(send("POST", REACH, ISSUER.adminToken(), reachable(K8S, "a:reader", null).toString()), 503, "source-not-loadable");
+            assertRefused(send("POST", STEPS, ISSUER.adminToken(), stepsOf(K8S, "a:reader").toString()), 503, "source-not-loadable");
             owner.rollback();
         }
         assertThat(ask(q).statusCode()).isEqualTo(200);

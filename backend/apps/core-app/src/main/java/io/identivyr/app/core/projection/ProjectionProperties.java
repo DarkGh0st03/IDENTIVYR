@@ -33,7 +33,9 @@ public record ProjectionProperties(Freshness freshness, Integer maxPageSize, Int
             "hr-csv", Duration.ofDays(1),
             "kubernetes", Duration.ofHours(1),
             "postgresql", Duration.ofHours(6),
-            "active-directory", Duration.ofHours(6));
+            "active-directory", Duration.ofHours(6),
+            "keycloak", Duration.ofHours(6),
+            "midpoint", Duration.ofHours(6));
 
     static final Duration LAB_DEFAULT = Duration.ofDays(1);
 

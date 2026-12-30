@@ -5,7 +5,8 @@
 
 MODULE is a directory under backend/modules or backend (apps/core-app), already built by Maven (target/test-classes
 present and up to date). FAULTS may also name a file of src/main/resources, such as a migration. Tests that start a
-container need what they need in the build; every fault then has its own.
+container need what they need in the build; every fault then has its own. Two files of one name are told apart by the end
+of the path (connector-package/Shape.java).
 LIST defines FAULTS = [(name, file, old text, new text, expected)] with expected 'killed' or 'survives', FAST and SLOW:
 the test classes; SLOW run only when FAST do not see the fault, and may be empty. The sources are never changed: each fault is compiled
 into its own temporary directory. JAVA_HOME must be JDK 25. The first build of the class path needs Maven.
@@ -39,8 +40,14 @@ def main() -> int:
     sources = module / "src/main/java"
     faults = [f for f in listed["FAULTS"] if args.only in f[0]]
     named = {f[1] for f in faults}
-    files = [*sources.rglob("*.java"), *(p for p in resources.rglob("*") if p.name in named)]
-    texts = {p.name: (p, p.read_text(encoding="utf-8")) for p in files if p.name in named}
+    everything = [*sources.rglob("*.java"), *(p for p in resources.rglob("*") if p.is_file())]
+    found = {n: [p for p in everything if p.as_posix().endswith("/" + n)] for n in named}
+    for name, paths in found.items():
+        if len(paths) != 1:
+            print(f"{len(paths)} files are called {name}")
+            return 1
+    texts = {n: (p, p.read_text(encoding="utf-8")) for n, (p,) in found.items()}
+    files = [p for p in everything if p.suffix == ".java"]
     if len({f[0] for f in faults}) != len(faults) or len({f[1:4] for f in faults}) != len(faults):
         print("the list has duplicates")
         return 1
@@ -61,7 +68,7 @@ def main() -> int:
 
     def tests(classes: Path, names: list[str]) -> bool:
         cp = os.pathsep.join([str(classes), str(module / "target/test-classes"), classpath])
-        r = subprocess.run([str(java / "java"), "-XX:TieredStopAtLevel=1", "-jar", str(console), "execute", "--class-path", cp,
+        r = subprocess.run([str(java / "java"), "-XX:TieredStopAtLevel=1", f"-Dtests.class.path={cp}", "-jar", str(console), "execute", "--class-path", cp,
                             "--details=none", "--disable-banner", "--fail-fast", *[f"--select-class={n}" for n in names]],
                            cwd=module, capture_output=True, text=True)
         if r.returncode not in (0, 1):
@@ -75,10 +82,10 @@ def main() -> int:
             classes = directory / "classes"
             if resources.is_dir():
                 shutil.copytree(resources, classes)
-            compile_these = [str(p) for p in files if p.suffix == ".java" and p.name != file]
+            path = texts[file][0] if file else None
+            compile_these = [str(p) for p in files if p != path]
             if file:
-                path = texts[file][0]
-                changed = directory / file if path.suffix == ".java" else classes / path.relative_to(resources)
+                changed = directory / path.name if path.suffix == ".java" else classes / path.relative_to(resources)
                 changed.write_text(texts[file][1].replace(old, new), encoding="utf-8")
                 compile_these += [str(changed)] if path.suffix == ".java" else []
             compiled = subprocess.run([str(java / "javac"), "-nowarn", "-proc:none", "-parameters", "-d", str(classes), "-cp", classpath, *compile_these],

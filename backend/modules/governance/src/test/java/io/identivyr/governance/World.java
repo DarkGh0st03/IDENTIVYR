@@ -7,6 +7,7 @@ import io.identivyr.access.EntityRef;
 import io.identivyr.access.EvaluationProvenance;
 import io.identivyr.access.Reason;
 import io.identivyr.access.Witness;
+import io.identivyr.governance.CredentialFacts.Credential;
 import io.identivyr.governance.Facts.Account;
 import io.identivyr.governance.Facts.Association;
 import io.identivyr.governance.Facts.Binding;
@@ -14,6 +15,7 @@ import io.identivyr.governance.Facts.Coverage;
 import io.identivyr.governance.Facts.Employment;
 import io.identivyr.governance.Facts.Group;
 import io.identivyr.governance.Facts.Link;
+import io.identivyr.governance.Facts.LoginRole;
 import io.identivyr.governance.Facts.NonHuman;
 import io.identivyr.governance.Facts.Person;
 import io.identivyr.governance.Facts.RoleRef;
@@ -50,7 +52,7 @@ import java.util.function.Function;
  * A small enterprise for the tests: everything is observed, current and as declared until a test changes it.
  * {@code hr} has E1 active, E2 terminated and E3 on leave; {@code ad} and {@code k8s} start empty.
  */
-final class World {
+class World {
 
     static final Instant NOW = Instant.parse("2026-12-23T12:00:00Z");
     static final UUID RUN = new UUID(0, 1);
@@ -63,9 +65,19 @@ final class World {
     final List<Person> people = new ArrayList<>();
     final List<Account> accounts = new ArrayList<>();
     final List<NonHuman> nonHumans = new ArrayList<>();
+    final List<LoginRole> loginRoles = new ArrayList<>();
     final List<Binding> bindings = new ArrayList<>();
     final List<Group> groups = new ArrayList<>();
+    final List<DatabaseFacts.NamedObject> databaseObjects = new ArrayList<>();
+    final List<DatabaseFacts.RoleMembership> roleMemberships = new ArrayList<>();
+    final List<DatabaseFacts.PrivilegeGrant> privilegeGrants = new ArrayList<>();
+    final List<MidpointFacts.Person> midpointPeople = new ArrayList<>();
+    final List<MidpointFacts.Role> midpointRoles = new ArrayList<>();
+    final List<MidpointFacts.DirectoryObject> midpointAccounts = new ArrayList<>();
+    final List<MidpointFacts.DirectoryObject> midpointGroups = new ArrayList<>();
     final List<Coverage> coverage = new ArrayList<>();
+    final List<Credential> credentials = new ArrayList<>();
+    final List<CredentialFacts.Unobserved> credentialGaps = new ArrayList<>();
     final Map<String, Object> declarations = new LinkedHashMap<>();
     final Set<List<EntityRef>> members = new HashSet<>();
     Memberships memberships = answering((p, g) -> membership(p, g, members.contains(List.of(p, g)) ? Applicability.CONTEMPORARY : null),
@@ -155,12 +167,25 @@ final class World {
         return new Association(link, Optional.empty(), codes(reasons));
     }
 
+    /** Not settled, and it leads to these persons. */
+    static Association unsettled(boolean unknownNumber, EntityRef... persons) {
+        return new Association(Link.UNSETTLED, Optional.empty(), codes("candidate-rule"), Facts.Lead.to(List.of(persons), unknownNumber));
+    }
+
     static Account account(String id, boolean enabled, Association association) {
         return new Account(user(id), "Login-" + id, Optional.of(enabled), association, current("subtree:ou=x"));
     }
 
     static NonHuman robot(String id) {
         return new NonHuman(serviceAccount(id), "a", id, true, current("namespace:a"));
+    }
+
+    static EntityRef role(String oid) {
+        return new EntityRef("pg", "pg.role", oid);
+    }
+
+    static LoginRole role(String oid, String name, boolean canLogin) {
+        return new LoginRole(role(oid), name, canLogin, current("cluster"));
     }
 
     static Subject sa(String name) {
@@ -200,6 +225,18 @@ final class World {
         list("nonHumanOwners").add(map("source", object.source(), "type", object.type(), "namespace", namespace, "name", name, "owner", owner));
     }
 
+    /** Lists the PostgreSQL source {@code pg}, read completely, with the roles declared to be a person's. */
+    void server(String... personalRoles) {
+        clean("pg", "cluster", "pg.role");
+        declarations.put("databaseServers", new ArrayList<>(List.of(map("source", "pg", "personalRoles", new ArrayList<>(List.of(personalRoles))))));
+    }
+
+    /** Declares that this login role of {@code pg}, which {@link #server} listed, is this person's. */
+    @SuppressWarnings("unchecked")
+    void personal(String role, String person) {
+        ((List<Object>) ((Map<String, Object>) list("databaseServers").getFirst()).get("personalRoles")).add(map("name", role, "person", person));
+    }
+
     void approve(String name, RoleRef role, Subject... subjects) {
         List<Object> s = new ArrayList<>();
         for (Subject x : subjects) {
@@ -215,6 +252,31 @@ final class World {
             m.add(map("type", "ad.user", "name", u));
         }
         list("privilegedGroups").add(map("source", "ad", "name", group, "members", m));
+    }
+
+    /** Switches on G06 for these directories; nobody is allowed to lead to no person. */
+    void peopleOf(String... directories) {
+        List<Object> parts = new ArrayList<>();
+        for (String d : directories) {
+            parts.add(map("source", d, "allowed", new ArrayList<>()));
+        }
+        declarations.put("accountsWithoutPerson", parts);
+    }
+
+    @SuppressWarnings("unchecked")
+    void allow(String name, String id) {
+        Map<String, Object> entry = map("name", name, "reason", "test", "approvedBy", "owner");
+        if (id != null) {
+            entry.put("id", id);
+        }
+        ((List<Object>) ((Map<String, Object>) list("accountsWithoutPerson").getFirst()).get("allowed")).add(entry);
+    }
+
+    /** Switches on G07 for this pair of groups, each written as source and name. */
+    void incompatible(String id, String source1, String name1, String source2, String name2) {
+        declarations.putIfAbsent("incompatibleGroups", new ArrayList<>());
+        list("incompatibleGroups").add(map("id", id, "groups", new ArrayList<>(List.of(map("source", source1, "name", name1),
+                map("source", source2, "name", name2))), "reason", "test", "approvedBy", "owner"));
     }
 
     void accept(Finding f, String expiresAt) {
@@ -235,7 +297,45 @@ final class World {
     // --- Evaluation ---------------------------------------------------------------------------------------
 
     Facts facts() {
-        return new Facts(NOW, "c0", Map.of("hr", "1", "ad", "1", "k8s", "1"), people, accounts, nonHumans, bindings, groups, coverage);
+        Map<String, String> epochs = new HashMap<>(Map.of("hr", "1", "ad", "1", "k8s", "1"));
+        if (declarations.containsKey("databaseServers")) {
+            epochs.put("pg", "1");
+        }
+        coverage.forEach(c -> epochs.putIfAbsent(c.source(), "1"));
+        if (((List<?>) declarations.get("directories")).contains("ad2")) {
+            epochs.put("ad2", "1");
+        }
+        return new Facts(NOW, "c0", epochs, people, accounts, nonHumans, loginRoles, bindings, groups,
+                new DatabaseFacts(databaseObjects, roleMemberships, privilegeGrants),
+                new MidpointFacts(midpointPeople, midpointRoles, midpointAccounts, midpointGroups),
+                new CredentialFacts(credentials, credentialGaps), coverage);
+    }
+
+    /** A gap a reader reported for a source a policy names (G10): a whole source whose dates were not collected, etc. */
+    void credentialSourceGap(String source, String reason) {
+        credentialGaps.add(new CredentialFacts.Unobserved(new io.identivyr.access.EntityRef(source, "credential-coverage", source), reason));
+    }
+
+    /** Add a credential-policy entry (G10). Any of the three fields may be null to leave it out. */
+    void credentialPolicy(String source, String type, Integer maxAgeDays, Boolean expiryRequired, Integer warnBeforeDays) {
+        declarations.putIfAbsent("credentialPolicy", new ArrayList<>());
+        Map<String, Object> entry = map("source", source, "type", type, "reason", "test", "approvedBy", "owner");
+        if (maxAgeDays != null) {
+            entry.put("maxAgeDays", maxAgeDays);
+        }
+        if (expiryRequired != null) {
+            entry.put("expiryRequired", expiryRequired);
+        }
+        if (warnBeforeDays != null) {
+            entry.put("warnBeforeDays", warnBeforeDays);
+        }
+        list("credentialPolicy").add(entry);
+    }
+
+    /** Declare a PostgreSQL server (so a pg.role policy's source is valid). */
+    void databaseServer(String source) {
+        declarations.putIfAbsent("databaseServers", new ArrayList<>());
+        list("databaseServers").add(map("source", source, "personalRoles", new ArrayList<>()));
     }
 
     Evaluation evaluate() {
@@ -245,7 +345,8 @@ final class World {
     /** The same facts in another order. */
     World shuffled(long seed) {
         Random random = new Random(seed);
-        for (List<?> l : List.of(people, accounts, nonHumans, bindings, groups, coverage)) {
+        for (List<?> l : List.of(people, accounts, nonHumans, loginRoles, bindings, groups, databaseObjects, roleMemberships, privilegeGrants, midpointPeople,
+                midpointRoles, midpointAccounts, midpointGroups, coverage)) {
             Collections.shuffle(l, random);
         }
         return this;
@@ -287,9 +388,9 @@ final class World {
     /** An answer of a directory evaluator: a member in the given state, not a member if null. */
     static AccessResult membership(EntityRef principal, EntityRef group, Applicability member) {
         AccessQuery q = new AccessQuery(new AccessQuery.Subject(principal), Memberships.MEMBER, new AccessQuery.Resource(group));
-        EvaluationProvenance p = new EvaluationProvenance(NOW, "c0", Map.of("ad", "1"), "test", "1", Map.of(), Map.of());
+        EvaluationProvenance p = new EvaluationProvenance(NOW, "c0", Map.of(group.source(), "1"), "test", "1", Map.of(), Map.of());
         if (member == null) {
-            return new AccessResult.Denied(q, AccessResult.Layer.L1, covered(FreshnessState.FRESH), p);
+            return new AccessResult.Denied(q, AccessResult.Layer.L1, covered(group.source(), FreshnessState.FRESH), p);
         }
         return new AccessResult.Confirmed(q, AccessResult.Layer.L1, new Witness(q, List.of(new Witness.Step(Witness.StepKind.MEMBERSHIP,
                 "ad.member-of", principal, group, member, member == Applicability.CONTEMPORARY ? Set.of() : Set.of("evidence-stale"),
@@ -303,11 +404,11 @@ final class World {
 
     static AccessResult staleDenial(EntityRef principal, EntityRef group) {
         AccessResult r = membership(principal, group, Applicability.CONTEMPORARY);
-        return new AccessResult.Denied(r.query(), AccessResult.Layer.L1, covered(FreshnessState.STALE), r.provenance());
+        return new AccessResult.Denied(r.query(), AccessResult.Layer.L1, covered(group.source(), FreshnessState.STALE), r.provenance());
     }
 
-    private static DependencySet covered(FreshnessState age) {
-        return DependencySet.of(List.of(new DependencySet.Entry("ad", new CoverageEntryState(
+    private static DependencySet covered(String source, FreshnessState age) {
+        return DependencySet.of(List.of(new DependencySet.Entry(source, new CoverageEntryState(
                 new EntryKey("subtree:ou=x", Kind.RELATIONSHIP, "ad.member-of"), true, true, EntryResult.COMPLETE_ELIGIBLE, null, null,
                 null, null, null, new Freshness(age, null, null, null, Duration.ofHours(1)), List.of(), new EvidenceScope(RUN, "run")),
                 IdentityConfidence.CONFIRMED)));

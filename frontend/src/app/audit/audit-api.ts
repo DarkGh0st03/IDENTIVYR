@@ -42,22 +42,30 @@ const TEXTS = [
 ];
 const isText = (value: unknown): value is string => typeof value === 'string';
 
-function isEvent(value: unknown): value is AuditEvent {
+function isEvent(value: unknown, recordClass: string): value is AuditEvent {
   return (
-    isObject(value) && value['recordClass'] === 'AUDIT' && ['sequence', 'schemaVersion', 'hashVersion'].every((key) => Number.isSafeInteger(value[key])) &&
+    isObject(value) && value['recordClass'] === recordClass && ['sequence', 'schemaVersion', 'hashVersion'].every((key) => Number.isSafeInteger(value[key])) &&
     TEXTS.every((key) => isText(value[key])) &&
     ['targetType', 'targetId'].every((key) => value[key] === null || isText(value[key])) &&
     Array.isArray(value['relatedEventIds']) && value['relatedEventIds'].every(isText)
   );
 }
 
+/** Whether a value has the form of a page with complete events of one class. What they answer is for the caller to check. */
+export function isEventPage(value: unknown, recordClass: string): value is AuditEventPage {
+  return (
+    isObject(value) && Array.isArray(value['events']) && value['events'].length <= PAGE_SIZE && value['events'].every((e) => isEvent(e, recordClass)) &&
+    Number.isSafeInteger(value['nextAfter'])
+  );
+}
+
 /** Whether a value is the page that was asked for: complete events, each later than the one before and than `after`, up to `nextAfter`. */
 export function isAuditPage(value: unknown, after: number): value is AuditEventPage {
-  if (!isObject(value) || !Array.isArray(value['events']) || value['events'].length > PAGE_SIZE || !value['events'].every(isEvent)) {
+  if (!isEventPage(value, 'AUDIT') || 'search' in value) {
     return false;
   }
-  const numbers = [after, ...value['events'].map((e) => e.sequence)];
-  return numbers.every((n, i) => i === 0 || n > numbers[i - 1]) && value['nextAfter'] === numbers.at(-1);
+  const numbers = [after, ...value.events.map((e) => e.sequence)];
+  return numbers.every((n, i) => i === 0 || n > numbers[i - 1]) && value.nextAfter === numbers.at(-1);
 }
 
 export function isVerification(value: unknown): value is LedgerVerification {

@@ -47,7 +47,7 @@ describe('App shell', () => {
     const { fixture } = await render(true);
     const el = fixture.nativeElement as HTMLElement;
     const links = [...el.querySelectorAll('nav.shell-nav a')].map((a) => a.textContent?.trim());
-    expect(links).toEqual(['Overview', 'Identities', 'Principals', 'Access', 'Findings', 'Corrections', 'Sources', 'Audit', 'Session']);
+    expect(links).toEqual(['Overview', 'Posture', 'Identities', 'Principals', 'Non-human identities', 'Credentials', 'Relations', 'Access', 'Findings', 'Corrections', 'Sources', 'Audit', 'Session']);
     expect(q(el, 'signed-in-as')?.textContent).toContain('idv-admin');
     expect(el.querySelector('router-outlet')).not.toBeNull();
   });

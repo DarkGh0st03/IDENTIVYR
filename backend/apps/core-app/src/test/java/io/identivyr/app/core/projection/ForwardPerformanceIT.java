@@ -156,7 +156,7 @@ class ForwardPerformanceIT {
     /** {@code null} if it is refused. */
     private static AccessResult answer(AccessQuestion question, Loaded loaded, long maxWork) {
         try {
-            return question.evaluator().answer(loaded, null, maxWork).result();
+            return ((AccessQuestion.Answer) question.evaluator().answer(loaded, null, maxWork)).result();
         } catch (Work.ExhaustedException e) {
             return null;
         }

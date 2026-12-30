@@ -62,6 +62,14 @@ public final class ProjectionCursor {
         }
     }
 
+    /**
+     * The view of a listing that depends on what was asked: {@code name} with a digest of {@code parts}. The token
+     * is signed and not encrypted, so it repeats no question.
+     */
+    public static String view(String name, List<String> parts) {
+        return name + ":" + JdbcCurrentStateProjection.digest(JSON.writeValueAsString(parts));
+    }
+
     public String encode(Position p) {
         List<String> parts = new ArrayList<>(List.of("1", p.evaluatedAt().toString(), p.source(), p.view(), p.epoch()));
         parts.addAll(p.after());

@@ -26,12 +26,11 @@ import subprocess
 import sys
 import tempfile
 
-from maintenance import HERE, PROJECT, REPOSITORY, SECRETS, SETTINGS, Database, Failure, digest, summary_sql
+from maintenance import HERE, PROJECT, REPOSITORY, SECRETS, SETTINGS, KEYCLOAK, Failure, digest, summary_sql
 
 FORMAT = 1
 KIND = "identivyr-keycloak"
 DUMP = "keycloak.dump"
-KEYCLOAK = Database("keycloak", "postgres", "keycloak", "public", "keycloak", None, False)
 # What belongs to one run of Keycloak or to one sign-in. Their rows are not copied, so no session comes back.
 SESSIONS = ("auth_session", "jgroups_ping", "offline_client_session", "offline_user_session", "root_auth_session", "single_use_object")
 # What people and time change. Every other table is the realm: its settings, clients, roles and keys.

@@ -1,6 +1,6 @@
 # Install from zero
 
-From a clean checkout to a running laboratory: two people who sign in, a console, and a Kubernetes cluster that IDENTIVYR reads. All data are synthetic. Everything runs on one machine and listens on its loopback address only.
+From a clean checkout to a running laboratory: three people who sign in, a console, and a Kubernetes cluster that IDENTIVYR reads. All data are synthetic. Everything runs on one machine and listens on its loopback address only.
 
 This is a laboratory. Do not connect it to real identities, real credentials or production systems.
 
@@ -21,10 +21,10 @@ This is a laboratory. Do not connect it to real identities, real credentials or 
 - These ports must be free on 127.0.0.1: 4200, 8080, 8083, 8180, 8444, 15432, 15433, 15434, 18080 and 18443.
 - cgroup v2: `stat -fc %T /sys/fs/cgroup` answers `cgroup2fs`. With cgroup v1 the cluster needs one more setting: see [Troubleshooting](troubleshooting.md).
 - The first run downloads programs, images and libraries. No account is needed. Behind a proxy that allows only some hosts, these are needed: `github.com` and the hosts of its downloads, `dl.k8s.io`, Docker Hub, `quay.io` and `cdn01.quay.io`, `repo.maven.apache.org`, `registry.npmjs.org`. The Active Directory lab also needs the package mirrors of Debian.
-- The first `up` also builds the PostgreSQL image of the lab, with packages of Alpine and of Go. Docker must reach `cdn.alpinelinux.org`, `proxy.golang.org` and `sum.golang.org`. **This build was tried only with changes for a restricted network, never as it is on an ordinary one.**
+- The first `up` also builds the PostgreSQL image of the lab, with packages of Alpine and of Go. Docker must reach `cdn.alpinelinux.org`, `proxy.golang.org` and `sum.golang.org`. On an ordinary network this build ran as it is, in the public CI.
 - Docker's host must not be in FIPS mode. `up` checks this and refuses otherwise.
 
-**You already have a lab of an older version?** Do not start here: follow [Upgrade from M1.5](hardening.md#10-upgrade-from-m15), which keeps its data.
+**You already have a lab of an older version?** Do not start here: follow [Upgrade from v1.0](hardening.md#12-upgrade-from-v10) or [from M1.5](hardening.md#10-upgrade-from-m15), which keep its data.
 
 The commands below run from the root of the repository, in one shell.
 
@@ -83,20 +83,23 @@ infra/admin-plane/admin-plane.sh kubernetes-discover    # Kubernetes
 
 The second command creates an identity that may only list permissions, checks that the cluster refuses it everything else, reads the cluster several times, and compares what was stored with what is really there. It ends with `M1.2 discovery verified`. Run it once: a second time on the same data it ends with an error, although what it read is correct. See [Reading a source again](troubleshooting.md#reading-a-source-again).
 
-## 7. The two people
+## 7. The three people
 
 | Account | May | Temporary password in |
 | --- | --- | --- |
-| `idv-admin` | use the console; request a remediation | `infra/admin-plane/.secrets/initial_admin_password` |
+| `idv-admin` | use the console, except the audit record; request a remediation | `infra/admin-plane/.secrets/initial_admin_password` |
 | `idv-approver` | approve or reject a remediation; no console | `infra/admin-plane/.secrets/initial_approver_password` |
+| `idv-auditor` | read and verify the audit record of the core, in the console; nothing else | `infra/admin-plane/.secrets/initial_auditor_password` |
 
 At the first sign-in each enrols an authenticator app and chooses a password of at least 14 characters. If the app cannot scan the code, "Unable to scan?" shows the key.
+
+The sign-in page has a certificate of the lab's own authority, which your browser does not know. Do not pass the warning: [add the authority to the browser](channels.md#4-the-browser) once.
 
 ## 8. The next step
 
 Go on with the [demonstration](demo.md). `demo.py start` also starts the core on port 8080, which the console needs. The guide of the demonstration says how to start the console.
 
-At `http://localhost:4200/`, as `idv-admin`, the console shows the identities and accounts that were read, how complete each source is, the findings, the corrections and the audit events of the core. It also answers questions about access: whether one account has a permission, and who has it. One request of the console changes something: the proposal of a correction. Stop it with Ctrl+C.
+At `http://localhost:4200/`, as `idv-admin`, the console shows the identities and accounts that were read, how complete each source is, the findings and the corrections. The audit events of the core are for `idv-auditor`, who sees nothing else. The console also answers questions about access: whether one account has a permission, and who has it. One request of the console changes something: the proposal of a correction. Stop it with Ctrl+C.
 
 ## 9. Other targets
 

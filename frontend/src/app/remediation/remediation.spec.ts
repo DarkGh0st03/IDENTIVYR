@@ -3,13 +3,15 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
 import { Router } from '@angular/router';
 import { REMEDIATION_DETAIL, REMEDIATION_LIST, violations } from '../../testing/contract-schema';
+import * as CLUSTER from '../../testing/governance-cluster-documents';
 import * as LAB from '../../testing/governance-lab-documents';
 import { all, carriesOverride, open, overridden, q, rows, settle } from '../../testing/page-harness';
 import * as DOC from '../../testing/remediation-documents';
 import * as REAL from '../../testing/remediation-lab-documents';
+import { SessionRoles } from '../auth/session-roles';
 import { FINDINGS_URL } from '../governance/governance-api';
 import { BindingDivergence, FindingDocument } from '../governance/governance.models';
-import { REMEDIATIONS_URL, notProposable, proposalFailure, webAddress } from './remediation-api';
+import { REMEDIATIONS_URL, neverProposable, notProposable, proposalFailure, webAddress } from './remediation-api';
 import { RemediationDetail, RemediationSummary } from './remediation.models';
 import { standing } from './remediation-text';
 
@@ -104,7 +106,7 @@ describe('Proposing a correction', () => {
   it.each([
     [404, 'no-remediable-finding', 'latest evaluation has no such'], [409, 'source-not-configured', 'not configured'],
     [409, 'binding-not-current', 'Run a discovery'], [409, 'not-one-service-account', 'by hand'], [409, 'finding-outdated', 'new evaluation'],
-    [409, 'not-expressible', 'by hand'], [409, 'already-open', 'Follow that one'], [503, 'decision-expired', 'Try again'],
+    [409, 'not-expressible', 'by hand'], [409, 'already-open', 'Follow that one'], [503, 'decision-expired', 'Try again'], [429, 'request-limit', 'Wait a moment, then propose again. Nothing was recorded.'],
     [409, 'a-new-code', 'does not know'], [409, 'toString', 'does not know'],
   ])('explains the refusal %i %s', async (status, code, words) => {
     const { request, harness, el } = await sent();
@@ -220,6 +222,20 @@ describe('Proposing a correction', () => {
     expect(text(el, 'not-proposable')).toContain(words);
   });
 
+  it.each([
+    [['platform-viewer'], 'platform-operator'],
+    [['platform-operator', 'platform-auditor'], 'platform-auditor too'],
+    [['platform-operator'], null],
+  ])('offers it to %j only if the core would take it, and says why not', async (roles, words) => {
+    const p = await finding(FINDING);
+    expect(q(p.el, 'propose')).not.toBeNull(); // not known yet: the core decides
+    void TestBed.inject(SessionRoles).load();
+    p.http.expectOne('/api/v1/admin/session').flush({ roles });
+    await settle(p.harness);
+    expect(q(p.el, 'propose') === null).toBe(words !== null);
+    expect(text(p.el, 'not-proposable')).toContain(words ?? '');
+  });
+
   it('offers nothing for a finding whose parts disagree', async () => {
     const { el } = await finding(vary(FINDING, (d) => (d.history[0].change = 'CLOSED_COMPLIANT')));
     expect(q(el, 'propose')).toBeNull();
@@ -229,6 +245,59 @@ describe('Proposing a correction', () => {
   it('is not on findings of other rules', async () => {
     expect(q((await finding(LAB.LAB_LEAVER)).el, 'correction')).toBeNull();
     expect(notProposable(FINDING.finding)).toBeNull();
+  });
+});
+
+describe('No correction of a cluster binding or of one that is missing', () => {
+  const EVERY_STATE = Object.values(CLUSTER).filter((d): d is FindingDocument => 'finding' in d);
+  const NOW = 'The binding was not found, so there is nothing to delete. If it was removed on purpose, its approval has to leave the declarations.';
+  const THEN = 'This finding is about a binding that was not found, and a correction from here only deletes one.';
+  const WIDE = 'Only a binding of a single namespace can be corrected from here. One of the whole cluster is corrected by hand.';
+  /** What is said of today is said only if the latest evaluation confirmed it, and not if the answer contradicts itself. */
+  const words = ({ finding: f }: FindingDocument, doubtful: boolean) =>
+    f.state === 'CLOSED' && !doubtful ? 'The finding is closed.'
+    : f.kind === 'cluster-binding-divergence' ? WIDE
+    : doubtful || f.change === 'NOT_VERIFIABLE' ? THEN : NOW;
+
+  it.each(EVERY_STATE.map((d) => [`${d.finding.kind} ${d.finding.change}`, d] as const))('is offered or promised: %s', async (_, document) => {
+    const contradictory = vary(document, (c) => (c.history[0].change = c.finding.state === 'OPEN' ? 'CLOSED_COMPLIANT' : 'OPENED'));
+    for (const [d, doubtful] of [[document, false], [contradictory, true]] as const) {
+      const { el } = await finding(d);
+      expect(q(el, 'propose')).toBeNull();
+      expect(text(el, 'not-proposable')).toContain(words(d, doubtful));
+      expect(text(el, 'not-proposable')).not.toMatch(/less than was approved|comes? first/);
+      TestBed.resetTestingModule();
+    }
+  });
+
+  it('is not explained by an absence that the latest evaluation did not confirm', async () => {
+    const said: Record<string, string> = {};
+    for (const name of ['CLUSTER_MISSING', 'CLUSTER_JUDGED_AS_OBSERVED', 'CLUSTER_MISSING_NOT_VERIFIABLE', 'CLUSTER_CAME_BACK', 'CLUSTER_WITHDRAWN', 'CLUSTER_ABSENT'] as const) {
+      said[name] = text((await finding(CLUSTER[name])).el, 'not-proposable').replace('No correction can be proposed from here. ', '');
+      TestBed.resetTestingModule();
+    }
+    const closed = 'The finding is closed.';
+    expect(said).toEqual({
+      CLUSTER_MISSING: NOW, CLUSTER_JUDGED_AS_OBSERVED: THEN, CLUSTER_MISSING_NOT_VERIFIABLE: THEN,
+      CLUSTER_CAME_BACK: closed, CLUSTER_WITHDRAWN: closed, CLUSTER_ABSENT: closed,
+    });
+  });
+
+  it('is not offered even for a single service account, nor for a kind that is not known', async () => {
+    const single = (CLUSTER.CLUSTER_NOT_APPROVED.finding.shown.detail as BindingDivergence).observed.subjects;
+    expect(single.map((s) => s.kind)).toEqual(['ServiceAccount']);
+    expect(notProposable(CLUSTER.CLUSTER_NOT_APPROVED.finding)).toContain('whole cluster');
+    const unknown = vary(LAB.LAB_BINDING_NEW, (d) => (d.finding.shown.detail = { kind: 'new-kind' } as never));
+    expect(neverProposable(unknown.finding, false)).toBe('The console knows no correction for this kind of finding.');
+    expect(text((await finding(unknown)).el, 'not-proposable')).toContain('knows no correction');
+  });
+
+  it('while one of a namespace is still proposed', async () => {
+    const { el, harness } = await finding(LAB.LAB_BINDING_NEW);
+    click(el, 'propose');
+    await settle(harness);
+    expect(neverProposable(LAB.LAB_BINDING_NEW.finding, false)).toBeNull();
+    expect(text(el, 'proposal')).toContain('idv-ns-2/idv-hotfix');
   });
 });
 

@@ -55,4 +55,47 @@ interface AccessDomain {
      * @throws AccessRefusal if it is not one, or could not be a real request
      */
     InverseQuestion readInverse(String source, JsonNode question);
+
+    /** What no list of what an account reaches covers. Only for a domain that answers with {@code access-reach-evaluation/1}. */
+    default List<String> reachLimits() {
+        return List.of();
+    }
+
+    /**
+     * Reads "what does this subject reach?".
+     *
+     * @throws AccessRefusal if it is not such a question, or if the domain does not answer it
+     */
+    default ReachQuestion readReach(String source, JsonNode question) {
+        throw AccessRefusal.question("reach-not-supported", "what a subject reaches is answered by the domains that the capabilities name for it");
+    }
+
+    /** Whether it answers {@link #readReach} with what a role has: {@code role-reach-evaluation/1}. */
+    default boolean answersRoleReach() {
+        return false;
+    }
+
+    /** Whether it answers {@link #readReach} with the groups of a principal: {@code membership-reach-evaluation/1}. */
+    default boolean answersMembershipReach() {
+        return false;
+    }
+
+    /** What to do if a list of what a subject reaches is longer than one answer may be. */
+    default String longerThanOneAnswer() {
+        return "the list is longer than one answer may be";
+    }
+
+    /** Whether it answers {@link #readSteps}. */
+    default boolean answersSteps() {
+        return false;
+    }
+
+    /**
+     * Reads "whom could this identity become?".
+     *
+     * @throws AccessRefusal if it is not such a question, or if the domain does not answer it
+     */
+    default StepsQuestion readSteps(String source, JsonNode question) {
+        throw AccessRefusal.question("steps-not-supported", "chains of steps are answered by the domains that the capabilities name for them");
+    }
 }

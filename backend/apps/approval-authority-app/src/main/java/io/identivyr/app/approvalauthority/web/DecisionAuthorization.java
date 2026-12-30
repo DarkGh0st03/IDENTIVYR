@@ -3,6 +3,7 @@ package io.identivyr.app.approvalauthority.web;
 import io.identivyr.app.approvalauthority.operation.Person;
 import io.identivyr.app.approvalauthority.operation.Refusal;
 import io.identivyr.app.approvalauthority.operation.Refusal.Reason;
+import io.identivyr.platform.security.IdentityProviderChannel;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
@@ -49,10 +50,14 @@ final class DecisionAuthorization {
     }
 
     private final WebProperties properties;
+    private final IdentityProviderChannel channel;
     private final Clock clock;
 
-    DecisionAuthorization(WebProperties properties, Clock clock) {
+    DecisionAuthorization(WebProperties properties, IdentityProviderChannel channel, Clock clock) {
+        // Every other address of the identity provider is made from this one.
+        channel.require("identivyr.authority.web.issuer", properties.issuer(), properties.issuer());
         this.properties = properties;
+        this.channel = channel;
         this.clock = clock;
     }
 
@@ -113,11 +118,7 @@ final class DecisionAuthorization {
     private void requireActive(String subject, String token, Role role) {
         HttpURLConnection connection = null;
         try {
-            connection = (HttpURLConnection) URI.create(properties.endpoint("userinfo")).toURL().openConnection();
-            connection.setInstanceFollowRedirects(false);
-            connection.setConnectTimeout((int) properties.timeout().toMillis());
-            connection.setReadTimeout((int) properties.timeout().toMillis());
-            connection.setUseCaches(false);
+            connection = channel.connection(URI.create(properties.endpoint("userinfo")), properties.timeout());
             connection.setRequestProperty("Authorization", "Bearer " + token);
             connection.setRequestProperty("Accept", "application/json");
             int status = connection.getResponseCode();
@@ -142,6 +143,7 @@ final class DecisionAuthorization {
             }
             throw new Refusal(Reason.NOT_PERMITTED);
         } catch (IOException | tools.jackson.core.JacksonException e) {
+            channel.failed(e);
             LOG.warn("Decision refused: the identity provider could not be asked ({})", e.getClass().getSimpleName());
             throw new Refusal(Reason.UNVERIFIABLE);
         } finally {

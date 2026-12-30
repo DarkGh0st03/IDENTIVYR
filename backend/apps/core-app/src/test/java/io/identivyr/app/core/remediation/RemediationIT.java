@@ -5,6 +5,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.identivyr.app.core.access.SourceLoader;
 import io.identivyr.app.core.persistence.JdbcLedger;
+import io.identivyr.app.core.persistence.LedgerComparisonTool;
+import io.identivyr.app.core.persistence.LedgerComparisons;
 import io.identivyr.app.core.persistence.PlatformTestDatabase;
 import io.identivyr.app.core.projection.RemediationCluster;
 import io.identivyr.app.core.remediation.RemediableFindings.RemediableFinding;
@@ -27,6 +29,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.Callable;
@@ -84,6 +87,7 @@ class RemediationIT {
         RemediationProperties properties = new RemediationProperties(false, null, null,
                 List.of(new Source(cluster.source, EXECUTOR, accessReview)), VERIFIER, null, MARGIN, null, null);
         return new RemediationService(properties, new JdbcRemediationStore(cluster.dataSource(), ledger), ledger,
+                new LedgerComparisons(cluster.dataSource(), cluster.clock()),
                 new ClusterObservation(cluster.projection()), authority,
                 new ResidualAccess(new SourceLoader(cluster.projection(), new SourceLoader.Bounds(1, 1000, 100, 100, Duration.ofSeconds(30)))),
                 cluster.clock());
@@ -800,6 +804,64 @@ class RemediationIT {
         authority.operations.get(r.id()).state = "PENDING_APPROVAL";
         service.advance();
         assertThat(now(r).last().reported().authorityState()).isEqualTo("PENDING_APPROVAL");
+    }
+
+    @Test
+    @DisplayName("SR-030: after a comparison that found nothing wrong the position goes to the authority at the next turn, once; after any other it does not")
+    void aGoodComparisonSendsThePosition() {
+        LedgerComparisonTool tool = new LedgerComparisonTool(cluster.dataSource());
+        service.advance();
+        assertThat(authority.checkpoints).as("after a restart").isEqualTo(1);
+        Map<Long, String> kept = Map.of(authority.lastCheckpoint.sequence(), authority.lastCheckpoint.hash());
+        LedgerComparisonTool.append(cluster.dataSource());
+        assertThat(tool.compare(Map.of(1L, "f".repeat(64)))).isEqualTo("DIFFERENT");
+        service.advance();
+        assertThat(authority.checkpoints).as("a difference sends nothing").isEqualTo(1);
+
+        assertThat(tool.compare(kept)).as("not the list of before").isEqualTo("DIFFERENT");
+        assertThat(tool.compare(kept, true)).isEqualTo("EQUAL");
+        long compared = ledger.head().lastSequence();
+        authority.away = true;
+        service.advance();
+        authority.away = false;
+        service.advance();
+        assertThat(authority.lastCheckpoint.sequence()).isEqualTo(compared);
+        assertThat(authority.checkpoints).isEqualTo(2);
+        LedgerComparisonTool.append(cluster.dataSource());
+        service.advance();
+        assertThat(authority.checkpoints).as("once").isEqualTo(2);
+        assertThat(authority.rewound).isZero();
+    }
+
+    @Test
+    @DisplayName("O4: proposals and comparisons at the same time: the authority is never given a lower position, and no proposal is lost")
+    void comparisonsDoNotCrossProposals() throws Exception {
+        service.advance();
+        LedgerComparisonTool tool = new LedgerComparisonTool(cluster.dataSource());
+        java.util.concurrent.atomic.AtomicBoolean done = new java.util.concurrent.atomic.AtomicBoolean();
+        var comparing = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+            int count = 0;
+            while (!done.get()) {
+                AuthorityClient.Checkpoint last = authority.lastCheckpoint;
+                tool.compare(Map.of(last.sequence(), last.hash()));
+                count++;
+            }
+            return count;
+        });
+        try {
+            for (int i = 0; i < 25; i++) {
+                Remediation r = propose();
+                service.advance();
+                assertThat(now(r).state()).isEqualTo(State.SUBMITTED);
+                authority.operations.get(r.id()).state = "WITHDRAWN";
+                service.advance();
+                assertThat(now(r).last().conclusion()).isEqualTo(Conclusion.NOT_CHANGED);
+            }
+        } finally {
+            done.set(true);
+        }
+        assertThat(comparing.get()).isGreaterThan(5);
+        assertThat(authority.rewound).isZero();
     }
 
     @Test

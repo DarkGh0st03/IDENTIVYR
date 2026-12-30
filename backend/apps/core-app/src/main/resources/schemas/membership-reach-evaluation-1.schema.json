@@ -1,0 +1,138 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:identivyr:membership-reach-evaluation:1",
+  "title": "membership-reach-evaluation/1",
+  "description": "The groups of an account, a computer or a group in its Active Directory domain (FR-049, ADR-056 §13). What the groups permit is not observed: show elsewhere before the list. A refusal is another document, access-refusal/1.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format", "question", "elsewhere", "layer", "subjectObserved", "complete", "why", "groups", "lines", "provenance", "digests", "limits"],
+  "properties": {
+    "format": {"const": "membership-reach-evaluation/1"},
+    "question": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["format", "domain", "source", "subject", "within"],
+      "properties": {
+        "format": {"const": "access-reach-question/1"},
+        "domain": {"const": "active-directory-membership"},
+        "source": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,62}$"},
+        "subject": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "type", "nativeId"],
+          "properties": {
+            "kind": {"const": "account"},
+            "type": {"enum": ["ad.user", "ad.computer", "ad.group"]},
+            "nativeId": {"type": "string", "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"}
+          }
+        },
+        "within": {"const": null}
+      }
+    },
+    "elsewhere": {
+      "const": "not-observed",
+      "description": "What these groups permit, in the directory or in any other system. Nothing here says that they permit something, or nothing."
+    },
+    "layer": {"const": "L1"},
+    "subjectObserved": {"type": "boolean", "description": "Whether the principal is known to exist. If not, an empty list does not mean that it is in no group."},
+    "complete": {"const": false, "description": "Never true: a group outside what the connector reads can have any member."},
+    "why": {"type": "array", "items": {"$ref": "#/$defs/reason"}, "minItems": 1},
+    "groups": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["known", "undecided", "onlyCounted", "undecidedGroups", "causes"],
+      "properties": {
+        "known": {"type": "integer", "minimum": 0, "description": "How many groups were observed."},
+        "undecided": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Of how many of them it cannot be told, those on a line included. Of the rest that is on no line the principal is not a member."
+        },
+        "onlyCounted": {"type": "boolean", "description": "Whether they are too many to be named."},
+        "undecidedGroups": {"type": "array", "items": {"$ref": "#/$defs/reference"}},
+        "causes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["reason", "groups"],
+            "properties": {
+              "reason": {"$ref": "#/$defs/reason"},
+              "groups": {"type": "integer", "minimum": 1, "description": "How many groups it leaves open. One group can have several causes."}
+            }
+          }
+        }
+      },
+      "oneOf": [
+        {"properties": {"onlyCounted": {"const": true}, "undecided": {"minimum": 1}, "undecidedGroups": {"maxItems": 0}}},
+        {"properties": {"onlyCounted": {"const": false}, "undecided": {"const": 0}, "undecidedGroups": {"maxItems": 0}}},
+        {"properties": {"onlyCounted": {"const": false}, "undecided": {"minimum": 1}, "undecidedGroups": {"minItems": 1}}}
+      ]
+    },
+    "lines": {"type": "array", "items": {"$ref": "#/$defs/line"}},
+    "provenance": {"$ref": "#/$defs/provenance"},
+    "digests": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["question"],
+      "properties": {"question": {"type": "string", "pattern": "^[0-9a-f]{64}$"}}
+    },
+    "limits": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}}
+  },
+  "$defs": {
+    "reason": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "detail"],
+      "properties": {"code": {"type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"}, "detail": {"type": "string"}}
+    },
+    "reference": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "type", "nativeId"],
+      "properties": {"source": {"type": "string", "minLength": 1}, "type": {"type": "string", "minLength": 1}, "nativeId": {"type": "string", "minLength": 1}},
+      "description": "A native reference. The model has no display name."
+    },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["evaluatedAt", "configurationDigest", "epochs", "evaluator", "evaluatorVersion", "domain", "assumptions"],
+      "properties": {
+        "evaluatedAt": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z$"},
+        "configurationDigest": {"type": "string", "minLength": 1},
+        "epochs": {"type": "object", "additionalProperties": {"type": "string", "minLength": 1}},
+        "evaluator": {"type": "string", "minLength": 1},
+        "evaluatorVersion": {"type": "string", "minLength": 1},
+        "domain": {"type": "object", "additionalProperties": {"type": "string"}},
+        "assumptions": {"type": "object", "additionalProperties": {"type": "string"}}
+      }
+    },
+    "line": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["group", "how", "outcome", "currency", "reasons", "through"],
+      "properties": {
+        "group": {"$ref": "#/$defs/reference"},
+        "how": {"enum": ["direct", "primary-group", "nested"]},
+        "outcome": {"enum": ["CONFIRMED", "UNKNOWN"]},
+        "currency": {"enum": ["CONTEMPORARY", "UNCERTAIN", null]},
+        "reasons": {"type": "array", "items": {"$ref": "#/$defs/reason"}},
+        "through": {"type": "array", "items": {"$ref": "#/$defs/reference"}, "description": "The groups between the principal and this one, in order."}
+      },
+      "allOf": [
+        {
+          "oneOf": [
+            {"properties": {"outcome": {"const": "CONFIRMED"}, "currency": {"enum": ["CONTEMPORARY", "UNCERTAIN"]}}},
+            {"properties": {"outcome": {"const": "UNKNOWN"}, "currency": {"const": null}}}
+          ]
+        },
+        {
+          "oneOf": [
+            {"properties": {"how": {"const": "nested"}, "through": {"minItems": 1}}},
+            {"properties": {"how": {"enum": ["direct", "primary-group"]}, "through": {"maxItems": 0}}}
+          ]
+        }
+      ]
+    }
+  }
+}

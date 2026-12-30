@@ -5,15 +5,18 @@ import io.identivyr.access.AccessQuery;
 import io.identivyr.access.AccessResult;
 import io.identivyr.access.AccessResult.Outcome;
 import io.identivyr.access.EvaluationProvenance;
+import io.identivyr.access.Reads;
 import io.identivyr.access.Work;
 import io.identivyr.access.EntityRef;
 import io.identivyr.app.core.access.SourceLoader.Loaded;
 import io.identivyr.identity.Results.Association;
 import io.identivyr.identity.Results.CorrelationResult;
+import java.time.Instant;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.function.BiFunction;
 
 /**
@@ -21,11 +24,12 @@ import java.util.function.BiFunction;
  *
  * @param domain the evaluator's domain, as the capabilities name it
  * @param connectorType the kind of source the domain can be asked about
+ * @param reads what the evaluator reads of the source; empty if it can look at any item
  * @param normalised the question as it was understood, every field present, in a fixed order
  * @param aboutPerson whether the answer needs the identities, read in the same snapshot as the source
  * @param evaluator answers it from the loaded source
  */
-public record AccessQuestion(AccessDomain domain, String source, String connectorType, Map<String, Object> normalised,
+public record AccessQuestion(AccessDomain domain, String source, String connectorType, Optional<Reads> reads, Map<String, Object> normalised,
         boolean aboutPerson, Evaluator evaluator) implements AskedQuestion {
 
     /** Answers from the loaded source; {@code identities} is {@code null} unless the question is about a person. */
@@ -33,7 +37,7 @@ public record AccessQuestion(AccessDomain domain, String source, String connecto
     public interface Evaluator {
 
         /** @param maxWork steps of everything that is evaluated for this question; beyond them there is no answer */
-        Answer answer(Loaded loaded, CorrelationResult identities, long maxWork);
+        ForwardAnswer answer(Loaded loaded, CorrelationResult identities, long maxWork);
     }
 
     /**
@@ -42,7 +46,7 @@ public record AccessQuestion(AccessDomain domain, String source, String connecto
      * @param person for a question about a person the account it was said of; otherwise {@code null}
      * @param direct for a POTENTIAL what is known of the access without the step, DENIED or UNKNOWN; otherwise {@code null}
      */
-    public record Answer(AccessResult result, PersonAccount person, AccessResult direct) {
+    public record Answer(AccessResult result, PersonAccount person, AccessResult direct) implements ForwardAnswer {
 
         public Answer {
             Objects.requireNonNull(result, "result");
@@ -52,6 +56,21 @@ public record AccessQuestion(AccessDomain domain, String source, String connecto
             if (direct != null && (direct.outcome() != Outcome.DENIED && direct.outcome() != Outcome.UNKNOWN || !direct.query().equals(result.query()))) {
                 throw new IllegalArgumentException("the direct access of a POTENTIAL is that of the same question, and is DENIED or UNKNOWN");
             }
+        }
+
+        @Override
+        public Outcome outcome() {
+            return result.outcome();
+        }
+
+        @Override
+        public Instant evaluatedAt() {
+            return result.provenance().evaluatedAt();
+        }
+
+        @Override
+        public Map<String, Object> document(AccessQuestion question) {
+            return AccessDocuments.evaluation(question, this);
         }
 
         /**
@@ -77,15 +96,16 @@ public record AccessQuestion(AccessDomain domain, String source, String connecto
     }
 
     /** A question that names its subject in the source itself. */
-    public AccessQuestion(AccessDomain domain, String source, String connectorType, Map<String, Object> normalised,
-            BiFunction<Loaded, Work, Answer> evaluator) {
-        this(domain, source, connectorType, normalised, false, (loaded, identities, maxWork) -> evaluator.apply(loaded, Work.atMost(maxWork)));
+    public AccessQuestion(AccessDomain domain, String source, String connectorType, Optional<Reads> reads, Map<String, Object> normalised,
+            BiFunction<Loaded, Work, ForwardAnswer> evaluator) {
+        this(domain, source, connectorType, reads, normalised, false, (loaded, identities, maxWork) -> evaluator.apply(loaded, Work.atMost(maxWork)));
     }
 
     public AccessQuestion {
         Objects.requireNonNull(domain, "domain");
         Objects.requireNonNull(source, "source");
         Objects.requireNonNull(connectorType, "connector type");
+        Objects.requireNonNull(reads, "reads");
         Objects.requireNonNull(evaluator, "evaluator");
         normalised = Collections.unmodifiableMap(new LinkedHashMap<>(normalised));
     }

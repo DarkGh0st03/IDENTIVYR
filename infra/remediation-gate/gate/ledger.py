@@ -1,4 +1,4 @@
-"""The core's ledger in the hands of whoever administers its database (L01-L04). verification.sh drives it.
+"""The core's ledger in the hands of whoever administers its database (L01-L05). verification.sh drives it.
 
   python3 -m gate.ledger save              every hash recomputed here; a copy to come back to
   python3 -m gate.ledger tamper CASE       with the core stopped, as the database's superuser, without the triggers
@@ -25,6 +25,7 @@ from .verification import EXPECTED, SOURCE, core, people
 WORK, CORE_DB, APPROVAL_DB = Path(os.environ["GATE_V_WORK"]), os.environ["GATE_V_PLATFORM_DB"], os.environ["GATE_V_APPROVAL_DB"]
 VERIFICATION = "/api/v1/admin/ledger/verification"
 CUT, GROWN = 10, 15
+REPORT = SOURCE / ".lab-data" / os.environ.get("IDV_LAB_PROJECT", "identivyr-admin") / "administration/checks/report.json"
 UNGUARDED = "SET session_replication_role = replica; "
 
 
@@ -129,7 +130,7 @@ def tamper(case: str) -> None:
             statements.append(f"UPDATE identivyr.ledger_head SET last_hash = '\\x{previous}';")
         remember(forged=forged["sequence"])
     else:
-        last = remember()["checkpoint"][0] - (CUT if case == "L03" else 0)
+        last = remember()["checkpoint"][0] - {"L03": CUT, "L05": 1}.get(case, 0)
         held = events()
         remember(removed=len(held) - last)
         statements.append(f"DELETE FROM identivyr.ledger_event WHERE sequence > {last}; "
@@ -160,15 +161,30 @@ def product_compares() -> int:
     return int(differ[1]) if differ else 0
 
 
+def periodic_check(keep: bool = False) -> dict:
+    """What the operator runs every hour (ADR-062), and the report that it leaves outside the databases. The product takes from the
+    report before what it goes on saying of the last problem: keep leaves that one where it is, as it is for an operator."""
+    before = REPORT.read_text() if keep and REPORT.exists() else None
+    if before is None:
+        REPORT.unlink(missing_ok=True)
+    done = subprocess.run([str(SOURCE / "infra/admin-plane/admin-plane.sh"), "administration-checks"], capture_output=True, text=True)
+    if not REPORT.exists() or REPORT.read_text() == before:
+        raise RuntimeError(f"administration-checks left no report: {done.stdout[-400:]} {done.stderr[-400:]}")
+    comparison = json.loads(REPORT.read_text())["comparison"]
+    if done.returncode == 0 and comparison["result"] != "EQUAL":
+        raise RuntimeError(f"administration-checks ended with 0: {comparison}")
+    return comparison
+
+
 def grow() -> None:
     """Each verification is an event."""
-    token = people.People().console_token()
+    token = people.People().console_token("idv-auditor")
     for _ in range(max(0, told()[-1][0] - events()[-1]["sequence"]) + 1):
         verify(token)
 
 
 def check(case: str) -> None:
-    known, token, problems = remember(), people.People().console_token(), []
+    known, token, problems = remember(), people.People().console_token("idv-auditor"), []
     kept, before = tuple(known["checkpoint"]), known["refused"]
 
     def expect(text: str, found, wanted) -> None:
@@ -242,6 +258,22 @@ def check(case: str) -> None:
         ahead = events()[-1]["sequence"] - told()[-1][0]
         expect("the authority was told meanwhile", told()[-1], kept)
         note = f"{ahead} events in {time.monotonic() - started:.0f} s and nothing told to the authority: it is told at an outcome of a remediation and at a start, not in time"
+    elif case == "L05-before":
+        for _ in range(GROWN):
+            verify(token)
+        if told()[-1] != kept:
+            problems.append("the authority was told before the comparison")
+        found = periodic_check()
+        expect("the comparison", (found["result"], found.get("lastPosition")), ("EQUAL", kept[0]))
+        time.sleep(12)      # two turns of the core
+        expect("the authority was told after it", told()[-1], (events()[-1]["sequence"], events()[-1]["hash"]))
+        expect("refusals", refused() - before, 0)
+        note = f"{told()[-1][0] - kept[0]} events that no remediation would have told are kept by the authority after one comparison"
+    elif case == "L05":
+        expect("the chain alone", verify(token)[0], "VERIFIED")
+        found = periodic_check()
+        expect("the comparison", found["result"], "DIFFERENT")
+        note = f"{known['removed']} event cut after the comparison that kept it: the chain alone is VERIFIED, and the next comparison says DIFFERENT"
     else:
         expect("after the cut", verify(token), ("VERIFIED", "NOT_PROVIDED", []))
         expect("after the cut, with the checkpoint", verify(token, kept), ("VERIFIED", "MATCHED", []))

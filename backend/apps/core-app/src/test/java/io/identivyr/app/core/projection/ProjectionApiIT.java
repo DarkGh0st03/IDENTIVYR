@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import io.identivyr.app.core.persistence.PlatformTestDatabase;
 import io.identivyr.app.core.security.LocalIssuer;
+import io.identivyr.testsupport.api.ShowsApi;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
@@ -32,6 +33,7 @@ import tools.jackson.databind.json.JsonMapper;
  * platform-admin role, an audit record per read (fail closed), signed page cursors that never mix two
  * projections, and no write of any kind.
  */
+@ShowsApi(also = {"GET /api/v1/admin/projection/sources/{source}/objects 409", "GET /api/v1/admin/projection/sources/{source}/relationships 409"})
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class ProjectionApiIT {
 
@@ -167,15 +169,19 @@ class ProjectionApiIT {
         String token = ISSUER.adminToken();
         String s = ProjectionLab.key("api-other");
         // A second, unconfigured source with history: closing one of its runs changes only its own epoch.
-        ProjectionLab other = new ProjectionLab(DB).configure(s, "hr-9", "hr-csv", null, grant("source", List.of(EMP), List.of()));
+        ProjectionLab other = new ProjectionLab(DB).configure(s, "hr-9", "hr-csv", null, grant("source", List.of(EMP), List.of("hr.reports-to")));
         other.now = Instant.now().minusSeconds(30);
-        ProjectionLab.Run r1 = other.run(s).object("source", EMP, "a1").object("source", EMP, "a2").object("source", EMP, "a3");
+        ProjectionLab.Run r1 = other.run(s).object("source", EMP, "a1").object("source", EMP, "a2").object("source", EMP, "a3")
+                .relationship("source", "hr.reports-to", EMP, "a2", EMP, "a1").relationship("source", "hr.reports-to", EMP, "a3", EMP, "a1");
         r1.publish();
         var first = JSON.readTree(send("GET", BASE + "/" + s + "/objects?limit=1", token).body());
         String next = first.get("next").asString();
+        String relationships = BASE + "/" + s + "/relationships?limit=1";
+        String nextRelationship = JSON.readTree(send("GET", relationships, token).body()).get("next").asString();
         other.now = Instant.now().minusSeconds(10);
         other.run(s).object("source", EMP, "a1").publish();
         assertThat(send("GET", BASE + "/" + s + "/objects?limit=1&cursor=" + enc(next), token).statusCode()).isEqualTo(409);
+        assertThat(send("GET", relationships + "&cursor=" + enc(nextRelationship), token).statusCode()).isEqualTo(409);
         assertThat(send("GET", BASE + "/" + SOURCE + "/objects?limit=1", token).statusCode()).isEqualTo(200);
     }
 

@@ -1,0 +1,673 @@
+{
+  "format" : "row-access-evaluation/1",
+  "question" : {
+    "format" : "access-question/1",
+    "domain" : "postgresql-rows",
+    "source" : "layers-2-3oom5",
+    "subject" : {
+      "kind" : "role",
+      "nativeId" : "20003"
+    },
+    "request" : {
+      "command" : "READ_ROWS",
+      "type" : "pg.relation",
+      "nativeId" : "schema:shut.s/6.30001"
+    },
+    "hypotheses" : {
+      "login" : "admitted-with-password"
+    }
+  },
+  "outcome" : "DENIED",
+  "currency" : "UNCERTAIN",
+  "definitive" : false,
+  "conditionalOn" : [ "postgresql-login" ],
+  "causes" : [ {
+    "code" : "privilege-not-held",
+    "detail" : "CONNECT"
+  } ],
+  "layers" : {
+    "privileges" : {
+      "layer" : "L1",
+      "outcome" : "DENIED",
+      "currency" : "UNCERTAIN",
+      "definitive" : false,
+      "conditionalOn" : [ "postgresql-login" ],
+      "reasons" : [ {
+        "code" : "assumption",
+        "detail" : "postgresql-login"
+      }, {
+        "code" : "indirect-paths-not-modelled",
+        "detail" : ""
+      } ],
+      "coverage" : [ {
+        "source" : "layers-2-3oom5",
+        "partition" : "cluster",
+        "kind" : "OBJECT",
+        "type" : "pg.acl-entry",
+        "latestResult" : "COMPLETE_ELIGIBLE",
+        "freshness" : "FRESH"
+      }, {
+        "source" : "layers-2-3oom5",
+        "partition" : "cluster",
+        "kind" : "OBJECT",
+        "type" : "pg.database",
+        "latestResult" : "COMPLETE_ELIGIBLE",
+        "freshness" : "FRESH"
+      }, {
+        "source" : "layers-2-3oom5",
+        "partition" : "cluster",
+        "kind" : "OBJECT",
+        "type" : "pg.membership",
+        "latestResult" : "COMPLETE_ELIGIBLE",
+        "freshness" : "FRESH"
+      }, {
+        "source" : "layers-2-3oom5",
+        "partition" : "cluster",
+        "kind" : "OBJECT",
+        "type" : "pg.role",
+        "latestResult" : "COMPLETE_ELIGIBLE",
+        "freshness" : "FRESH"
+      }, {
+        "source" : "layers-2-3oom5",
+        "partition" : "cluster",
+        "kind" : "RELATIONSHIP",
+        "type" : "pg.acl-grantee",
+        "latestResult" : "COMPLETE_ELIGIBLE",
+        "freshness" : "FRESH"
+      }, {
+        "source" : "layers-2-3oom5",
+        "partition" : "cluster",
+        "kind" : "RELATIONSHIP",
+        "type" : "pg.acl-on",
+        "latestResult" : "COMPLETE_ELIGIBLE",
+        "freshness" : "FRESH"
+      }, {
+        "source" : "layers-2-3oom5",
+        "partition" : "cluster",
+        "kind" : "RELATIONSHIP",
+        "type" : "pg.granted-role",
+        "latestResult" : "COMPLETE_ELIGIBLE",
+        "freshness" : "FRESH"
+      }, {
+        "source" : "layers-2-3oom5",
+        "partition" : "cluster",
+        "kind" : "RELATIONSHIP",
+        "type" : "pg.member",
+        "latestResult" : "COMPLETE_ELIGIBLE",
+        "freshness" : "FRESH"
+      }, {
+        "source" : "layers-2-3oom5",
+        "partition" : "cluster",
+        "kind" : "RELATIONSHIP",
+        "type" : "pg.owned-by",
+        "latestResult" : "COMPLETE_ELIGIBLE",
+        "freshness" : "FRESH"
+      } ],
+      "provenance" : {
+        "evaluatedAt" : "2026-12-24T08:24:08.692102328Z",
+        "configurationDigest" : "d1c9da4db188e2df85b80e2ef60a0a21",
+        "epochs" : {
+          "layers-2-3oom5" : "f94307c3bfea29a026e9d992aebbf56d"
+        },
+        "evaluator" : "postgresql-row-privileges",
+        "evaluatorVersion" : "2",
+        "domain" : {
+          "access-hooks" : "none",
+          "constraints-triggers-and-rules" : "not considered",
+          "login-event-triggers" : "none",
+          "role-and-database-settings" : "none that takes an access away",
+          "row-security-setting" : "on",
+          "server" : "PostgreSQL 16 to 19, unmodified",
+          "server-state" : "accepts writes, not in recovery"
+        },
+        "assumptions" : {
+          "postgresql-login" : "admitted-with-password"
+        }
+      },
+      "digests" : {
+        "semantic" : "7e68faa1821ef02f2bccc78e7e1066001e724f81baed527351eba0bdf488e0d0",
+        "content" : "36f7ca635cfa56b2150af68a9e632ede36fe80d4fad479ded8043ac56e8ab5d0",
+        "context" : "5623c6843d0bb2eb5ac28bd7be117768db3108fc672197b5cf1580850c3104ed"
+      }
+    },
+    "rowSecurity" : {
+      "layer" : "L2",
+      "outcome" : "CONFIRMED",
+      "currency" : "UNCERTAIN",
+      "definitive" : false,
+      "conditionalOn" : [ ],
+      "reasons" : [ {
+        "code" : "cross-consistency-scope",
+        "detail" : "layers-2-3oom5/pg.relation/6.30001>layers-2-3oom5/pg.relation/schema:shut.s/6.30001"
+      } ],
+      "path" : [ {
+        "kind" : "DECLARATION",
+        "name" : "pg.role",
+        "from" : {
+          "source" : "layers-2-3oom5",
+          "type" : "pg.role",
+          "nativeId" : "20003"
+        },
+        "to" : {
+          "source" : "layers-2-3oom5",
+          "type" : "pg.role",
+          "nativeId" : "20003"
+        },
+        "applicability" : "CONTEMPORARY",
+        "findings" : [ ],
+        "run" : "10fc92cf-b9a5-41a4-b530-1809be218467",
+        "observation" : "74267c31-1e7a-4330-bd54-4bd9103c9355"
+      }, {
+        "kind" : "RULE",
+        "name" : "row-security-is-off",
+        "from" : {
+          "source" : "layers-2-3oom5",
+          "type" : "pg.role",
+          "nativeId" : "20003"
+        },
+        "to" : {
+          "source" : "layers-2-3oom5",
+          "type" : "pg.relation",
+          "nativeId" : "6.30001"
+        },
+        "applicability" : null,
+        "findings" : [ ],
+        "run" : null,
+        "observation" : null
+      }, {
+        "kind" : "DECLARATION",
+        "name" : "pg.relation",
+        "from" : {
+          "source" : "layers-2-3oom5",
+          "type" : "pg.relation",
+          "nativeId" : "6.30001"
+        },
+        "to" : {
+          "source" : "layers-2-3oom5",
+          "type" : "pg.relation",
+          "nativeId" : "schema:shut.s/6.30001"
+        },
+        "applicability" : "UNCERTAIN",
+        "findings" : [ "cross-consistency-scope" ],
+        "run" : "10fc92cf-b9a5-41a4-b530-1809be218467",
+        "observation" : "b12ed022-fa64-4fa4-8336-57c3e1a23aa3"
+      } ],
+      "provenance" : {
+        "evaluatedAt" : "2026-12-24T08:24:08.692102328Z",
+        "configurationDigest" : "d1c9da4db188e2df85b80e2ef60a0a21",
+        "epochs" : {
+          "layers-2-3oom5" : "f94307c3bfea29a026e9d992aebbf56d"
+        },
+        "evaluator" : "postgresql-row-security",
+        "evaluatorVersion" : "2",
+        "domain" : {
+          "access-hooks" : "none",
+          "constraints-triggers-and-rules" : "not considered",
+          "login-event-triggers" : "none",
+          "role-and-database-settings" : "none that takes an access away",
+          "row-security-setting" : "on",
+          "server" : "PostgreSQL 16 to 19, unmodified",
+          "server-state" : "accepts writes, not in recovery"
+        },
+        "assumptions" : {
+          "postgresql-login" : "admitted-with-password"
+        }
+      },
+      "digests" : {
+        "semantic" : "0a3c8e1bebe062ad2c32001f6c5c1a47c0a5dbd8b0e2ff9f20c85519accd3cf8",
+        "content" : "85fd5dd0891bd09ed3af8450bb1798911926a686fbf0994c4a87d7f675b3ba6b",
+        "context" : "a8994c735a2bdb5c1cc6efe872ae3aa95eced0049aa3d5013e183cb65f3e0069"
+      }
+    },
+    "login" : {
+      "layer" : "L3",
+      "outcome" : "CONFIRMED",
+      "currency" : "UNCERTAIN",
+      "definitive" : false,
+      "conditionalOn" : [ "postgresql-login" ],
+      "reasons" : [ {
+        "code" : "assumption",
+        "detail" : "postgresql-login"
+      } ],
+      "path" : [ {
+        "kind" : "DECLARATION",
+        "name" : "pg.role",
+        "from" : {
+          "source" : "layers-2-3oom5",
+          "type" : "pg.role",
+          "nativeId" : "20003"
+        },
+        "to" : {
+          "source" : "layers-2-3oom5",
+          "type" : "pg.role",
+          "nativeId" : "20003"
+        },
+        "applicability" : "CONTEMPORARY",
+        "findings" : [ ],
+        "run" : "10fc92cf-b9a5-41a4-b530-1809be218467",
+        "observation" : "74267c31-1e7a-4330-bd54-4bd9103c9355"
+      }, {
+        "kind" : "ASSUMPTION",
+        "name" : "postgresql-login",
+        "from" : {
+          "source" : "layers-2-3oom5",
+          "type" : "pg.role",
+          "nativeId" : "20003"
+        },
+        "to" : {
+          "source" : "layers-2-3oom5",
+          "type" : "pg.database",
+          "nativeId" : "6"
+        },
+        "applicability" : null,
+        "findings" : [ ],
+        "run" : null,
+        "observation" : null
+      }, {
+        "kind" : "DECLARATION",
+        "name" : "pg.database",
+        "from" : {
+          "source" : "layers-2-3oom5",
+          "type" : "pg.database",
+          "nativeId" : "6"
+        },
+        "to" : {
+          "source" : "layers-2-3oom5",
+          "type" : "pg.database",
+          "nativeId" : "6"
+        },
+        "applicability" : "CONTEMPORARY",
+        "findings" : [ ],
+        "run" : "10fc92cf-b9a5-41a4-b530-1809be218467",
+        "observation" : "719c5c30-94cf-44ea-ad23-12a4bbbc8f2b"
+      }, {
+        "kind" : "RULE",
+        "name" : "database-of-the-relation",
+        "from" : {
+          "source" : "layers-2-3oom5",
+          "type" : "pg.database",
+          "nativeId" : "6"
+        },
+        "to" : {
+          "source" : "layers-2-3oom5",
+          "type" : "pg.relation",
+          "nativeId" : "schema:shut.s/6.30001"
+        },
+        "applicability" : null,
+        "findings" : [ ],
+        "run" : null,
+        "observation" : null
+      } ],
+      "provenance" : {
+        "evaluatedAt" : "2026-12-24T08:24:08.692102328Z",
+        "configurationDigest" : "d1c9da4db188e2df85b80e2ef60a0a21",
+        "epochs" : {
+          "layers-2-3oom5" : "f94307c3bfea29a026e9d992aebbf56d"
+        },
+        "evaluator" : "postgresql-login",
+        "evaluatorVersion" : "2",
+        "domain" : {
+          "access-hooks" : "none",
+          "constraints-triggers-and-rules" : "not considered",
+          "login-event-triggers" : "none",
+          "role-and-database-settings" : "none that takes an access away",
+          "row-security-setting" : "on",
+          "server" : "PostgreSQL 16 to 19, unmodified",
+          "server-state" : "accepts writes, not in recovery"
+        },
+        "assumptions" : {
+          "postgresql-login" : "admitted-with-password"
+        }
+      },
+      "digests" : {
+        "semantic" : "fdd67d9739114f9f4c4f3ba13df39aa45fe67dd656b955eb584e2cc5ddd802b4",
+        "content" : "e56611ba7a1413562f8c1f212766c4a77f5d03a18707611404fded38b7d2ec5b",
+        "context" : "770771ddbc15a17d51c23104037d64d44f0ee24ef3514f1c36793c1f95266a98"
+      }
+    }
+  },
+  "privileges" : [ {
+    "privilege" : "CONNECT",
+    "on" : {
+      "source" : "layers-2-3oom5",
+      "type" : "pg.database",
+      "nativeId" : "6"
+    },
+    "layer" : "L1",
+    "outcome" : "DENIED",
+    "currency" : "UNCERTAIN",
+    "definitive" : false,
+    "conditionalOn" : [ ],
+    "reasons" : [ {
+      "code" : "indirect-paths-not-modelled",
+      "detail" : ""
+    } ],
+    "coverage" : [ {
+      "source" : "layers-2-3oom5",
+      "partition" : "cluster",
+      "kind" : "OBJECT",
+      "type" : "pg.acl-entry",
+      "latestResult" : "COMPLETE_ELIGIBLE",
+      "freshness" : "FRESH"
+    }, {
+      "source" : "layers-2-3oom5",
+      "partition" : "cluster",
+      "kind" : "OBJECT",
+      "type" : "pg.database",
+      "latestResult" : "COMPLETE_ELIGIBLE",
+      "freshness" : "FRESH"
+    }, {
+      "source" : "layers-2-3oom5",
+      "partition" : "cluster",
+      "kind" : "OBJECT",
+      "type" : "pg.membership",
+      "latestResult" : "COMPLETE_ELIGIBLE",
+      "freshness" : "FRESH"
+    }, {
+      "source" : "layers-2-3oom5",
+      "partition" : "cluster",
+      "kind" : "OBJECT",
+      "type" : "pg.role",
+      "latestResult" : "COMPLETE_ELIGIBLE",
+      "freshness" : "FRESH"
+    }, {
+      "source" : "layers-2-3oom5",
+      "partition" : "cluster",
+      "kind" : "RELATIONSHIP",
+      "type" : "pg.acl-grantee",
+      "latestResult" : "COMPLETE_ELIGIBLE",
+      "freshness" : "FRESH"
+    }, {
+      "source" : "layers-2-3oom5",
+      "partition" : "cluster",
+      "kind" : "RELATIONSHIP",
+      "type" : "pg.acl-on",
+      "latestResult" : "COMPLETE_ELIGIBLE",
+      "freshness" : "FRESH"
+    }, {
+      "source" : "layers-2-3oom5",
+      "partition" : "cluster",
+      "kind" : "RELATIONSHIP",
+      "type" : "pg.granted-role",
+      "latestResult" : "COMPLETE_ELIGIBLE",
+      "freshness" : "FRESH"
+    }, {
+      "source" : "layers-2-3oom5",
+      "partition" : "cluster",
+      "kind" : "RELATIONSHIP",
+      "type" : "pg.member",
+      "latestResult" : "COMPLETE_ELIGIBLE",
+      "freshness" : "FRESH"
+    }, {
+      "source" : "layers-2-3oom5",
+      "partition" : "cluster",
+      "kind" : "RELATIONSHIP",
+      "type" : "pg.owned-by",
+      "latestResult" : "COMPLETE_ELIGIBLE",
+      "freshness" : "FRESH"
+    } ],
+    "provenance" : {
+      "evaluatedAt" : "2026-12-24T08:24:08.692102328Z",
+      "configurationDigest" : "d1c9da4db188e2df85b80e2ef60a0a21",
+      "epochs" : {
+        "layers-2-3oom5" : "f94307c3bfea29a026e9d992aebbf56d"
+      },
+      "evaluator" : "postgresql-privileges",
+      "evaluatorVersion" : "1",
+      "domain" : {
+        "access-hooks" : "none",
+        "server" : "PostgreSQL 16 to 19, unmodified"
+      },
+      "assumptions" : { }
+    },
+    "digests" : {
+      "semantic" : "715dc33d39b4ff4630c85ea2b38809028c08fcdec49b10518e9e680738aa89f4",
+      "content" : "04ed46ac92f46b0f453fb68cce8632e476d787fe8a0f4499c37e430987a78867",
+      "context" : "cdec17ab542f93150bad50d22563415b2c49f41358081d303e772c12f5cf1ec7"
+    }
+  }, {
+    "privilege" : "USAGE",
+    "on" : {
+      "source" : "layers-2-3oom5",
+      "type" : "pg.schema",
+      "nativeId" : "database:shut/6.40000"
+    },
+    "layer" : "L1",
+    "outcome" : "CONFIRMED",
+    "currency" : "UNCERTAIN",
+    "definitive" : false,
+    "conditionalOn" : [ ],
+    "reasons" : [ {
+      "code" : "cross-consistency-scope",
+      "detail" : "layers-2-3oom5/pg.schema/6.40000>layers-2-3oom5/pg.schema/database:shut/6.40000"
+    } ],
+    "path" : [ {
+      "kind" : "DECLARATION",
+      "name" : "pg.role",
+      "from" : {
+        "source" : "layers-2-3oom5",
+        "type" : "pg.role",
+        "nativeId" : "20003"
+      },
+      "to" : {
+        "source" : "layers-2-3oom5",
+        "type" : "pg.role",
+        "nativeId" : "20003"
+      },
+      "applicability" : "CONTEMPORARY",
+      "findings" : [ ],
+      "run" : "10fc92cf-b9a5-41a4-b530-1809be218467",
+      "observation" : "74267c31-1e7a-4330-bd54-4bd9103c9355"
+    }, {
+      "kind" : "RULE",
+      "name" : "public-is-every-role",
+      "from" : {
+        "source" : "layers-2-3oom5",
+        "type" : "pg.role",
+        "nativeId" : "20003"
+      },
+      "to" : {
+        "source" : "layers-2-3oom5",
+        "type" : "pg.acl-entry",
+        "nativeId" : "schema:6.40000/public/10"
+      },
+      "applicability" : null,
+      "findings" : [ ],
+      "run" : null,
+      "observation" : null
+    }, {
+      "kind" : "DECLARATION",
+      "name" : "pg.acl-entry",
+      "from" : {
+        "source" : "layers-2-3oom5",
+        "type" : "pg.acl-entry",
+        "nativeId" : "schema:6.40000/public/10"
+      },
+      "to" : {
+        "source" : "layers-2-3oom5",
+        "type" : "pg.acl-entry",
+        "nativeId" : "schema:6.40000/public/10"
+      },
+      "applicability" : "CONTEMPORARY",
+      "findings" : [ ],
+      "run" : "10fc92cf-b9a5-41a4-b530-1809be218467",
+      "observation" : "1d640108-80a6-4428-8764-052ea7b129a2"
+    }, {
+      "kind" : "DECLARATION",
+      "name" : "pg.acl-on",
+      "from" : {
+        "source" : "layers-2-3oom5",
+        "type" : "pg.acl-entry",
+        "nativeId" : "schema:6.40000/public/10"
+      },
+      "to" : {
+        "source" : "layers-2-3oom5",
+        "type" : "pg.schema",
+        "nativeId" : "6.40000"
+      },
+      "applicability" : "CONTEMPORARY",
+      "findings" : [ ],
+      "run" : "10fc92cf-b9a5-41a4-b530-1809be218467",
+      "observation" : "f3681fab-97cd-42f2-8dcd-6c32482c3b39"
+    }, {
+      "kind" : "DECLARATION",
+      "name" : "pg.schema",
+      "from" : {
+        "source" : "layers-2-3oom5",
+        "type" : "pg.schema",
+        "nativeId" : "6.40000"
+      },
+      "to" : {
+        "source" : "layers-2-3oom5",
+        "type" : "pg.schema",
+        "nativeId" : "database:shut/6.40000"
+      },
+      "applicability" : "UNCERTAIN",
+      "findings" : [ "cross-consistency-scope" ],
+      "run" : "10fc92cf-b9a5-41a4-b530-1809be218467",
+      "observation" : "2ca4ecbc-fb18-49de-b03c-7c1efe3b7473"
+    } ],
+    "provenance" : {
+      "evaluatedAt" : "2026-12-24T08:24:08.692102328Z",
+      "configurationDigest" : "d1c9da4db188e2df85b80e2ef60a0a21",
+      "epochs" : {
+        "layers-2-3oom5" : "f94307c3bfea29a026e9d992aebbf56d"
+      },
+      "evaluator" : "postgresql-privileges",
+      "evaluatorVersion" : "1",
+      "domain" : {
+        "access-hooks" : "none",
+        "server" : "PostgreSQL 16 to 19, unmodified"
+      },
+      "assumptions" : { }
+    },
+    "digests" : {
+      "semantic" : "c94933a1a741f17a61454d9eca163561e9c82dcbaf6ff7fca1f42757ed19b633",
+      "content" : "6dbc9d8d807b2f2cd3d463cb8ccec3f6e86ce027cc600c520a8af15adbbf7270",
+      "context" : "cdec17ab542f93150bad50d22563415b2c49f41358081d303e772c12f5cf1ec7"
+    }
+  }, {
+    "privilege" : "SELECT",
+    "on" : {
+      "source" : "layers-2-3oom5",
+      "type" : "pg.relation",
+      "nativeId" : "schema:shut.s/6.30001"
+    },
+    "layer" : "L1",
+    "outcome" : "DENIED",
+    "currency" : "UNCERTAIN",
+    "definitive" : false,
+    "conditionalOn" : [ ],
+    "reasons" : [ {
+      "code" : "cross-consistency-scope",
+      "detail" : ""
+    }, {
+      "code" : "granted-on-columns",
+      "detail" : ""
+    }, {
+      "code" : "indirect-paths-not-modelled",
+      "detail" : ""
+    } ],
+    "coverage" : [ {
+      "source" : "layers-2-3oom5",
+      "partition" : "cluster",
+      "kind" : "OBJECT",
+      "type" : "pg.database",
+      "latestResult" : "COMPLETE_ELIGIBLE",
+      "freshness" : "FRESH"
+    }, {
+      "source" : "layers-2-3oom5",
+      "partition" : "cluster",
+      "kind" : "OBJECT",
+      "type" : "pg.membership",
+      "latestResult" : "COMPLETE_ELIGIBLE",
+      "freshness" : "FRESH"
+    }, {
+      "source" : "layers-2-3oom5",
+      "partition" : "cluster",
+      "kind" : "OBJECT",
+      "type" : "pg.role",
+      "latestResult" : "COMPLETE_ELIGIBLE",
+      "freshness" : "FRESH"
+    }, {
+      "source" : "layers-2-3oom5",
+      "partition" : "cluster",
+      "kind" : "RELATIONSHIP",
+      "type" : "pg.granted-role",
+      "latestResult" : "COMPLETE_ELIGIBLE",
+      "freshness" : "FRESH"
+    }, {
+      "source" : "layers-2-3oom5",
+      "partition" : "cluster",
+      "kind" : "RELATIONSHIP",
+      "type" : "pg.member",
+      "latestResult" : "COMPLETE_ELIGIBLE",
+      "freshness" : "FRESH"
+    }, {
+      "source" : "layers-2-3oom5",
+      "partition" : "cluster",
+      "kind" : "RELATIONSHIP",
+      "type" : "pg.owned-by",
+      "latestResult" : "COMPLETE_ELIGIBLE",
+      "freshness" : "FRESH"
+    }, {
+      "source" : "layers-2-3oom5",
+      "partition" : "schema:shut.s",
+      "kind" : "OBJECT",
+      "type" : "pg.acl-entry",
+      "latestResult" : "COMPLETE_ELIGIBLE",
+      "freshness" : "FRESH"
+    }, {
+      "source" : "layers-2-3oom5",
+      "partition" : "schema:shut.s",
+      "kind" : "OBJECT",
+      "type" : "pg.relation",
+      "latestResult" : "COMPLETE_ELIGIBLE",
+      "freshness" : "FRESH"
+    }, {
+      "source" : "layers-2-3oom5",
+      "partition" : "schema:shut.s",
+      "kind" : "RELATIONSHIP",
+      "type" : "pg.acl-grantee",
+      "latestResult" : "COMPLETE_ELIGIBLE",
+      "freshness" : "FRESH"
+    }, {
+      "source" : "layers-2-3oom5",
+      "partition" : "schema:shut.s",
+      "kind" : "RELATIONSHIP",
+      "type" : "pg.acl-on",
+      "latestResult" : "COMPLETE_ELIGIBLE",
+      "freshness" : "FRESH"
+    }, {
+      "source" : "layers-2-3oom5",
+      "partition" : "schema:shut.s",
+      "kind" : "RELATIONSHIP",
+      "type" : "pg.owned-by",
+      "latestResult" : "COMPLETE_ELIGIBLE",
+      "freshness" : "FRESH"
+    } ],
+    "provenance" : {
+      "evaluatedAt" : "2026-12-24T08:24:08.692102328Z",
+      "configurationDigest" : "d1c9da4db188e2df85b80e2ef60a0a21",
+      "epochs" : {
+        "layers-2-3oom5" : "f94307c3bfea29a026e9d992aebbf56d"
+      },
+      "evaluator" : "postgresql-privileges",
+      "evaluatorVersion" : "1",
+      "domain" : {
+        "access-hooks" : "none",
+        "server" : "PostgreSQL 16 to 19, unmodified"
+      },
+      "assumptions" : { }
+    },
+    "digests" : {
+      "semantic" : "d37e2c984f2187f3ab887829ba70f2afc7cef2832f774af779625eabe31e3071",
+      "content" : "690d633e3085c684a0c86c017a5edef0fe65a464c74ac92d5993a39369d99697",
+      "context" : "cdec17ab542f93150bad50d22563415b2c49f41358081d303e772c12f5cf1ec7"
+    }
+  } ],
+  "digests" : {
+    "question" : "84ea7c24f34c6c3b7b187fcce7cd53c0eb95ab21c85d312ff122f4269111e31d"
+  },
+  "limits" : [ "the settings of a role or a database are not observed (ALTER ROLE ... SET role, default_transaction_read_only), nor whether the server is in recovery: where there is one of these, CONFIRMED can be wrong", "nothing observed says that a login succeeds: CONFIRMED rests on the assumption that the question makes about it, so it is never definitive; that no limit of connections above 0 is reached is part of the assumption", "a role that would be refused, but can switch to one that would not, gives UNKNOWN: its session could begin as the other. A DENIED still does not say that the data is out of reach: the reasons of the layers name the roles to take that are known, and an owner that can change row security", "a policy that applies gives UNKNOWN, whatever its expression is: no expression is observed or evaluated", "views, materialized views and foreign tables give UNKNOWN: their rows are, or can be, those of other relations", "privileges on single columns only give UNKNOWN: the columns of a relation are not observed", "the statements are the plainest: SELECT *, an INSERT or UPDATE of any column, an UPDATE or DELETE without WHERE or RETURNING, which would need SELECT as well", "constraints, triggers, rules and login event triggers are taken not to interfere", "a partition is judged by its own row security, not by that of its parent", "POTENTIAL is not evaluated, nor who can reach the rows", "PostgreSQL 16 to 19, unmodified: extensions that change the checks are not known; system catalogs are not evaluated" ]
+}

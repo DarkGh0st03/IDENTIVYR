@@ -1,0 +1,130 @@
+{
+  "format" : "access-reach-evaluation/1",
+  "question" : {
+    "format" : "access-reach-question/1",
+    "domain" : "kubernetes-rbac",
+    "source" : "cluster-steps-6-2fggd",
+    "subject" : {
+      "kind" : "user",
+      "name" : "system:serviceaccount:a:reader"
+    },
+    "within" : null
+  },
+  "layer" : "L1",
+  "subjectObserved" : true,
+  "complete" : false,
+  "why" : [ {
+    "code" : "only-configured-namespaces",
+    "detail" : ""
+  }, {
+    "code" : "work-limit-reached",
+    "detail" : ""
+  } ],
+  "counts" : {
+    "CONFIRMED" : 1,
+    "UNKNOWN" : 0,
+    "WITHOUT_EFFECT" : 0,
+    "NOT_EVALUATED" : 6
+  },
+  "withoutEffectReasons" : { },
+  "notEvaluated" : {
+    "onlyCounted" : false,
+    "bindings" : [ {
+      "source" : "cluster-steps-6-2fggd",
+      "type" : "k8s.role-binding",
+      "nativeId" : "b2"
+    }, {
+      "source" : "cluster-steps-6-2fggd",
+      "type" : "k8s.role-binding",
+      "nativeId" : "b3"
+    }, {
+      "source" : "cluster-steps-6-2fggd",
+      "type" : "k8s.role-binding",
+      "nativeId" : "b4"
+    }, {
+      "source" : "cluster-steps-6-2fggd",
+      "type" : "k8s.role-binding",
+      "nativeId" : "b5"
+    }, {
+      "source" : "cluster-steps-6-2fggd",
+      "type" : "k8s.role-binding",
+      "nativeId" : "b6"
+    }, {
+      "source" : "cluster-steps-6-2fggd",
+      "type" : "k8s.role-binding",
+      "nativeId" : "b7"
+    } ],
+    "count" : [ {
+      "namespace" : "a",
+      "bindings" : 6
+    } ]
+  },
+  "lines" : [ {
+    "outcome" : "CONFIRMED",
+    "currency" : "UNCERTAIN",
+    "reasons" : [ {
+      "code" : "cross-consistency-scope",
+      "detail" : "k8s.binding-subject/b1:1>k8s.role-binding/b1"
+    }, {
+      "code" : "cross-consistency-scope",
+      "detail" : "k8s.role-reference/namespace:a/k8s.role/secret-reader>k8s.role/R-secret-reader"
+    }, {
+      "code" : "cross-consistency-scope",
+      "detail" : "k8s.role/R-secret-reader>k8s.policy-rule/R-secret-reader:1"
+    } ],
+    "namespace" : "a",
+    "binding" : {
+      "source" : "cluster-steps-6-2fggd",
+      "type" : "k8s.role-binding",
+      "nativeId" : "b1"
+    },
+    "ways" : [ {
+      "kind" : "ServiceAccount",
+      "name" : "reader",
+      "subject" : {
+        "source" : "cluster-steps-6-2fggd",
+        "type" : "k8s.binding-subject",
+        "nativeId" : "b1:1"
+      },
+      "usable" : true
+    } ],
+    "role" : {
+      "source" : "cluster-steps-6-2fggd",
+      "type" : "k8s.role",
+      "nativeId" : "R-secret-reader"
+    },
+    "roleName" : "secret-reader",
+    "rule" : {
+      "source" : "cluster-steps-6-2fggd",
+      "type" : "k8s.policy-rule",
+      "nativeId" : "R-secret-reader:1"
+    },
+    "verbs" : [ "get" ],
+    "apiGroups" : [ "" ],
+    "resources" : [ "secrets" ],
+    "names" : [ ],
+    "urls" : [ ],
+    "notGranted" : [ ],
+    "undecided" : [ ],
+    "uncertain" : [ ]
+  } ],
+  "provenance" : {
+    "evaluatedAt" : "2026-12-24T18:09:02.897288829Z",
+    "configurationDigest" : "12ba69e0e5b606a46dce19bb0bcc576c",
+    "epochs" : {
+      "cluster-steps-6-2fggd" : "56cd2eb2b1a2be37c3daa6da2ca2f46f"
+    },
+    "evaluator" : "kubernetes-rbac-reach",
+    "evaluatorVersion" : "1",
+    "domain" : {
+      "authorizers" : "Node,RBAC",
+      "rbac-api" : "rbac.authorization.k8s.io/v1",
+      "service-accounts" : "authenticated-by-their-own-tokens"
+    },
+    "assumptions" : { }
+  },
+  "digests" : {
+    "question" : "09a730dfe0901c13e1e4e5aca17ef725e7f65548a759259f4bae1f3a37a15d61"
+  },
+  "limits" : [ "direct access only: what the account could give itself is not followed, such as running a pod as another account, impersonating or granting itself a role; nor is any step to another system", "a rule says what can be asked for, not that there is anything: workloads, Secrets and what they contain are not observed", "rules are listed as they are written: which resources a * covers depends on what the cluster serves", "of a * among the verbs, the parts speak of the verbs of requests, and for roles of bind and escalate; what a rule for names leaves open for another verb, such as constrained impersonation for a collection, is not shown", "complete is about the evidence for direct grants within the boundary that was asked about, and about nothing else", "within keeps every binding of the whole cluster: if these alone are more than one answer may hold, there is no list", "layer L1 only: what the RBAC objects grant, not whether the subject can log in or reach the API server", "clusters whose authorizers are Node,RBAC: webhooks, ABAC and other authorizers are not evaluated", "admission control and object validation are not evaluated: a granted request can still be refused", "whether a resource that is not part of Kubernetes itself is namespaced is not known: an answer that depends on it says so", "a ServiceAccount is assumed to authenticate with its own tokens: a client certificate with its name can carry other groups", "roles, bindings, rules and subjects are read in separate lists: no decided answer is contemporary" ]
+}

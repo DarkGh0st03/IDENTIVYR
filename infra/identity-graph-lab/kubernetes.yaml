@@ -1,0 +1,59 @@
+# Bindings of every kind for the graph view: two namespaces that are read and one that is not, a role that does not exist,
+# a service account that does not exist, two equal rules in one role, users and groups, and an account in many bindings.
+apiVersion: v1
+kind: List
+items:
+  - {apiVersion: v1, kind: Namespace, metadata: {name: app}}
+  - {apiVersion: v1, kind: Namespace, metadata: {name: data}}
+  - {apiVersion: v1, kind: Namespace, metadata: {name: unread}}
+  - {apiVersion: v1, kind: ServiceAccount, metadata: {name: discovery, namespace: app}}
+  - {apiVersion: v1, kind: ServiceAccount, metadata: {name: busy, namespace: app}}
+  - {apiVersion: v1, kind: ServiceAccount, metadata: {name: alone, namespace: data}}
+  - {apiVersion: v1, kind: ServiceAccount, metadata: {name: hidden, namespace: unread}}
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRole
+    metadata: {name: idv-graph-discovery}
+    rules:
+      - {apiGroups: [rbac.authorization.k8s.io], resources: [clusterroles, clusterrolebindings, roles, rolebindings], verbs: [get, list, watch]}
+      - {apiGroups: [""], resources: [serviceaccounts, namespaces], verbs: [get, list, watch]}
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRoleBinding
+    metadata: {name: idv-graph-discovery}
+    roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: idv-graph-discovery}
+    subjects: [{kind: ServiceAccount, name: discovery, namespace: app}]
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata: {name: twice, namespace: app}
+    rules:
+      - {apiGroups: [""], resources: [configmaps, secrets], verbs: [get]}
+      - {apiGroups: [""], resources: [secrets, configmaps], verbs: [get]}
+      - {apiGroups: [""], resources: [pods], verbs: [list]}
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata: {name: twice, namespace: data}
+    rules: [{apiGroups: [""], resources: [pods], verbs: [list]}]
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata: {name: mixed, namespace: app}
+    roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: twice}
+    subjects:
+      - {kind: ServiceAccount, name: busy, namespace: app}
+      - {kind: ServiceAccount, name: busy, namespace: data}
+      - {kind: ServiceAccount, name: hidden, namespace: unread}
+      - {kind: User, name: graph-user, apiGroup: rbac.authorization.k8s.io}
+      - {kind: Group, name: "graph:group", apiGroup: rbac.authorization.k8s.io}
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata: {name: across, namespace: data}
+    roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: view}
+    subjects: [{kind: ServiceAccount, name: busy, namespace: app}]
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata: {name: no-such-role, namespace: data}
+    roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: missing}
+    subjects: [{kind: ServiceAccount, name: busy, namespace: app}]
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata: {name: not-read, namespace: unread}
+    roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: view}
+    subjects: [{kind: ServiceAccount, name: busy, namespace: app}]

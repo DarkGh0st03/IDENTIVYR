@@ -1,0 +1,156 @@
+{
+  "format" : "role-reach-evaluation/1",
+  "question" : {
+    "format" : "access-reach-question/1",
+    "domain" : "postgresql-privileges",
+    "source" : "roles-2-7g641",
+    "subject" : {
+      "kind" : "role",
+      "nativeId" : "20007"
+    },
+    "within" : null
+  },
+  "layer" : "L1",
+  "subjectObserved" : true,
+  "superuser" : false,
+  "complete" : false,
+  "why" : [ {
+    "code" : "only-configured-databases-and-schemas",
+    "detail" : ""
+  } ],
+  "everywhere" : [ {
+    "rule" : "pg-read-all-data",
+    "outcome" : "CONFIRMED",
+    "privilege" : "USAGE",
+    "type" : "pg.schema",
+    "doubt" : null,
+    "through" : [ {
+      "source" : "roles-2-7g641",
+      "type" : "pg.role",
+      "nativeId" : "6181"
+    } ],
+    "objects" : [ {
+      "partition" : "database:app",
+      "objects" : 1,
+      "contemporary" : 0,
+      "uncertain" : 1,
+      "otherwise" : 0
+    } ]
+  }, {
+    "rule" : "pg-read-all-data",
+    "outcome" : "CONFIRMED",
+    "privilege" : "SELECT",
+    "type" : "pg.relation",
+    "doubt" : null,
+    "through" : [ {
+      "source" : "roles-2-7g641",
+      "type" : "pg.role",
+      "nativeId" : "6181"
+    } ],
+    "objects" : [ {
+      "partition" : "schema:app.s",
+      "objects" : 3,
+      "contemporary" : 0,
+      "uncertain" : 3,
+      "otherwise" : 0
+    } ]
+  } ],
+  "partitions" : [ {
+    "partition" : "cluster",
+    "type" : "pg.database",
+    "objects" : 1,
+    "listed" : 1,
+    "unreadable" : 0,
+    "notEvaluated" : 0,
+    "why" : [ ]
+  }, {
+    "partition" : "database:app",
+    "type" : "pg.schema",
+    "objects" : 1,
+    "listed" : 0,
+    "unreadable" : 0,
+    "notEvaluated" : 0,
+    "why" : [ ]
+  }, {
+    "partition" : "schema:app.s",
+    "type" : "pg.relation",
+    "objects" : 3,
+    "listed" : 1,
+    "unreadable" : 0,
+    "notEvaluated" : 0,
+    "why" : [ ]
+  } ],
+  "lines" : [ {
+    "object" : {
+      "source" : "roles-2-7g641",
+      "type" : "pg.database",
+      "nativeId" : "5"
+    },
+    "column" : null,
+    "partition" : "cluster",
+    "kind" : null,
+    "ownedAs" : null,
+    "privileges" : [ {
+      "privilege" : "CONNECT",
+      "outcome" : "CONFIRMED",
+      "currency" : "CONTEMPORARY",
+      "reasons" : [ ],
+      "by" : "public-has-the-default-privileges",
+      "through" : [ ],
+      "grant" : null
+    }, {
+      "privilege" : "TEMPORARY",
+      "outcome" : "CONFIRMED",
+      "currency" : "CONTEMPORARY",
+      "reasons" : [ ],
+      "by" : "public-has-the-default-privileges",
+      "through" : [ ],
+      "grant" : null
+    } ]
+  }, {
+    "object" : {
+      "source" : "roles-2-7g641",
+      "type" : "pg.relation",
+      "nativeId" : "5.30003"
+    },
+    "column" : 2,
+    "partition" : "schema:app.s",
+    "kind" : "table",
+    "ownedAs" : null,
+    "privileges" : [ {
+      "privilege" : "UPDATE",
+      "outcome" : "CONFIRMED",
+      "currency" : "UNCERTAIN",
+      "reasons" : [ {
+        "code" : "cross-consistency-scope",
+        "detail" : "roles-2-7g641/pg.relation/5.30003>roles-2-7g641/pg.column/schema:app.s/5.30003/2"
+      } ],
+      "by" : "granted-to-public",
+      "through" : [ ],
+      "grant" : {
+        "source" : "roles-2-7g641",
+        "type" : "pg.acl-entry",
+        "nativeId" : "column:5.30003.2/public/10"
+      }
+    } ]
+  } ],
+  "otherRoles" : [ ],
+  "provenance" : {
+    "evaluatedAt" : "2026-12-26T08:19:15.722956536Z",
+    "configurationDigest" : "bd81242e0a59f600a2e0fc8b256164a7",
+    "epochs" : {
+      "roles-2-7g641" : "42e36859ffbaaca1e8d37bfb38f7525c"
+    },
+    "evaluator" : "postgresql-privileges-reach",
+    "evaluatorVersion" : "1",
+    "domain" : {
+      "access-hooks" : "none",
+      "server" : "PostgreSQL 16 to 19, unmodified"
+    },
+    "assumptions" : { }
+  },
+  "digests" : {
+    "question" : "33de08584edb3d54af896abb13c6311189c9e6b8c2318967484f86c97b268c12"
+  },
+  "limits" : [ "direct access only: what the role could have after SET ROLE, or after granting itself something, is not in the lines; otherRoles names the roles that it can switch to", "for each privilege one way is given, the best: taking it away can leave another; what a rule gives in everywhere is not repeated in the lines, and otherwise counts the objects on which it is held without the rule too", "an owner can grant itself again what it took away: ownedAs says so, whatever the privileges are", "privileges on databases, schemas, relations and columns: functions, types, languages, tablespaces, parameters, large objects and foreign servers are not observed", "the columns of a sequence are not observed: a privilege granted on one of them, such as SELECT on last_value, lets the role read the sequence and is not in the list, also where the list is complete", "what is not listed is not held only where the partition says nothing against it", "complete is about the evidence for direct privileges within the boundary that was asked about, and about nothing else", "USAGE on the schema and CONNECT on the database are separate questions: a privilege on a table alone does not make it readable", "row security is not evaluated", "views, functions of another role and triggers are not evaluated, nor what a role may do on the machine of the server", "PostgreSQL 16 to 19, unmodified: extensions that change the checks are not known", "system catalogs are not evaluated", "roles are read apart from the objects of a database: no decided answer about a schema, relation or column is contemporary" ]
+}

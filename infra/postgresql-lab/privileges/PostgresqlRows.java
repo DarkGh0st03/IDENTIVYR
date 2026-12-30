@@ -52,7 +52,7 @@ import java.util.stream.Stream;
 final class PostgresqlRows {
 
     /** What happened: {@code login} and {@code privilege} are refusals, {@code policy} one of an INSERT by row security, {@code other} any other error. */
-    private record Happened(String what, long rows) {
+    record Happened(String what, long rows) {
 
         boolean done() {
             return what.equals("done");
@@ -62,7 +62,7 @@ final class PostgresqlRows {
     private PostgresqlRows() {
     }
 
-    private static Happened refused(SQLException e, boolean atLogin) {
+    static Happened refused(SQLException e, boolean atLogin) {
         String state = String.valueOf(e.getSQLState());
         String message = String.valueOf(e.getMessage());
         if (atLogin) {
@@ -72,7 +72,7 @@ final class PostgresqlRows {
         return new Happened(!state.equals("42501") ? "other " + state : message.contains("row-level security") ? "policy" : "privilege", 0);
     }
 
-    private static String statement(Command command, String relation) {
+    static String statement(Command command, String relation) {
         return switch (command) {
             case READ_ROWS -> "SELECT * FROM " + relation;
             case INSERT_ROWS -> "INSERT INTO " + relation + " (id, a) VALUES (7, 7)";
@@ -81,7 +81,7 @@ final class PostgresqlRows {
         };
     }
 
-    private static Happened attempt(Connection c, String statement) throws SQLException {
+    static Happened attempt(Connection c, String statement) throws SQLException {
         c.setAutoCommit(false);
         try (Statement s = c.createStatement()) {
             if (!s.execute(statement)) {
@@ -213,7 +213,7 @@ final class PostgresqlRows {
         }
     }
 
-    private static void hba(Server server, String file, String text) throws Exception {
+    static void hba(Server server, String file, String text) throws Exception {
         try (Connection c = server.superuser("postgres")) {
             run(c, "COPY (SELECT unnest(string_to_array($idv$" + text.strip() + "$idv$, E'\\n'))) TO '" + file + "'");
             run(c, "SELECT pg_reload_conf()");
@@ -248,7 +248,7 @@ final class PostgresqlRows {
         out.forEach(System.out::println);
     }
 
-    private record Asked(Role role, Thing relation, Command command) {
+    record Asked(Role role, Thing relation, Command command) {
 
         AccessQuery query(String source) {
             return new RowRequest(command, relation.asking(command.privilege)).askedFor(source, role.oid());
@@ -256,9 +256,9 @@ final class PostgresqlRows {
     }
 
     /** A sample of M2-6 with logins, rows and row security, all from the same seed. */
-    private record Rows(Sample s, String name, Set<String> filtered) {
+    record Rows(Sample s, String name, Set<String> filtered) {
 
-        private void create() throws SQLException {
+        void create() throws SQLException {
             s.create();
             try (Connection c = s.server.superuser("postgres")) {
                 for (Role x : s.roles) {
@@ -287,7 +287,7 @@ final class PostgresqlRows {
             }
         }
 
-        private List<Thing> relations(String database) {
+        List<Thing> relations(String database) {
             return s.things.stream().filter(t -> t.target() == Target.RELATION && t.database().equals(database)).toList();
         }
 
@@ -390,7 +390,7 @@ final class PostgresqlRows {
         }
 
         /** Where a policy decides, by the server's own catalog and memberships: every UNKNOWN for that reason has to be one of these. */
-        private void policies() throws SQLException {
+        void policies() throws SQLException {
             for (String d : s.databases) {
                 try (Connection c = s.server.superuser(d)) {
                     filtered.addAll(column(c, "SELECT DISTINCT '" + d + " ' || t.oid || ' ' || r.oid || ' ' || k.command FROM pg_class t JOIN pg_policy p ON p.polrelid = t.oid, pg_roles r, "
@@ -403,7 +403,7 @@ final class PostgresqlRows {
         }
 
         /** The rows that are there: those of a partition are found through its parent too. */
-        private static long all(Asked q) {
+        static long all(Asked q) {
             return q.command() == Command.INSERT_ROWS ? 1 : 3;
         }
 
@@ -454,6 +454,7 @@ final class PostgresqlRows {
             boolean covered = s.noConnect == null && s.schemas.contains(q.relation().database() + "." + q.relation().schema());
             String why = codes.contains("object-not-observed") && !covered ? "not covered by the discovery"
                     : s.noConnect != null && codes.stream().anyMatch(x -> x.startsWith("coverage-")) ? "a run that could not read everything proves no absence"
+                    : codes.contains("role-settings-not-observed") ? "a session could begin as another role" // switches() asks the server
                     : codes.equals(Set.of("policy-not-evaluated")) && !h.what().equals("privilege") && filtered.contains(q.relation().database() + " " + q.relation().oid()
                             + " " + q.role().oid() + " " + q.command()) ? "a policy applies"
                     : codes.contains("no-such-request") && Set.of("materialized-view", "sequence").contains(kind) ? "no statement does this"
@@ -467,29 +468,42 @@ final class PostgresqlRows {
             count("UNKNOWN: " + why);
         }
 
-        /** Where only row security stands in the way: the role that a switch makes of the subject finds rows only if the answer said so. */
+        /**
+         * No role is refused for certain if a session of it could begin as one that is not: {@code ALTER ROLE ... SET role} takes effect for every role
+         * that SET ROLE reaches, and a session that opens has passed the login and CONNECT already.
+         */
         private void switches(List<Asked> all, Map<Asked, RowAccess> answers, Map<Asked, Happened> oracle) throws SQLException {
-            for (Asked q : all) {
-                RowAccess a = answers.get(q);
-                if (a.layers().l1().outcome() != Outcome.CONFIRMED || a.layers().l2().outcome() != Outcome.DENIED || a.layers().l3().outcome() != Outcome.CONFIRMED
-                        || oracle.get(q).what().equals("login")) { // a login that is refused after CONFIRMED was counted as wrong already
-                    continue;
-                }
-                boolean said = a.layers().l2().reasons().stream().anyMatch(x -> x.code().equals("identity-switch-available"));
-                boolean found = false;
-                try (Connection x = s.server.open(q.relation().database(), q.role().name())) {
-                    for (String to : column(x, "SELECT rolname FROM pg_roles WHERE rolname <> current_user AND pg_has_role(current_user, oid, 'SET')")) {
+            Map<String, List<Asked>> sessions = new java.util.TreeMap<>();
+            all.stream().filter(q -> !Set.of("login", "connect").contains(oracle.get(q).what()) && (answers.get(q).outcome() == Outcome.DENIED || undecided(answers.get(q))))
+                    .forEach(q -> sessions.computeIfAbsent(q.relation().database() + " " + q.role().name(), k -> new ArrayList<>()).add(q));
+            for (Map.Entry<String, List<Asked>> e : sessions.entrySet()) {
+                String[] f = e.getKey().split(" ");
+                try (Connection x = s.server.open(f[0], f[1])) {
+                    List<String> others = column(x, "SELECT rolname FROM pg_roles WHERE rolname <> current_user AND pg_has_role(current_user, oid, 'SET')");
+                    Set<Asked> found = new java.util.HashSet<>();
+                    for (String to : others) {
                         run(x, "SET ROLE \"" + to + "\"");
-                        Happened h = attempt(x, statement(q.command(), q.relation().sql()));
-                        found |= h.done() && h.rows() > 0;
+                        for (Asked q : e.getValue()) {
+                            Happened h = attempt(x, statement(q.command(), q.relation().sql()));
+                            if (h.done() && h.rows() > 0) {
+                                found.add(q);
+                            }
+                        }
                         run(x, "RESET ROLE");
                     }
-                }
-                count("no row, and another role by SET ROLE: " + (found ? "finds rows" : "finds none") + (said ? ", said" : ", not said"));
-                if (found && !said) {
-                    wrong(name + " a switch finds rows: " + q + " " + a.layers().l2().reasons());
+                    for (Asked q : e.getValue()) {
+                        boolean said = undecided(answers.get(q));
+                        count("refused, and another role by SET ROLE: " + (found.contains(q) ? "finds rows" : "finds none") + (said ? ", UNKNOWN" : ", DENIED"));
+                        if (found.contains(q) && !said || said && others.isEmpty()) {
+                            wrong(name + " a session that begins as another role: " + q + " " + answers.get(q).layers() + ", roles " + others);
+                        }
+                    }
                 }
             }
+        }
+
+        private static boolean undecided(RowAccess a) {
+            return a.layers().layers().stream().flatMap(l -> l.reasons().stream()).anyMatch(r -> r.code().equals("role-settings-not-observed"));
         }
 
         private void published(PublishedPostgresql store, String source, Observed observed, Map<Asked, RowAccess> answers) {

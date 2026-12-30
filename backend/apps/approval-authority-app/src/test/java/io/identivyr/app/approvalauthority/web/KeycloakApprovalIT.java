@@ -95,6 +95,7 @@ class KeycloakApprovalIT {
             .withEnv("KC_BOOTSTRAP_ADMIN_USERNAME", "it-master").withEnv("KC_BOOTSTRAP_ADMIN_PASSWORD", MASTER_PASSWORD)
             .withEnv("IDV_INITIAL_ADMIN_PASSWORD", secret()).withEnv("IDV_INITIAL_APPROVER_PASSWORD", secret())
             .withEnv("IDV_APPROVAL_CLIENT_SECRET", CLIENT_SECRET)
+            .withEnv("IDV_INITIAL_AUDITOR_PASSWORD", secret()).withEnv("IDV_EVENTS_CLIENT_SECRET", secret())
             .withCopyToContainer(Transferable.of(realm(), 0644), "/opt/keycloak/data/import/identivyr-admin-realm.json")
             .withCommand("start", "--import-realm")
             .waitingFor(Wait.forHttp("/health/ready").forPort(9000).withStartupTimeout(Duration.ofMinutes(5)));

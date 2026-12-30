@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.SortedSet;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.UUID;
@@ -26,8 +27,43 @@ import java.util.UUID;
  * @param epochs the epoch of every source used, from the same session
  */
 public record Facts(Instant evaluatedAt, String projectionConfigurationDigest, Map<String, String> epochs,
-        List<Person> people, List<Account> accounts, List<NonHuman> nonHumans, List<Binding> bindings,
-        List<Group> groups, List<Coverage> coverage) {
+        List<Person> people, List<Account> accounts, List<NonHuman> nonHumans, List<LoginRole> loginRoles,
+        List<Binding> bindings, List<Group> groups, DatabaseFacts databases, MidpointFacts midpoints,
+        CredentialFacts credentials, List<Coverage> coverage) {
+
+    /** With midPoint facts but without credential metadata. */
+    public Facts(Instant evaluatedAt, String projectionConfigurationDigest, Map<String, String> epochs,
+            List<Person> people, List<Account> accounts, List<NonHuman> nonHumans, List<LoginRole> loginRoles,
+            List<Binding> bindings, List<Group> groups, DatabaseFacts databases, MidpointFacts midpoints,
+            List<Coverage> coverage) {
+        this(evaluatedAt, projectionConfigurationDigest, epochs, people, accounts, nonHumans, loginRoles, bindings, groups,
+                databases, midpoints, CredentialFacts.EMPTY, coverage);
+    }
+
+    /** With credential facts but without any midPoint. */
+    public Facts(Instant evaluatedAt, String projectionConfigurationDigest, Map<String, String> epochs,
+            List<Person> people, List<Account> accounts, List<NonHuman> nonHumans, List<LoginRole> loginRoles,
+            List<Binding> bindings, List<Group> groups, DatabaseFacts databases, CredentialFacts credentials,
+            List<Coverage> coverage) {
+        this(evaluatedAt, projectionConfigurationDigest, epochs, people, accounts, nonHumans, loginRoles, bindings, groups,
+                databases, MidpointFacts.EMPTY, credentials, coverage);
+    }
+
+    /** Without the memberships and privileges of any PostgreSQL server, and without midPoint or credential metadata. */
+    public Facts(Instant evaluatedAt, String projectionConfigurationDigest, Map<String, String> epochs,
+            List<Person> people, List<Account> accounts, List<NonHuman> nonHumans, List<LoginRole> loginRoles,
+            List<Binding> bindings, List<Group> groups, List<Coverage> coverage) {
+        this(evaluatedAt, projectionConfigurationDigest, epochs, people, accounts, nonHumans, loginRoles, bindings, groups,
+                DatabaseFacts.EMPTY, CredentialFacts.EMPTY, coverage);
+    }
+
+    /** With the PostgreSQL facts of G08 but without credential metadata. */
+    public Facts(Instant evaluatedAt, String projectionConfigurationDigest, Map<String, String> epochs,
+            List<Person> people, List<Account> accounts, List<NonHuman> nonHumans, List<LoginRole> loginRoles,
+            List<Binding> bindings, List<Group> groups, DatabaseFacts databases, List<Coverage> coverage) {
+        this(evaluatedAt, projectionConfigurationDigest, epochs, people, accounts, nonHumans, loginRoles, bindings, groups,
+                databases, CredentialFacts.EMPTY, coverage);
+    }
 
     /** An HR record. {@code employment} is what HR says today, not what a date suggests. */
     public record Person(EntityRef ref, Employment employment, Observed observed) {
@@ -54,13 +90,64 @@ public record Facts(Instant evaluatedAt, String projectionConfigurationDigest, M
         NO_IDENTIFIER
     }
 
-    /** {@code reasons} qualify a definitive association, or say why there is none. An uncertain one carries no person. */
-    public record Association(Link link, Optional<EntityRef> person, Set<Reason> reasons) {
+    /**
+     * Where the identifiers of an account lead, whether or not that settles who holds it. It exists for two questions only:
+     * whether an account leads to anybody (G06), and whose it may be, so that a doubt does not close a finding (G07). It
+     * never names a person in an answer.
+     *
+     * @param determined false if nothing was concluded from its identifiers: it may be anybody's
+     * @param persons every person that one of its identifiers is of, no longer observed ones included
+     * @param unknownNumber whether one of its identifiers is of nobody that a complete source of people ever had
+     */
+    public record Lead(boolean determined, SortedSet<EntityRef> persons, boolean unknownNumber) {
+
+        public static final Lead NOWHERE = to(Set.of(), false);
+        public static final Lead UNDETERMINED = new Lead(false, ordered(Set.of()), false);
+        public static final Lead UNKNOWN_NUMBER = to(Set.of(), true);
+
+        public Lead {
+            persons = ordered(persons);
+            if (!determined && (unknownNumber || !persons.isEmpty())) {
+                throw new IllegalArgumentException("what is not determined leads to nobody in particular");
+            }
+        }
+
+        /** To these persons, and possibly to somebody unknown. */
+        public static Lead to(Collection<EntityRef> persons, boolean unknownNumber) {
+            return new Lead(true, ordered(persons), unknownNumber);
+        }
+
+        private static SortedSet<EntityRef> ordered(Collection<EntityRef> refs) {
+            SortedSet<EntityRef> out = new TreeSet<>(REF);
+            out.addAll(refs);
+            return Collections.unmodifiableSortedSet(out);
+        }
+    }
+
+    /**
+     * {@code reasons} qualify a definitive association, or say why there is none. An uncertain one names no person: what it
+     * may lead to is only in {@code lead}.
+     */
+    public record Association(Link link, Optional<EntityRef> person, Set<Reason> reasons, Lead lead) {
+
+        /** With the lead that the link itself gives: that person, nobody, or not determined. */
+        public Association(Link link, Optional<EntityRef> person, Set<Reason> reasons) {
+            this(link, person, reasons, switch (link) {
+                case DEFINITIVE -> Lead.to(person.stream().toList(), false);
+                case NO_IDENTIFIER -> Lead.NOWHERE;
+                case UNSETTLED -> Lead.UNDETERMINED;
+            });
+        }
+
         public Association {
-            nonNull(link, person);
+            nonNull(link, person, lead);
             reasons = Collections.unmodifiableSet(new TreeSet<>(reasons));
             if (person.isPresent() != (link == Link.DEFINITIVE)) {
                 throw new IllegalArgumentException("a definitive association names a person, and no other does");
+            }
+            if (link == Link.DEFINITIVE && !lead.equals(Lead.to(List.of(person.get()), false))
+                    || link == Link.NO_IDENTIFIER && !lead.equals(Lead.NOWHERE)) {
+                throw new IllegalArgumentException("an association and where it leads contradict each other");
             }
         }
     }
@@ -74,6 +161,16 @@ public record Facts(Instant evaluatedAt, String projectionConfigurationDigest, M
     public record NonHuman(EntityRef ref, String namespace, String name, boolean needsOwner, Observed observed) {
         public NonHuman {
             nonNull(ref, namespace, name, observed);
+        }
+    }
+
+    /**
+     * A PostgreSQL role. Nothing observed says whether a person or a program uses it, so it is not a {@link NonHuman}.
+     * {@code canLogin} is the attribute of the role itself: who is a member of it may still act as it.
+     */
+    public record LoginRole(EntityRef ref, String name, boolean canLogin, Observed observed) {
+        public LoginRole {
+            nonNull(ref, name, observed);
         }
     }
 
@@ -111,7 +208,7 @@ public record Facts(Instant evaluatedAt, String projectionConfigurationDigest, M
     }
 
     /**
-     * A RoleBinding. {@code subjectCount} is the number of subjects the binding itself declares, repetitions
+     * A RoleBinding, or a ClusterRoleBinding with an empty {@code namespace}. {@code subjectCount} is the number of subjects the binding itself declares, repetitions
      * included: it shows whether {@code subjects} are all of them.
      */
     public record Binding(EntityRef ref, String namespace, String name, RoleRef roleRef, int subjectCount,
@@ -158,11 +255,12 @@ public record Facts(Instant evaluatedAt, String projectionConfigurationDigest, M
     }
 
     public Facts {
-        nonNull(evaluatedAt, projectionConfigurationDigest);
+        nonNull(evaluatedAt, projectionConfigurationDigest, databases, midpoints, credentials);
         epochs = Collections.unmodifiableMap(new TreeMap<>(epochs));
         people = sorted(people, Person::ref);
         accounts = sorted(accounts, Account::ref);
         nonHumans = sorted(nonHumans, NonHuman::ref);
+        loginRoles = sorted(loginRoles, LoginRole::ref);
         bindings = sorted(bindings, Binding::ref);
         groups = sorted(groups, Group::ref);
         Map<EntityRef, Account> byRef = new HashMap<>();
@@ -181,8 +279,11 @@ public record Facts(Instant evaluatedAt, String projectionConfigurationDigest, M
         people.forEach(x -> used.add(x.ref().source()));
         accounts.forEach(x -> used.add(x.ref().source()));
         nonHumans.forEach(x -> used.add(x.ref().source()));
+        loginRoles.forEach(x -> used.add(x.ref().source()));
         bindings.forEach(x -> used.add(x.ref().source()));
         groups.forEach(x -> used.add(x.ref().source()));
+        used.addAll(databases.sources());
+        used.addAll(midpoints.sources());
         coverage.forEach(x -> used.add(x.source()));
         if (!epochs.keySet().containsAll(used)) {
             throw new IllegalArgumentException("a fact comes from a source without an epoch");

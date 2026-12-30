@@ -55,6 +55,7 @@ import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.EnumMap;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
@@ -97,7 +98,11 @@ import tools.jackson.databind.JsonNode;
  *       and after; a change stops the run.
  *   <li><b>Unsupported, declared.</b> Incremental discovery (a watch from a stored resource version
  *       is not implemented: FR-008 stays partial), deletion events, change bracketing across lists,
- *       transitive membership (Kubernetes has no groups to expand). Workloads are out of scope.
+ *       transitive membership (Kubernetes has no groups to expand).
+ *   <li><b>Workloads, only if asked</b> (setting {@code workloads}). Who runs as each service account and which
+ *       objects it cites by name ({@link Workload}). They are read last, in at most half of the time that is left,
+ *       and whatever happens to them the rest is as complete as without them. Their entries are FUZZY: which pods
+ *       their controllers account for is a join of several lists.
  * </ul>
  */
 public final class KubernetesConnector implements Connector {
@@ -118,11 +123,17 @@ public final class KubernetesConnector implements Connector {
     public static final RelationshipType HAS_SUBJECT = new RelationshipType("k8s.has-subject");
     public static final RelationshipType BINDS_ROLE = new RelationshipType("k8s.binds-role");
     public static final RelationshipType SUBJECT_SERVICE_ACCOUNT = new RelationshipType("k8s.subject-service-account");
+    public static final ObjectType WORKLOAD = new ObjectType("k8s.workload");
+    public static final ObjectType WORKLOAD_REFERENCE = new ObjectType("k8s.workload-reference");
+    public static final RelationshipType RUNS_AS = new RelationshipType("k8s.runs-as");
+    public static final RelationshipType CITES = new RelationshipType("k8s.cites");
 
     public static final List<ObservedType> NAMESPACE_TYPES = List.of(NAMESPACE, SERVICE_ACCOUNT, ROLE, ROLE_BINDING,
             POLICY_RULE, BINDING_SUBJECT, IN_NAMESPACE, HAS_RULE, HAS_SUBJECT, BINDS_ROLE, SUBJECT_SERVICE_ACCOUNT);
     public static final List<ObservedType> CLUSTER_TYPES = List.of(CLUSTER_ROLE, CLUSTER_ROLE_BINDING, POLICY_RULE,
             BINDING_SUBJECT, HAS_RULE, HAS_SUBJECT, BINDS_ROLE, SUBJECT_SERVICE_ACCOUNT);
+    /** Of each namespace too, if workloads are asked for. Not {@code k8s.in-namespace}: it would share its entry with the rest. */
+    public static final List<ObservedType> WORKLOAD_TYPES = List.of(WORKLOAD, WORKLOAD_REFERENCE, RUNS_AS, CITES);
 
     static final int MAX_NAMESPACES = 40;
     static final int DEFAULT_PAGE_SIZE = 100;
@@ -148,6 +159,7 @@ public final class KubernetesConnector implements Connector {
     private final int pageSize;
     private final int maxItems;
     private final Optional<String> expectedCluster;
+    private final boolean workloads;
     private final Clock clock;
     private final TransportFactory transports;
     private final Duration backoff;
@@ -180,6 +192,11 @@ public final class KubernetesConnector implements Connector {
         if (expectedCluster.isPresent() && !UID.matcher(expectedCluster.get()).matches()) {
             throw ConnectorException.configuration("setting.invalid-cluster-uid");
         }
+        this.workloads = switch (configuration.setting("workloads").map(String::strip).orElse("false")) {
+            case "true" -> true;
+            case "false" -> false;
+            default -> throw ConnectorException.configuration("setting.invalid-workloads");
+        };
     }
 
     /**
@@ -230,7 +247,8 @@ public final class KubernetesConnector implements Connector {
     public CapabilityDeclaration capabilities() {
         Map<Capability, Support> m = new EnumMap<>(Capability.class);
         m.put(Capability.FULL_DISCOVERY, Support.supported(
-                "lists ClusterRoles and ClusterRoleBindings, and the ServiceAccounts, Roles and RoleBindings of each configured namespace"));
+                "lists ClusterRoles and ClusterRoleBindings, and the ServiceAccounts, Roles and RoleBindings of each configured namespace"
+                        + (workloads ? "; also its workloads" : "")));
         m.put(Capability.PAGINATION, Support.supported("limit and continue; an expired continue token restarts the list"));
         m.put(Capability.INCREMENTAL_DISCOVERY, Support.unsupported(
                 "watching from a stored resource version is not implemented; resource versions are opaque and per type"));
@@ -248,7 +266,11 @@ public final class KubernetesConnector implements Connector {
     public CoverageBoundary boundary() {
         List<CoverageBoundary.PartitionScope> scopes = new ArrayList<>();
         scopes.add(new CoverageBoundary.PartitionScope(Partition.CLUSTER, CLUSTER_TYPES));
-        namespaces.forEach(n -> scopes.add(new CoverageBoundary.PartitionScope(Partition.namespace(n), NAMESPACE_TYPES)));
+        List<ObservedType> types = new ArrayList<>(NAMESPACE_TYPES);
+        if (workloads) {
+            types.addAll(WORKLOAD_TYPES);
+        }
+        namespaces.forEach(n -> scopes.add(new CoverageBoundary.PartitionScope(Partition.namespace(n), types)));
         return new CoverageBoundary(source, scopes, List.of());
     }
 
@@ -273,6 +295,12 @@ public final class KubernetesConnector implements Connector {
         m.put(CLUSTER_ROLE_BINDING, binding);
         m.put(POLICY_RULE, rule);
         m.put(BINDING_SUBJECT, Set.of("kind", "api_group", "name", "namespace", "occurrences"));
+        if (workloads) {
+            m.put(WORKLOAD, Set.of("kind", "namespace", "name", "created", "service_account", "service_account_implicit", "automount",
+                    "account_volume", "account_volume_audience", "host_path", "idle", "finished", "still_running", "controller_kind",
+                    "pods_differ", "pods_account_volume", "citations_incomplete"));
+            m.put(WORKLOAD_REFERENCE, Set.of("kind", "namespace", "name", "ways", "optional"));
+        }
         return m;
     }
 
@@ -337,9 +365,9 @@ public final class KubernetesConnector implements Connector {
 
         // Read everything first: each list whole or failed.
         Map<String, GetRead> namespaceReads = new LinkedHashMap<>();
-        Map<String, ListRead> accounts = new HashMap<>();
-        Map<String, ListRead> roles = new HashMap<>();
-        Map<String, ListRead> bindings = new HashMap<>();
+        Map<String, ListRead<JsonNode>> accounts = new HashMap<>();
+        Map<String, ListRead<JsonNode>> roles = new HashMap<>();
+        Map<String, ListRead<JsonNode>> bindings = new HashMap<>();
         for (String ns : namespaces) {
             GetRead read = api.get("/api/v1/namespaces/" + ns);
             namespaceReads.put(ns, read);
@@ -349,13 +377,15 @@ public final class KubernetesConnector implements Connector {
                 bindings.put(ns, api.list(RBAC_PATH + "/namespaces/" + ns + "/rolebindings"));
             }
         }
-        ListRead clusterRoles = api.list(RBAC_PATH + "/clusterroles");
-        ListRead clusterBindings = api.list(RBAC_PATH + "/clusterrolebindings");
+        ListRead<JsonNode> clusterRoles = api.list(RBAC_PATH + "/clusterroles");
+        ListRead<JsonNode> clusterBindings = api.list(RBAC_PATH + "/clusterrolebindings");
         if (!cluster.equals(clusterIdentity(api))) {
             throw new ConnectorException(ErrorClass.INVALID_SOURCE_DATA, "kubernetes.cluster-changed");
         }
+        Instant observedAt = clock.instant();
+        WorkloadReads found = workloads ? workloads(transport, cluster, namespaceReads, request.deadline()) : null;
 
-        Plan plan = new Plan(clock.instant());
+        Plan plan = new Plan(observedAt);
         // Roles first: bindings resolve their roleRef against them.
         Map<String, String> clusterRoleUids = plan.roles(Partition.CLUSTER, null, "clusterroles", clusterRoles);
         Map<String, Map<String, String>> roleUids = new HashMap<>();
@@ -383,9 +413,65 @@ public final class KubernetesConnector implements Connector {
                 plan.inNamespace(p, ROLE_BINDING, nsUid, bindings.get(ns), bound);
             }
         }
+        if (found != null) {
+            Instant now = clock.instant();
+            int before = plan.problems.size();
+            for (String ns : namespaceUids.keySet().stream().sorted().toList()) {
+                plan.workloads(Partition.namespace(ns), ns, found, accountUids.get(ns), admission(accounts.get(ns)), now);
+            }
+            plan.groupProblems(before);
+        }
         plan.emit(request, sink);
         return new DiscoveryResult(plan.coverage(boundary()), cap(plan.problems), Optional.empty(), Optional.empty(),
                 Optional.of(cluster));
+    }
+
+    /** The lists of workloads by namespace, or why none of them can be used. */
+    private record WorkloadReads(Map<String, Map<Workload.Kind, ListRead<Workload>>> byNamespace, Optional<Failure> failure) {
+    }
+
+    /**
+     * Reads the workloads. Whatever goes wrong here belongs to them alone: the rest was read, and the cluster identified,
+     * before. They may take half of the time that is left, so that some remains to deliver what was read.
+     */
+    private WorkloadReads workloads(KubernetesTransport transport, String cluster, Map<String, GetRead> namespaceReads, Instant deadline)
+            throws InterruptedException {
+        Instant now = clock.instant();
+        Instant until = now.isBefore(deadline) ? now.plus(Duration.between(now, deadline).dividedBy(2)) : deadline;
+        KubernetesApi api = new KubernetesApi(transport, clock, until, pageSize, maxItems, backoff);
+        Map<String, Map<Workload.Kind, ListRead<Workload>>> out = new HashMap<>();
+        try {
+            for (String ns : namespaces) {
+                if (namespaceReads.get(ns) instanceof Found) {
+                    Map<Workload.Kind, ListRead<Workload>> lists = new EnumMap<>(Workload.Kind.class);
+                    for (Workload.Kind kind : Workload.Kind.values()) {
+                        lists.put(kind, api.list(kind.path(ns), item -> Workload.read(kind, ns, item)));
+                    }
+                    out.put(ns, lists);
+                }
+            }
+            if (!cluster.equals(clusterIdentity(api))) {
+                return new WorkloadReads(Map.of(), Optional.of(new Failure(ErrorClass.INVALID_SOURCE_DATA, "kubernetes.cluster-changed")));
+            }
+            return new WorkloadReads(out, Optional.empty());
+        } catch (ConnectorException e) {
+            return new WorkloadReads(Map.of(), Optional.of(new Failure(e.errorClass(), e.code())));
+        }
+    }
+
+    /** By name, what admission takes from the service accounts for the pods that do not say it. */
+    private static Map<String, WorkloadChains.Account> admission(ListRead<JsonNode> accounts) {
+        Map<String, WorkloadChains.Account> out = new HashMap<>();
+        if (accounts instanceof Listed<JsonNode> l) {
+            for (JsonNode account : l.items()) {
+                KubernetesApi.text(account.path("metadata").path("name")).ifPresent(name -> {
+                    Set<String> names = new TreeSet<>();
+                    account.path("imagePullSecrets").forEach(s -> KubernetesApi.text(s.path("name")).ifPresent(names::add));
+                    out.put(name, new WorkloadChains.Account(names, account.path("automountServiceAccountToken").asBoolean(true)));
+                });
+            }
+        }
+        return out;
     }
 
     /** The cluster's identity: the UID of the {@code kube-system} namespace. */
@@ -515,10 +601,10 @@ public final class KubernetesConnector implements Connector {
         }
 
         /** ServiceAccounts; returns accepted UIDs by name, or null if the list failed. */
-        Map<String, String> serviceAccounts(Partition p, String ns, ListRead read) {
+        Map<String, String> serviceAccounts(Partition p, String ns, ListRead<JsonNode> read) {
             touch(p, SERVICE_ACCOUNT);
-            if (!(read instanceof Listed l)) {
-                problem(((ListFailed) read).failure());
+            if (!(read instanceof Listed<JsonNode> l)) {
+                problem(((ListFailed<JsonNode>) read).failure());
                 fail(p, SERVICE_ACCOUNT);
                 return null;
             }
@@ -553,10 +639,10 @@ public final class KubernetesConnector implements Connector {
          * Links each accepted object of a list to its namespace: a join of two reads, so fuzzy. A failed
          * list or a rejected item leaves the entry partial.
          */
-        void inNamespace(Partition p, ObjectType type, String nsUid, ListRead read, Map<String, String> uids) {
+        void inNamespace(Partition p, ObjectType type, String nsUid, ListRead<JsonNode> read, Map<String, String> uids) {
             EntryState s = state(p, IN_NAMESPACE);
             s.weaken(ConsistencyClass.FUZZY);
-            if (!(read instanceof Listed l) || uids == null) {
+            if (!(read instanceof Listed<JsonNode> l) || uids == null) {
                 s.partial = true;
                 return;
             }
@@ -571,11 +657,11 @@ public final class KubernetesConnector implements Connector {
         }
 
         /** Roles or ClusterRoles with their rules; returns accepted UIDs by name, or null if the list failed. */
-        Map<String, String> roles(Partition p, String ns, String collection, ListRead read) {
+        Map<String, String> roles(Partition p, String ns, String collection, ListRead<JsonNode> read) {
             ObjectType type = ns == null ? CLUSTER_ROLE : ROLE;
             touch(p, type, POLICY_RULE, HAS_RULE);
-            if (!(read instanceof Listed l)) {
-                problem(((ListFailed) read).failure());
+            if (!(read instanceof Listed<JsonNode> l)) {
+                problem(((ListFailed<JsonNode>) read).failure());
                 fail(p, type, POLICY_RULE, HAS_RULE);
                 return null;
             }
@@ -617,15 +703,15 @@ public final class KubernetesConnector implements Connector {
         }
 
         /** RoleBindings or ClusterRoleBindings with their subjects and resolved references. */
-        Map<String, String> bindings(Partition p, String ns, String collection, ListRead read, Resolver resolver) {
+        Map<String, String> bindings(Partition p, String ns, String collection, ListRead<JsonNode> read, Resolver resolver) {
             ObjectType type = ns == null ? CLUSTER_ROLE_BINDING : ROLE_BINDING;
             touch(p, type, BINDING_SUBJECT, HAS_SUBJECT);
             EntryState bindsRole = state(p, BINDS_ROLE);
             EntryState subjectAccount = state(p, SUBJECT_SERVICE_ACCOUNT);
             bindsRole.weaken(ConsistencyClass.FUZZY);
             subjectAccount.weaken(ConsistencyClass.FUZZY);
-            if (!(read instanceof Listed l)) {
-                problem(((ListFailed) read).failure());
+            if (!(read instanceof Listed<JsonNode> l)) {
+                problem(((ListFailed<JsonNode>) read).failure());
                 fail(p, type, BINDING_SUBJECT, HAS_SUBJECT, BINDS_ROLE, SUBJECT_SERVICE_ACCOUNT);
                 return null;
             }
@@ -692,11 +778,135 @@ public final class KubernetesConnector implements Connector {
             return uids;
         }
 
+        /** One problem for each class and code from {@code from} on, with the first place and the sum of the counts. */
+        void groupProblems(int from) {
+            Map<List<Object>, Problem> grouped = new LinkedHashMap<>();
+            List<Problem> tail = problems.subList(from, problems.size());
+            tail.forEach(p -> grouped.merge(List.of(p.errorClass(), p.code()), p, (a, b) -> new Problem(a.errorClass(), a.code(),
+                    a.locator().or(b::locator), a.occurrences() + b.occurrences())));
+            tail.clear();
+            problems.addAll(grouped.values());
+        }
+
+        /** The workloads of a namespace, without the pods, jobs and replica sets that a workload already accounts for. */
+        void workloads(Partition p, String ns, WorkloadReads found, Map<String, String> accounts,
+                Map<String, WorkloadChains.Account> admission, Instant readAt) {
+            ObservedType[] types = WORKLOAD_TYPES.toArray(ObservedType[]::new);
+            for (ObservedType t : types) {
+                state(p, t).weaken(ConsistencyClass.FUZZY);
+            }
+            if (found.failure().isPresent()) {
+                problem(found.failure().get());
+                fail(p, types);
+                return;
+            }
+            Map<Workload.Kind, Listed<Workload>> lists = new EnumMap<>(Workload.Kind.class);
+            Set<Workload.Kind> unread = EnumSet.noneOf(Workload.Kind.class);
+            found.byNamespace().get(ns).forEach((kind, read) -> {
+                if (read instanceof Listed<Workload> l) {
+                    listUncertainty(l, p, types);
+                    lists.put(kind, l);
+                } else {
+                    problem(((ListFailed<Workload>) read).failure());
+                    unread.add(kind);
+                }
+            });
+            if (lists.isEmpty()) {
+                fail(p, types);
+                return;
+            }
+            if (!unread.isEmpty()) {
+                partial(p, types);
+            }
+            if (accounts == null) {
+                partial(p, RUNS_AS);
+            }
+            WorkloadChains chains = new WorkloadChains(lists.values().stream().flatMap(l -> l.items().stream()).toList(), unread,
+                    admission);
+            lists.forEach((kind, l) -> {
+                for (Workload w : l.items()) {
+                    SourceLocator at = locator(kind.collection(ns), l, w.uid().isEmpty() ? "invalid" : w.uid());
+                    Optional<String> code = chains.repeated(w) ? Optional.of("kubernetes.duplicate-uid") : w.problem();
+                    if (code.isPresent()) {
+                        rejectWorkload(p, code.get(), at);
+                        continue;
+                    }
+                    switch (chains.outcome(w)) {
+                        case ACCOUNTED_FOR -> { }
+                        case NOT_KNOWN -> {
+                            // To list them all would be as wrong as to say nothing.
+                            partial(p, types);
+                            problems.add(Problem.at(ErrorClass.INVALID_SOURCE_DATA, "kubernetes.controllers-not-read", at));
+                        }
+                        case LISTED -> {
+                            try {
+                                planWorkload(p, ns, w, chains, accounts, at, readAt);
+                            } catch (Rejected r) {
+                                rejectWorkload(p, r.code, at);
+                            }
+                        }
+                    }
+                }
+            });
+        }
+
+        private void rejectWorkload(Partition p, String code, SourceLocator at) {
+            state(p, WORKLOAD).rejected++;
+            partial(p, WORKLOAD_TYPES.toArray(ObservedType[]::new));
+            problems.add(Problem.at(ErrorClass.INVALID_SOURCE_DATA, code, at));
+        }
+
+        private void planWorkload(Partition p, String ns, Workload w, WorkloadChains chains, Map<String, String> accounts,
+                SourceLocator at, Instant readAt) throws Rejected {
+            Set<Uncertainty> u = Set.of(Uncertainty.CONCURRENT_CHANGE_POSSIBLE);
+            Map<String, String> facts = new TreeMap<>(w.facts());
+            facts.put("kind", w.kind().label);
+            facts.put("namespace", ns);
+            facts.put("name", w.name());
+            facts.put("service_account", w.account());
+            w.created().ifPresent(c -> facts.put("created", c));
+            w.owner().ifPresent(o -> facts.put("controller_kind", o.label()));
+            if (w.finished()) {
+                facts.put("finished", "true");
+            }
+            if (chains.stillRuns(w) && (w.finished() || facts.containsKey("idle"))) {
+                facts.put("still_running", "true");
+            }
+            if (chains.podsDiffer(w)) {
+                facts.put("pods_differ", "true");
+            }
+            if (chains.podsMountToken(w)) {
+                facts.put("pods_account_volume", "true");
+            }
+            if (w.citationProblem().isPresent()) {
+                facts.put("citations_incomplete", "true");
+                partial(p, WORKLOAD_REFERENCE, CITES);
+                problems.add(Problem.at(ErrorClass.INVALID_SOURCE_DATA, w.citationProblem().get(), at));
+            }
+            Map<String, Facts> references = new TreeMap<>();
+            for (Workload.Reference cited : w.references()) {
+                Map<String, String> f = new TreeMap<>(Map.of("kind", cited.kind(), "namespace", ns, "name", cited.name()));
+                putList(f, "ways", new TreeSet<>(cited.ways()).stream().toList());
+                if (cited.optional()) {
+                    f.put("optional", "true");
+                }
+                references.put(w.uid() + ":" + sha256(json(List.of(cited.kind(), cited.name()))), facts(f));
+            }
+            planObject(p, WORKLOAD, w.uid(), facts(facts), at, u, readAt);
+            references.forEach((id, f) -> {
+                planObject(p, WORKLOAD_REFERENCE, id, f, at, u, readAt);
+                planRelationship(p, CITES, ref(WORKLOAD, w.uid()), ref(WORKLOAD_REFERENCE, id), at, u, readAt);
+            });
+            if (accounts != null && accounts.containsKey(w.account())) {
+                planRelationship(p, RUNS_AS, ref(WORKLOAD, w.uid()), ref(SERVICE_ACCOUNT, accounts.get(w.account())), at, u, readAt);
+            }
+        }
+
         /**
          * The items of a list with unique UIDs: items sharing a UID are all rejected as conflicting (an
          * API server never returns that; it is treated as invalid data, not resolved by guessing).
          */
-        List<JsonNode> unique(Listed l, Partition p, ObjectType type, String collection) {
+        List<JsonNode> unique(Listed<JsonNode> l, Partition p, ObjectType type, String collection) {
             Map<String, Integer> counts = new HashMap<>();
             for (JsonNode item : l.items()) {
                 KubernetesApi.text(item.path("metadata").path("uid")).ifPresent(uid -> counts.merge(uid, 1, Integer::sum));
@@ -713,7 +923,7 @@ public final class KubernetesConnector implements Connector {
             return out;
         }
 
-        void reject(Partition p, ObjectType type, Rejected r, String collection, Listed l, JsonNode item) {
+        void reject(Partition p, ObjectType type, Rejected r, String collection, Listed<JsonNode> l, JsonNode item) {
             EntryState s = state(p, type);
             s.rejected++;
             s.partial = true;
@@ -723,7 +933,7 @@ public final class KubernetesConnector implements Connector {
         }
 
         /** The uncertainty of observations read from one list: concurrent change if its pages disagreed. */
-        Set<Uncertainty> listUncertainty(Listed l, Partition p, ObservedType... types) {
+        Set<Uncertainty> listUncertainty(Listed<?> l, Partition p, ObservedType... types) {
             if (l.restarts() > 0) {
                 problems.add(Problem.general(ErrorClass.UNAVAILABLE, "kubernetes.list-restarted"));
             }
@@ -738,13 +948,22 @@ public final class KubernetesConnector implements Connector {
         }
 
         void planObject(Partition p, ObjectType type, String id, Facts facts, SourceLocator at, Set<Uncertainty> u) {
-            ObjectObservation o = new ObjectObservation(ObservationId.random(), ref(type, id), facts, at, observedAt, u, p);
+            planObject(p, type, id, facts, at, u, observedAt);
+        }
+
+        void planObject(Partition p, ObjectType type, String id, Facts facts, SourceLocator at, Set<Uncertainty> u, Instant when) {
+            ObjectObservation o = new ObjectObservation(ObservationId.random(), ref(type, id), facts, at, when, u, p);
             plan(new CoverageBoundary.Entry(p, type), sink -> sink.object(o));
         }
 
         void planRelationship(Partition p, RelationshipType type, SourceObjectRef from, SourceObjectRef to,
                 SourceLocator at, Set<Uncertainty> u) {
-            RelationshipObservation r = new RelationshipObservation(ObservationId.random(), type, from, to, at, observedAt, u, p);
+            planRelationship(p, type, from, to, at, u, observedAt);
+        }
+
+        void planRelationship(Partition p, RelationshipType type, SourceObjectRef from, SourceObjectRef to,
+                SourceLocator at, Set<Uncertainty> u, Instant when) {
+            RelationshipObservation r = new RelationshipObservation(ObservationId.random(), type, from, to, at, when, u, p);
             plan(new CoverageBoundary.Entry(p, type), sink -> sink.relationship(r));
         }
 
@@ -1137,7 +1356,7 @@ public final class KubernetesConnector implements Connector {
     }
 
     /** {@code k8s:<collection>@rv=<version>#<uid>}, or {@code k8s:<path>#<uid>} for one object read. */
-    private static SourceLocator locator(String collection, Listed list, String uid) {
+    private static SourceLocator locator(String collection, Listed<?> list, String uid) {
         return new SourceLocator("k8s:" + collection + (list == null ? "" : "@rv=" + list.resourceVersion()) + "#" + uid);
     }
 }

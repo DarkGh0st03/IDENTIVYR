@@ -42,8 +42,9 @@
   "eventsEnabled": true,
   "eventsExpiration": 2592000,
   "adminEventsEnabled": true,
-  "adminEventsDetailsEnabled": false,
+  "adminEventsDetailsEnabled": true,
   "attributes": {
+    "adminEventsExpiration": "2592000",
     "acr.loa.map": "{\"pwd\":1,\"mfa\":2}"
   },
   "browserFlow": "identivyr admin browser",
@@ -58,8 +59,20 @@
     "client": {
       "identivyr-core-api": [
         {
+          "name": "platform-viewer",
+          "description": "Reads what IDENTIVYR observed, derived and found, people included. Not the audit record."
+        },
+        {
+          "name": "platform-operator",
+          "description": "Reads the same, closes a collection and asks for a correction. Not the audit record."
+        },
+        {
+          "name": "platform-auditor",
+          "description": "Reads and verifies the audit record. Whoever has it changes nothing, whatever other role they have."
+        },
+        {
           "name": "platform-admin",
-          "description": "IDENTIVYR administrative plane. M0.2 grants read access to the caller's own admin session only."
+          "description": "The only role before the other three, with the rights of all of them. For existing installations: give the others instead."
         }
       ],
       "identivyr-approval-authority": [
@@ -210,13 +223,48 @@
           }
         }
       ]
+    },
+    {
+      "clientId": "identivyr-event-reader",
+      "name": "IDENTIVYR reader of the administration's events",
+      "description": "Used by the core's idp-events-collect command only (ADR-062). It can read the events of this realm and nothing else.",
+      "enabled": true,
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${IDV_EVENTS_CLIENT_SECRET}",
+      "bearerOnly": false,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "frontchannelLogout": false,
+      "consentRequired": false,
+      "fullScopeAllowed": false,
+      "protocol": "openid-connect",
+      "redirectUris": [],
+      "webOrigins": [],
+      "attributes": {
+        "access.token.lifespan": "60",
+        "use.refresh.tokens": "false",
+        "client_credentials.use_refresh_token": "false",
+        "oauth2.device.authorization.grant.enabled": "false",
+        "oidc.ciba.grant.enabled": "false"
+      },
+      "defaultClientScopes": ["basic", "roles", "kc-admin-api"],
+      "optionalClientScopes": []
     }
   ],
   "clientScopeMappings": {
     "identivyr-core-api": [
       {
         "client": "identivyr-admin-web",
-        "roles": ["platform-admin"]
+        "roles": ["platform-viewer", "platform-operator", "platform-auditor", "platform-admin"]
+      }
+    ],
+    "realm-management": [
+      {
+        "client": "identivyr-event-reader",
+        "roles": ["view-events"]
       }
     ]
   },
@@ -349,7 +397,7 @@
       ],
       "requiredActions": ["UPDATE_PASSWORD", "CONFIGURE_TOTP"],
       "clientRoles": {
-        "identivyr-core-api": ["platform-admin"],
+        "identivyr-core-api": ["platform-operator"],
         "identivyr-approval-authority": ["remediation-requester"]
       }
     },
@@ -370,6 +418,33 @@
       "requiredActions": ["UPDATE_PASSWORD", "CONFIGURE_TOTP"],
       "clientRoles": {
         "identivyr-approval-authority": ["remediation-approver"]
+      }
+    },
+    {
+      "username": "idv-auditor",
+      "enabled": true,
+      "email": "idv-auditor@identivyr.invalid",
+      "emailVerified": true,
+      "firstName": "Initial",
+      "lastName": "Auditor",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${IDV_INITIAL_AUDITOR_PASSWORD}",
+          "temporary": true
+        }
+      ],
+      "requiredActions": ["UPDATE_PASSWORD", "CONFIGURE_TOTP"],
+      "clientRoles": {
+        "identivyr-core-api": ["platform-auditor"]
+      }
+    },
+    {
+      "username": "service-account-identivyr-event-reader",
+      "enabled": true,
+      "serviceAccountClientId": "identivyr-event-reader",
+      "clientRoles": {
+        "realm-management": ["view-events"]
       }
     }
   ]

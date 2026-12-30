@@ -11,14 +11,14 @@ import javax.crypto.spec.SecretKeySpec;
  * RFC 6238 TOTP generator matching the realm policy (HMAC-SHA1, 6 digits, 30 s), so tests can
  * complete the real Keycloak OTP step. Keycloak uses the UTF-8 bytes of the stored secret as key.
  */
-final class Totp {
+public final class Totp {
 
     private static final int PERIOD_SECONDS = 30;
 
     private Totp() {
     }
 
-    static String code(String secret, Clock clock) {
+    public static String code(String secret, Clock clock) {
         long step = clock.instant().getEpochSecond() / PERIOD_SECONDS;
         try {
             Mac mac = Mac.getInstance("HmacSHA1");

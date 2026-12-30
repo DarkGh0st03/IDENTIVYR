@@ -45,7 +45,7 @@ const ERRORS: Partial<Record<ApiProblem, string>> = {
         <p>
           Deletion of role binding <bdi class="ref-id" data-testid="binding">{{ show(d.summary.namespace) }}/{{ show(d.summary.binding) }}</bdi> in
           {{ show(d.summary.source) }}, for <a [routerLink]="['/findings/detail']" [queryParams]="{ id: d.summary.finding }">this finding</a>.
-          <button type="button" data-testid="read-again" (click)="page.retry()">Read again</button>
+          <button type="button" data-testid="read-again" (click)="again()">Read again</button>
         </p>
         <section class="panel" aria-labelledby="standing-heading">
           <h3 id="standing-heading">How it stands</h3>
@@ -283,7 +283,7 @@ export class CorrectionDetailPage {
     return visible(`${p.verb} ${what}`) + (p.apiGroup ? ` in ${visible(p.apiGroup)}` : '') + (p.name ? `, only ${visible(p.name)}` : '');
   }
 
-  /** The button goes away with the failure: the focus must not go with it. */
+  /** A retry goes away with the failure, and "Read again" with the answer if the new reading fails: the focus must not go with them. */
   protected again(): void {
     this.heading().nativeElement.focus();
     this.page.retry();

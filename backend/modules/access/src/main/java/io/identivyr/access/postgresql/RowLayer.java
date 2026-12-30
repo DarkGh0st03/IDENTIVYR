@@ -31,7 +31,7 @@ import java.util.stream.Stream;
 /** What the three evaluators of a question about rows have in common (M2-7, ADR-049 §10). */
 abstract sealed class RowLayer implements AccessEvaluator<PostgresqlFacts> permits RowPrivilegesEvaluator, RowSecurityEvaluator, LoginEvaluator {
 
-    static final String VERSION = "1";
+    static final String VERSION = "2";
     /** What is taken as given about the server, besides what the evaluator of single privileges does. */
     static final Map<String, String> DOMAIN = domain();
 
@@ -51,8 +51,8 @@ abstract sealed class RowLayer implements AccessEvaluator<PostgresqlFacts> permi
         all.put("row-security-setting", "on");
         all.put("constraints-triggers-and-rules", "not considered");
         all.put("login-event-triggers", "none");
-        // ALTER ROLE or ALTER DATABASE ... SET role makes the session another role from its start (pg_db_role_setting is not observed).
-        all.put("role-and-database-settings", "none that changes the role or makes transactions read-only");
+        // pg_db_role_setting is not observed. A role as which a session could begin keeps RowAccess from denying; that one has less is taken as not so.
+        all.put("role-and-database-settings", "none that takes an access away");
         all.put("server-state", "accepts writes, not in recovery");
         return Map.copyOf(all);
     }

@@ -4,6 +4,7 @@ import io.identivyr.observation.ConsistencyClass;
 import io.identivyr.observation.ObjectType;
 import io.identivyr.observation.ObservedType;
 import io.identivyr.observation.RelationshipType;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -27,7 +28,8 @@ import io.identivyr.observation.projection.ConsistencyScope;
  *   <li><b>Mandatory source identity</b> (R02). A Kubernetes instance must pin the cluster it observes
  *       (the {@code kube-system} namespace UID); a policy without the pin stops the core at startup.
  *       So must a PostgreSQL instance (database cluster and covered databases) and an Active
- *       Directory instance (the domain), since M1.3 (ADR-040).
+ *       Directory instance (the domain), since M1.3 (ADR-040), a Keycloak instance (the realm and
+ *       its issuer, ADR-061), and a midPoint instance (when its database was made, ADR-063).
  * </ul>
  *
  * <p>Since M1.4b each type also names its <b>consistency scope</b> (ADR-042 §8): over which reads one
@@ -65,7 +67,12 @@ public final class ConnectorTypeRules {
     static final Rules KUBERNETES = new Rules(true, Map.of(
             new RelationshipType("k8s.in-namespace"), ConsistencyClass.FUZZY,
             new RelationshipType("k8s.binds-role"), ConsistencyClass.FUZZY,
-            new RelationshipType("k8s.subject-service-account"), ConsistencyClass.FUZZY), ConsistencyScope.ENTRY,
+            new RelationshipType("k8s.subject-service-account"), ConsistencyClass.FUZZY,
+            // Which pods their controllers account for joins several lists.
+            new ObjectType("k8s.workload"), ConsistencyClass.FUZZY,
+            new ObjectType("k8s.workload-reference"), ConsistencyClass.FUZZY,
+            new RelationshipType("k8s.runs-as"), ConsistencyClass.FUZZY,
+            new RelationshipType("k8s.cites"), ConsistencyClass.FUZZY), ConsistencyScope.ENTRY,
             List.of("list-snapshot-per-entry", "joins-across-lists-are-fuzzy"));
 
     /**
@@ -92,10 +99,49 @@ public final class ConnectorTypeRules {
             new RelationshipType("ad.primary-group"), ConsistencyClass.BRACKETED), ConsistencyScope.RUN,
             List.of("bracketed-is-not-atomic", "incremental-deletions-invisible"));
 
+    /**
+     * Keycloak (ADR-061): no snapshot of a realm and no marker of change. The strongest honest claim for any entry is
+     * BRACKETED (two whole readings, one after the other, that describe the type alike); POINT_IN_TIME is refused for every
+     * type. The realm is pinned (its identifier and a digest of its issuer). One claim for the whole run: whatever is bracketed
+     * was so at the one moment between the readings, whichever its type; a type that moved is fuzzy, and so uncertain by itself.
+     */
+    static final Rules KEYCLOAK = new Rules(true, bracketed(
+            List.of("realm", "user", "group", "realm-role", "client", "client-role", "identity-provider", "user-federation"),
+            List.of("member-of", "subgroup-of", "has-realm-role", "has-client-role", "includes-realm-role", "includes-client-role",
+                    "role-of-client", "trusts-identity-provider", "linked-to-identity-provider", "trusts-directory", "from-directory")), ConsistencyScope.RUN,
+            List.of("two-readings-miss-a-change-undone-between-them", "source-caches-can-hide-a-change", "trusts-accounts-and-clients-read-only-if-configured"));
+
+    /**
+     * midPoint (ADR-063): no snapshot and no marker of change. The strongest honest claim for any entry is BRACKETED (two
+     * whole readings, one after the other, that describe the type alike); POINT_IN_TIME is refused for every type. The
+     * instance is pinned (when its database was made). One claim for the whole run: what is bracketed was so at the one
+     * moment between the readings, whichever its type.
+     */
+    static final Rules MIDPOINT = new Rules(true, Map.of(
+            new ObjectType("midpoint.person"), ConsistencyClass.BRACKETED,
+            new ObjectType("midpoint.role"), ConsistencyClass.BRACKETED,
+            new ObjectType("midpoint.assignment"), ConsistencyClass.BRACKETED,
+            new ObjectType("midpoint.account"), ConsistencyClass.BRACKETED,
+            new ObjectType("midpoint.directory-group"), ConsistencyClass.BRACKETED,
+            new RelationshipType("midpoint.has-assignment"), ConsistencyClass.BRACKETED,
+            new RelationshipType("midpoint.gives"), ConsistencyClass.BRACKETED,
+            new RelationshipType("midpoint.has-role"), ConsistencyClass.BRACKETED,
+            new RelationshipType("midpoint.has-account"), ConsistencyClass.BRACKETED,
+            new RelationshipType("midpoint.projects-to"), ConsistencyClass.BRACKETED), ConsistencyScope.RUN,
+            List.of("two-readings-miss-a-change-undone-between-them", "what-midpoint-decided-not-what-the-directory-holds"));
+
     private static final Map<String, Rules> BY_TYPE = Map.of("kubernetes", KUBERNETES, "postgresql", POSTGRESQL,
-            "active-directory", ACTIVE_DIRECTORY, "hr-csv", HR_CSV);
+            "active-directory", ACTIVE_DIRECTORY, "hr-csv", HR_CSV,
+            "keycloak", KEYCLOAK, "midpoint", MIDPOINT);
 
     private ConnectorTypeRules() {
+    }
+
+    private static Map<ObservedType, ConsistencyClass> bracketed(List<String> objects, List<String> relationships) {
+        Map<ObservedType, ConsistencyClass> ceilings = new HashMap<>();
+        objects.forEach(o -> ceilings.put(new ObjectType("keycloak." + o), ConsistencyClass.BRACKETED));
+        relationships.forEach(r -> ceilings.put(new RelationshipType("keycloak." + r), ConsistencyClass.BRACKETED));
+        return Map.copyOf(ceilings);
     }
 
     /** The rules of a connector type; {@link #NONE} for a type without an entry. */

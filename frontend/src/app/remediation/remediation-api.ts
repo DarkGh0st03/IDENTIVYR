@@ -1,6 +1,6 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { isStepUpRequired } from '../auth/step-up';
-import { FindingDocument } from '../governance/governance.models';
+import { BindingDivergence, FindingDocument } from '../governance/governance.models';
 import { RemediationDetail, RemediationList } from './remediation.models';
 
 /** The corrections of the core (M4-C). The POST proposes one; nothing here approves or executes it. */
@@ -37,11 +37,37 @@ export function webAddress(value: string): string | null {
 }
 
 /**
+ * G03 is about more than the bindings that a correction can delete: for the rest none is ever offered, now or later (FR-094).
+ * The text speaks of today only if the latest evaluation confirmed the finding. `doubtful`: its parts disagree about its state.
+ */
+export function neverProposable({ state, change, shown: { detail } }: FindingDocument['finding'], doubtful: boolean): string | null {
+  if (detail.kind === 'binding-divergence') {
+    return null;
+  }
+  if (state === 'CLOSED' && !doubtful) {
+    return 'The finding is closed.';
+  }
+  switch (detail.kind) {
+    case 'cluster-binding-divergence':
+      return 'Only a binding of a single namespace can be corrected from here. One of the whole cluster is corrected by hand.';
+    case 'approved-binding-missing':
+      return doubtful || change === 'NOT_VERIFIABLE'
+        ? 'This finding is about a binding that was not found, and a correction from here only deletes one.'
+        : 'The binding was not found, so there is nothing to delete. If it was removed on purpose, its approval has to leave the declarations.';
+    default:
+      return 'The console knows no correction for this kind of finding.';
+  }
+}
+
+/**
  * Why the core would not take a correction for this finding (ADR-054), as far as the finding itself shows it. null: it can be
  * proposed, and the core decides.
  */
 export function notProposable(finding: FindingDocument['finding']): string | null {
-  const detail = finding.shown.detail;
+  const never = neverProposable(finding, false);
+  if (never !== null) {
+    return never;
+  }
   if (finding.state !== 'OPEN') {
     return 'The finding is closed.';
   }
@@ -54,7 +80,8 @@ export function notProposable(finding: FindingDocument['finding']): string | nul
   if (finding.exception !== null) {
     return 'The finding has an exception.';
   }
-  if (detail.kind !== 'binding-divergence' || detail.problem === 'SUBJECT_MISSING') {
+  const detail = finding.shown.detail as BindingDivergence;
+  if (detail.problem === 'SUBJECT_MISSING') {
     return 'The binding gives less than was approved: deleting it would not correct that.';
   }
   const subjects = detail.observed.subjects;
@@ -79,6 +106,7 @@ const REFUSED: Readonly<Record<string, readonly [number, string]>> = {
   'finding-outdated': [409, 'The binding has changed since it was judged. A new evaluation is needed.'],
   'not-expressible': [409, 'A name in the binding cannot be written in a proposal. It is corrected by hand.'],
   'already-open': [409, 'This binding already has an open correction. Follow that one.'],
+  'request-limit': [429, 'More requests came in a short time than the core takes. Wait a moment, then propose again.'],
   'decision-expired': [503, 'The authorization of the request ran out before it was recorded. Try again.'],
 };
 

@@ -1,0 +1,23 @@
+seed	20261226
+servers	[16, 17, 18, 19]
+samples	25 on each server
+chains of 1 steps made, from a role that does not log in	1429
+chains of 1 steps made, from a role that logs in	543
+chains of 2 steps made, from a role that does not log in	287
+chains of 2 steps made, from a role that logs in	154
+chains of 3 steps made, from a role that does not log in	69
+chains of 3 steps made, from a role that logs in	56
+chains of 4 steps made, from a role that does not log in	23
+chains of 4 steps made, from a role that logs in	12
+chains of 5 steps made, from a role that does not log in	15
+chains of 6 steps made, from a role that does not log in	8
+roles asked about	2726
+roles that lead to a superuser	65
+roles that lead to none	2483
+samples	100
+statements at random made	196232
+statements at random refused	406647
+steps of a line, made: admin-self-grant	1386
+steps of a line, made: set-role	2106
+steps tried	218441
+superusers, of which nothing is listed	178

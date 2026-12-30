@@ -15,6 +15,7 @@ import io.identivyr.access.Condition;
 import io.identivyr.access.EvaluationRefusedException;
 import io.identivyr.access.Reason;
 import io.identivyr.access.Witness.Step;
+import io.identivyr.access.Work;
 import io.identivyr.access.inverse.InverseChecks;
 import io.identivyr.access.postgresql.RowRequest.Command;
 import io.identivyr.observation.projection.Projection.Applicability;
@@ -68,7 +69,8 @@ class RowAccessTest {
     }
 
     private static AccessResult rows(PgWorld w, String role) {
-        return read(w, role).layers().l2();
+        RowSecurityEvaluator l2 = new RowSecurityEvaluator();
+        return l2.evaluate(query(role, Command.READ_ROWS), w.facts(), l2.provenance(PgWorld.CONTEXT, PgWorld.SOURCE, ADMITTED));
     }
 
     private static AccessResult login(PgWorld w, String role, LoginAssumption login) {
@@ -97,7 +99,7 @@ class RowAccessTest {
     // --- The cases of the preparation ---------------------------------------------------------------------------------
 
     /** What cannot be decided from what is observed, and why. */
-    private static final Map<String, String> UNDECIDED = Map.of("Q09", "policy-not-evaluated", "Q19", "view-definition-not-observed", "Q20",
+    private static final Map<String, String> UNDECIDED = Map.of("Q09", "policy-not-evaluated", "Q11", "role-settings-not-observed", "Q19", "view-definition-not-observed", "Q20",
             "view-definition-not-observed", "Q22", "columns-not-observed", "Q23", "columns-not-observed");
 
     static Stream<String[]> cases() {
@@ -507,6 +509,109 @@ class RowAccessTest {
         assertThat(codes(read(w, "20003").layers().l1())).as("within the session there is one").contains("identity-switch-available");
     }
 
+    /** Role 20003 cannot read the table; 20002 is the role that a session of it could begin as. */
+    private static PgWorld startingAs(String options) {
+        PgWorld w = world().fact(TABLE, "row_security", "false");
+        w.member("20003", "20002", options);
+        return w;
+    }
+
+    private static void perhaps(RowAccess a, String role) {
+        assertThat(a.outcome()).isEqualTo(Outcome.UNKNOWN);
+        assertThat(a.causes()).isEmpty();
+        Set<Reason> why = Set.of(new Reason("role-settings-not-observed", "pg.role/" + role));
+        assertThat(a.layers().layers()).anyMatch(l -> l.reasons().equals(why)).noneMatch(l -> l.outcome() == Outcome.DENIED);
+    }
+
+    @Test
+    @DisplayName("Not denied while a session could begin as a role that gets to the rows: the settings that say so are not observed")
+    void startsAsAnotherRole() {
+        PgWorld w = startingAs("s");
+        assertThat(read(w, "20003").outcome()).as("the other role has nothing").isEqualTo(Outcome.DENIED);
+        w.grant(T, 0, "20002", "SELECT");
+        perhaps(read(w, "20003"), "20002");
+        assertThat(read(w, "20003").privileges().getLast().outcome()).as("the privilege itself is not held").isEqualTo(Outcome.DENIED);
+        assertThat(ask(w, "20003", Command.DELETE_ROWS, ADMITTED).causes()).as("which it does not have").containsExactly(new Reason("privilege-not-held", "DELETE"));
+        assertThat(ask(w, "20003", Command.READ_ROWS, null).outcome()).isEqualTo(Outcome.UNKNOWN);
+        for (String options : List.of("a", "")) {
+            PgWorld x = startingAs(options);
+            x.grant(T, 0, "20002", "SELECT");
+            assertThat(read(x, "20003").outcome()).as("no SET: %s", options).isEqualTo(Outcome.DENIED);
+        }
+        w = startingAs("s");
+        w.grant(T, 1, "20002", "SELECT");
+        assertThat(codes(read(w, "20003").privileges().getLast())).as("no notice says it").doesNotContain("identity-switch-available");
+        perhaps(read(w, "20003"), "20002");
+        w = startingAs("s");
+        w.member("20002", "20004", "i");
+        String entry = w.grant(T, 1, "20004", "SELECT");
+        perhaps(read(w, "20003"), "20002");
+        w.relationships.remove("pg.acl-grantee " + entry + ">20004");
+        assertThat(read(w, "20003").outcome()).as("granted to nobody knows whom").isEqualTo(Outcome.UNKNOWN);
+        w = startingAs("s");
+        entry = w.grant(T, 1, "20002", "INSERT");
+        assertThat(read(w, "20003").outcome()).as("another privilege on the column").isEqualTo(Outcome.DENIED);
+        w.fact("pg.acl-entry " + entry, "privileges", null);
+        assertThat(read(w, "20003").outcome()).as("which privileges was not read").isEqualTo(Outcome.UNKNOWN);
+        w = world().fact(TABLE, "row_security", "false");
+        w.fact("pg.membership " + w.member("20003", "20002", "s"), "set_option", null);
+        w.grant(T, 1, "20002", "SELECT");
+        perhaps(read(w, "20003"), "20002");
+        w = startingAs("s").fact("pg.role 20002", "superuser", "true");
+        perhaps(read(w, "20003"), "20002");
+        w = startingAs("s");
+        w.member("20002", "20004", "s");
+        w.member("20004", "20001", "i");
+        perhaps(read(w, "20003"), "20004");
+        w.cover(new EntryKey("cluster", Kind.OBJECT, "pg.membership"), EntryResult.PARTIAL);
+        assertThat(read(w, "20003").outcome()).as("memberships not observed as a whole").isEqualTo(Outcome.UNKNOWN);
+        w = startingAs("s");
+        w.relationships.remove("pg.granted-role " + w.member("20003", "20002", "s") + ">20002");
+        assertThat(read(w, "20003").outcome()).as("a role that is not known").isEqualTo(Outcome.UNKNOWN);
+    }
+
+    @Test
+    @DisplayName("Every part that denies has to be one that such a role could have")
+    void everyPart() {
+        PgWorld w = world();
+        w.member("20003", "20001", "s");
+        assertThat(read(w, "20003").outcome()).as("20001 may read, and finds no row").isEqualTo(Outcome.DENIED);
+        w = world();
+        w.member("20003", "20002", "s");
+        w.fact("pg.role 20002", "bypass_rls", "true");
+        assertThat(read(w, "20003").outcome()).as("20002 would find every row, and may not read").isEqualTo(Outcome.DENIED);
+        assertThat(read(w, "20003").causes()).containsExactlyInAnyOrder(new Reason("privilege-not-held", "SELECT"), Reason.of("no-policy-lets-a-row-through"));
+        w.grant(T, 0, "20002", "SELECT");
+        perhaps(read(w, "20003"), "20002");
+        w.objects.keySet().removeIf(k -> k.contains("schema:5.40000"));
+        w.relationships.keySet().removeIf(k -> k.contains("schema:5.40000"));
+        w.fact("pg.schema 5.40000", "acl_state", "empty");
+        assertThat(read(w, "20003").outcome()).as("nor may 20002 use the schema").isEqualTo(Outcome.DENIED);
+        w = world().fact("pg.role 20002", "bypass_rls", "true");
+        w.member("20003", "20002", "s");
+        w.grant(T, 1, "public", "SELECT");
+        perhaps(read(w, "20003"), "20002");
+        w = world();
+        w.member("20001", "20002", "s");
+        w.grant(T, 0, "20002", "SELECT");
+        w.policy("50000", T, "select", true, "20002");
+        perhaps(read(w, "20001"), "20002");
+        assertThat(read(w, "20001").layers().l1().outcome()).isEqualTo(Outcome.CONFIRMED);
+    }
+
+    @Test
+    @DisplayName("A login or a CONNECT that is refused stays refused: the settings are read later, and CONNECT is that of the role that logs in")
+    void refusedBeforeTheSettings() {
+        PgWorld w = startingAs("s").fact("pg.role 20003", "can_login", "false");
+        w.grant(T, 0, "20002", "SELECT");
+        assertThat(read(w, "20003").causes()).containsExactlyInAnyOrder(Reason.of("role-cannot-log-in"), new Reason("privilege-not-held", "SELECT"));
+        w = startingAs("s").fact("pg.database 5", "acl_state", "empty");
+        w.grant(T, 0, "20002", "SELECT");
+        assertThat(read(w, "20003").outcome()).isEqualTo(Outcome.DENIED);
+        w.fact("pg.database 5", "acl_state", "explicit").grant("pg.database", "5", "cluster", 0, "20003", "CONNECT");
+        perhaps(read(w, "20003"), "20002");
+    }
+
     @Test
     @DisplayName("Granted column by column it may be every column: not decided, except for DELETE, which has none")
     void columns() {
@@ -582,7 +687,7 @@ class RowAccessTest {
         RowPrivilegesEvaluator l1 = new RowPrivilegesEvaluator(1);
         assertThatThrownBy(() -> l1.evaluate(query("20001", Command.READ_ROWS), w.facts(), l1.provenance(PgWorld.CONTEXT, "pg", null))).isInstanceOf(EvaluationRefusedException.class);
         assertThatThrownBy(() -> new RowPrivilegesEvaluator(0)).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> RowAccess.evaluate(query("20001", Command.READ_ROWS), w.facts(), PgWorld.CONTEXT, ADMITTED, 1)).isInstanceOf(EvaluationRefusedException.class);
+        assertThatThrownBy(() -> RowAccess.evaluate(query("20001", Command.READ_ROWS), w.facts(), PgWorld.CONTEXT, ADMITTED, 1, Work.unlimited())).isInstanceOf(EvaluationRefusedException.class);
     }
 
     @Test
@@ -601,6 +706,13 @@ class RowAccessTest {
         long parts = Stream.of(request.connect(), request.usage("5.40000"), request.privilege())
                 .mapToLong(r -> work(single, r.askedFor(PgWorld.SOURCE, "20001"), w)).peek(n -> assertThat(n).isPositive()).sum();
         assertThat(work(new RowPrivilegesEvaluator(), q, w)).isEqualTo(parts);
+        // The whole: with exactly this much the same answer; with less none, also when it is row security that spends the last of it.
+        long rows = work(l2, q, w);
+        assertThat(RowAccess.evaluate(q, w.facts(), PgWorld.CONTEXT, ADMITTED, Work.atMost(parts + rows))).isEqualTo(read(w, "20001"));
+        for (long less : new long[] {1, parts - 1, parts, parts + 1, parts + rows - 1}) {
+            assertThatThrownBy(() -> RowAccess.evaluate(q, w.facts(), PgWorld.CONTEXT, ADMITTED, Work.atMost(less))).as("%s of %s", less, parts + rows)
+                    .isInstanceOf(Work.ExhaustedException.class);
+        }
     }
 
     /** What one question takes from the shared work. */
@@ -633,7 +745,7 @@ class RowAccessTest {
                     .containsEntry("row-security-setting", "on")
                     .containsEntry("constraints-triggers-and-rules", "not considered")
                     .containsEntry("login-event-triggers", "none")
-                    .containsEntry("role-and-database-settings", "none that changes the role or makes transactions read-only")
+                    .containsEntry("role-and-database-settings", "none that takes an access away")
                     .containsEntry("server-state", "accepts writes, not in recovery");
         }
     }
@@ -648,11 +760,11 @@ class RowAccessTest {
         assertThatThrownBy(() -> l2.evaluate(q, facts, l3.provenance(PgWorld.CONTEXT, "pg", null))).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> l2.evaluate(q, facts, PostgresqlEvaluator.provenance(PgWorld.CONTEXT, "pg"))).isInstanceOf(IllegalArgumentException.class);
         var p = l3.provenance(PgWorld.CONTEXT, "pg", null);
-        assertThatThrownBy(() -> l3.evaluate(q, facts, changed(p, "2", p.domain(), Map.of()))).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> l3.evaluate(q, facts, changed(p, "1", Map.of(), Map.of()))).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> l3.evaluate(q, facts, changed(p, "1", p.domain(), Map.of(LoginAssumption.KEY, "perhaps")))).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> l3.evaluate(q, facts, changed(p, "1", p.domain(), Map.of()))).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> l3.evaluate(q, facts, changed(p, "2", Map.of(), Map.of()))).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> l3.evaluate(q, facts, changed(p, "2", p.domain(), Map.of(LoginAssumption.KEY, "perhaps")))).isInstanceOf(IllegalArgumentException.class);
         var rows = l2.provenance(PgWorld.CONTEXT, "pg", null);
-        assertThatThrownBy(() -> l2.evaluate(q, facts, changed(rows, "1", rows.domain(), Map.of("another", "one")))).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> l2.evaluate(q, facts, changed(rows, "2", rows.domain(), Map.of("another", "one")))).isInstanceOf(IllegalArgumentException.class);
         EvaluationContext other = new EvaluationContext(Instant.EPOCH, "cfg", Map.of("other", "e"));
         AccessQuery there = new RowRequest(Command.READ_ROWS, relation(T, "SELECT")).askedFor("other", "20001");
         assertThatThrownBy(() -> l3.evaluate(there, facts, l3.provenance(other, "other", null))).isInstanceOf(IllegalArgumentException.class);

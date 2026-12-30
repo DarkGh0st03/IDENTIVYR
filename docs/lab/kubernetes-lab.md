@@ -75,13 +75,15 @@ Service account `identivyr-system/identivyr-discovery` (automount off):
 
 Nothing else: no cluster-admin, wildcard, write, workload access, RBAC modification, `bind`, `escalate`, impersonation, TokenRequest, `pods/exec`, `pods/portforward`, and no access to Secrets of any kind. Metadata-only requests are not relied on: Secrets are simply not readable. Privileges are not expanded to improve coverage: a read the identity cannot do is a failed coverage entry.
 
+With `IDV_LAB_WORKLOADS=1` the lab also gives it `list` on the workloads of the covered namespaces, through the separate ClusterRole `identivyr-discovery-workloads`, and turns on the connector's setting ([guide](../kubernetes-workloads.md)). It is off by default. `workloads-rbac NAMESPACES` prints that role and its bindings.
+
 ### Target-side denial checks (`denials`)
 
 A control read (list service accounts in a covered namespace) must succeed first, so that a refusal is known to come from authorization and not from the network or the client. Then each of these must be **403 Forbidden from the API server** (a connection failure, time-out or 401 fails the check instead):
 
 - Secrets: get the canary Secret; list; watch; list in all namespaces.
 - Writes: create a ConfigMap; create a Deployment.
-- Workloads: list Pods; `pods/exec`; `pods/portforward`.
+- Workloads: list Pods (with `IDV_LAB_WORKLOADS=1`: in all namespaces and in `idv-outside`; and the seven kinds may be listed but not got, watched, changed or deleted); `pods/exec`; `pods/portforward`.
 - RBAC: delete a RoleBinding; create a Role; create a ClusterRoleBinding to cluster-admin.
 - Identity: impersonate `system:admin`; mint a token (TokenRequest).
 - Scope: list ServiceAccounts and Roles in `idv-outside`; get namespace `idv-outside`; list Roles in all namespaces; list Namespaces; get (not list) a ServiceAccount.

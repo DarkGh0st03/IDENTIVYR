@@ -2,7 +2,10 @@ package io.identivyr.access.kubernetes;
 
 import io.identivyr.access.DependencyRequest;
 import io.identivyr.access.DependencySet;
+import io.identivyr.access.ItemTypes;
+import io.identivyr.access.Reads;
 import io.identivyr.access.Reason;
+import io.identivyr.observation.projection.CurrentStateProjection.ObjectKey;
 import io.identivyr.observation.projection.Projection.Applicability;
 import io.identivyr.observation.projection.Projection.CoverageEntryState;
 import io.identivyr.observation.projection.Projection.EvidenceScope;
@@ -52,29 +55,19 @@ public final class KubernetesFacts {
     static final String HAS_RULE = "k8s.has-rule";
     static final String HAS_SUBJECT = "k8s.has-subject";
 
+    /** Everything {@link Reader} looks at. A type added there is added here. */
+    public static final ItemTypes READS = ItemTypes.of(
+            Set.of(SERVICE_ACCOUNT, ROLE, CLUSTER_ROLE, ROLE_BINDING, CLUSTER_ROLE_BINDING, POLICY_RULE, BINDING_SUBJECT), Set.of(HAS_RULE, HAS_SUBJECT));
+
+    /** For a loader: the items are taken page by page, so that a large cluster is not in memory twice. */
+    public static final Reads BY_PAGE = new Reads(READS, Optional.of(Reader::new));
+
     /** One item as evidence. Only a usable one can be a premise; the others can only prevent a conclusion. */
     record Evidence(String type, String id, boolean usable, Applicability applicability, Set<String> findings,
             LatestObservation observation, EntryKey entry) {
 
         /** An allow-list, like the one of a witness step: a state added later is not usable. */
         private static final Set<Applicability> USABLE = Set.of(Applicability.CONTEMPORARY, Applicability.UNCERTAIN);
-
-        static Evidence of(ObjectState o) {
-            return of(o.type(), o.nativeId(), o.applicability(), o.findings(), o.latestObservation(),
-                    new EntryKey(o.partition(), Kind.OBJECT, o.type()));
-        }
-
-        static Evidence of(RelationshipState r) {
-            return of(r.type(), r.from().nativeId() + ">" + r.to().nativeId(), r.applicability(), r.findings(), r.latestObservation(),
-                    new EntryKey(r.partition(), Kind.RELATIONSHIP, r.type()));
-        }
-
-        private static Evidence of(String type, String id, Applicability a, List<Finding> findings, LatestObservation observation,
-                EntryKey entry) {
-            Set<String> codes = new TreeSet<>();
-            findings.forEach(f -> codes.add(f.code()));
-            return new Evidence(type, id, USABLE.contains(a) && observation != null, a, codes, observation, entry);
-        }
     }
 
     /** A rule of a role; {@code rule} is empty if it cannot be read, and then it could be any rule. */
@@ -92,8 +85,8 @@ public final class KubernetesFacts {
     record SubjectItem(Evidence link, Evidence item, String kind, String namespace, String name) {
     }
 
-    /** {@code role} is {@code null} if the reference cannot be read. */
-    record Binding(Evidence item, RoleName role, List<SubjectItem> subjects, boolean complete) {
+    /** {@code partition}: where it grants. {@code role} is {@code null} if the reference cannot be read. */
+    record Binding(Evidence item, String partition, RoleName role, List<SubjectItem> subjects, boolean complete) {
     }
 
     /**
@@ -107,15 +100,27 @@ public final class KubernetesFacts {
     public record ServiceAccounts(Set<String> users, Map<String, Set<Reason>> gaps, Set<String> namespaces, Set<String> impersonable) {
     }
 
+    /**
+     * The bindings of a partition, by their place in its list, so that a question about one user need not look at those of others.
+     *
+     * @param anybody those with a group or with something that cannot be read: they can be about any user
+     * @param byUser all others, by the names of the users and accounts they are about
+     */
+    private record Named(List<Integer> anybody, Map<String, List<Integer>> byUser) {
+    }
+
     private static final String ACCOUNT_USER = "system:serviceaccount:";
     private static final String ACCOUNT_GROUP = "system:serviceaccounts:";
     private static final Pattern NAMESPACE_NAME = Pattern.compile("[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?");
     private static final Pattern ACCOUNT_NAME = Pattern.compile("(?=.{1,253}$)[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*");
 
+    private static final Pattern NUMBER = Pattern.compile("[0-9]{1,9}");
+
     private final String source;
     private final List<DependencySet.Entry> entries = new ArrayList<>();
     private final Map<EntryKey, EvidenceScope> scopes = new HashMap<>();
     private final Map<String, List<Binding>> bindings = new HashMap<>();
+    private final Map<String, Named> named = new HashMap<>();
     private final Map<RoleName, List<Role>> roles = new HashMap<>();
     private final Set<KubernetesUser.ServiceAccount> accounts = new HashSet<>();
     private final Set<String> accountUsers = new TreeSet<>();
@@ -126,31 +131,120 @@ public final class KubernetesFacts {
     private final Set<KubernetesUser.ServiceAccount> namedAccounts = new HashSet<>();
     private final Set<Reason> unreadableSubjects = new TreeSet<>();
 
-    /** From everything one projection session says about one source. */
+    /**
+     * What is kept of the items while they are read. A rule and a subject are nearly all of a large cluster, and only what they
+     * say and their evidence is needed: whether something refers to them is known when everything was read.
+     */
+    public static final class Reader implements Reads.Reader {
+
+        /** A rule or a subject. The one that it is not is {@code null}. */
+        private record Part(Evidence item, Optional<RbacRule> rule, Named subject, long occurrences) {
+        }
+
+        /** The facts of a subject, as they are. */
+        private record Named(String kind, String namespace, String name) {
+        }
+
+        private record Link(Evidence evidence, String to) {
+        }
+
+        /** The roles, the bindings and the accounts. */
+        private final Map<ObjectKey, ObjectState> items = new HashMap<>();
+        private final Map<ObjectKey, Part> parts = new HashMap<>();
+        /** By the type of the relationship and the id of what has the part. */
+        private final Map<ObjectKey, List<Link>> links = new HashMap<>();
+        private final Map<List<Finding>, Set<String>> codesOf = new HashMap<>();
+        private final Map<EntryKey, EntryKey> sameEntry = new HashMap<>();
+        private final Map<RbacRule, RbacRule> sameRule = new HashMap<>();
+        private boolean joined;
+
+        @Override
+        public void object(ObjectState o) {
+            if (!present(o.applicability())) {
+                return;
+            }
+            ObjectKey key = new ObjectKey(o.type(), o.nativeId());
+            switch (o.type()) {
+                case POLICY_RULE -> parts.put(key, new Part(evidence(o), RbacRule.of(facts(o)).map(r -> sameRule.computeIfAbsent(r, x -> x)), null, occurrences(o)));
+                case BINDING_SUBJECT -> {
+                    Map<String, String> f = facts(o);
+                    parts.put(key, new Part(evidence(o), Optional.empty(), new Named(f.get("kind"), f.get("namespace"), f.get("name")), occurrences(o)));
+                }
+                case ROLE, CLUSTER_ROLE, ROLE_BINDING, CLUSTER_ROLE_BINDING, SERVICE_ACCOUNT -> items.put(key, o);
+                default -> { }
+            }
+        }
+
+        @Override
+        public void relationship(RelationshipState r) {
+            if (present(r.applicability()) && (r.type().equals(HAS_RULE) || r.type().equals(HAS_SUBJECT))) {
+                Evidence link = evidence(r.type(), r.from().nativeId() + ">" + r.to().nativeId(), r.applicability(), r.findings(), r.latestObservation(),
+                        new EntryKey(r.partition(), Kind.RELATIONSHIP, r.type()));
+                links.computeIfAbsent(new ObjectKey(r.type(), r.from().nativeId()), k -> new ArrayList<>()).add(new Link(link, r.to().nativeId()));
+            }
+        }
+
+        /** Once, when everything was read: what was kept on the way is let go. */
+        public KubernetesFacts join(SourceState source, Collection<CoverageEntryState> coverage) {
+            if (joined) {
+                throw new IllegalStateException("the items were joined already");
+            }
+            joined = true;
+            KubernetesFacts facts = new KubernetesFacts(source, this, coverage);
+            Stream.of(items, parts, links, codesOf, sameEntry, sameRule).forEach(Map::clear);
+            return facts;
+        }
+
+        private List<Link> links(String type, ObjectState from) {
+            return links.getOrDefault(new ObjectKey(type, from.nativeId()), List.of()).stream().sorted(Comparator.comparing(Link::to)).toList();
+        }
+
+        private Evidence evidence(ObjectState o) {
+            return evidence(o.type(), o.nativeId(), o.applicability(), o.findings(), o.latestObservation(), new EntryKey(o.partition(), Kind.OBJECT, o.type()));
+        }
+
+        /** The items of an entry have it, and mostly their findings too, in common: one copy of each is kept. */
+        private Evidence evidence(String type, String id, Applicability a, List<Finding> findings, LatestObservation observation, EntryKey entry) {
+            Set<String> codes = codesOf.computeIfAbsent(findings, all -> {
+                Set<String> found = new TreeSet<>();
+                all.forEach(f -> found.add(f.code()));
+                return Collections.unmodifiableSet(found);
+            });
+            return new Evidence(type, id, Evidence.USABLE.contains(a) && observation != null, a, codes, observation,
+                    sameEntry.computeIfAbsent(entry, e -> e));
+        }
+    }
+
+    /** From what one projection session says about one source: at least the items of the types of {@link #READS}. */
     public KubernetesFacts(SourceState source, Collection<ObjectState> objects, Collection<RelationshipState> relationships,
             Collection<CoverageEntryState> coverage) {
+        this(source, read(objects, relationships), coverage);
+    }
+
+    private static Reader read(Collection<ObjectState> objects, Collection<RelationshipState> relationships) {
+        Reader reader = new Reader();
+        objects.forEach(reader::object);
+        relationships.forEach(reader::relationship);
+        return reader;
+    }
+
+    private KubernetesFacts(SourceState source, Reader read, Collection<CoverageEntryState> coverage) {
         this.source = source.source();
         coverage.forEach(c -> {
             entries.add(DependencySet.Entry.of(source, c));
             scopes.put(c.entry(), c.scope());
         });
-        Map<String, ObjectState> byKey = new HashMap<>();
-        objects.stream().filter(o -> present(o.applicability())).forEach(o -> byKey.put(o.type() + " " + o.nativeId(), o));
-        Map<String, List<RelationshipState>> parts = new HashMap<>();
-        relationships.stream().filter(r -> present(r.applicability()) && (r.type().equals(HAS_RULE) || r.type().equals(HAS_SUBJECT)))
-                .sorted(Comparator.comparing(r -> r.to().nativeId()))
-                .forEach(r -> parts.computeIfAbsent(r.type() + " " + r.from().nativeId(), k -> new ArrayList<>()).add(r));
-        byKey.values().stream().sorted(Comparator.comparing(ObjectState::type).thenComparing(ObjectState::nativeId)).forEach(o -> {
+        read.items.values().stream().sorted(Comparator.comparing(ObjectState::type).thenComparing(ObjectState::nativeId)).forEach(o -> {
             switch (o.type()) {
-                case ROLE, CLUSTER_ROLE -> role(o, parts.getOrDefault(HAS_RULE + " " + o.nativeId(), List.of()), byKey);
-                case ROLE_BINDING, CLUSTER_ROLE_BINDING -> binding(o, parts.getOrDefault(HAS_SUBJECT + " " + o.nativeId(), List.of()), byKey);
+                case ROLE, CLUSTER_ROLE -> role(o, read);
+                case ROLE_BINDING, CLUSTER_ROLE_BINDING -> binding(o, read);
                 case SERVICE_ACCOUNT -> {
                     account(o);
                     if (o.partition() != null && facts(o).get("name") != null) {
                         KubernetesUser.ServiceAccount account = new KubernetesUser.ServiceAccount(o.partition().replaceFirst("^namespace:", ""),
                                 facts(o).get("name"));
                         namedAccounts.add(account);
-                        if (Evidence.of(o).usable()) {
+                        if (read.evidence(o).usable()) {
                             accounts.add(account);
                         }
                     } else {
@@ -161,6 +255,7 @@ public final class KubernetesFacts {
             }
         });
         bindings.values().stream().flatMap(List::stream).flatMap(b -> b.subjects().stream()).filter(s -> s.name() != null).forEach(this::named);
+        bindings.forEach((partition, all) -> named.put(partition, byUser(all)));
         roles.values().stream().flatMap(List::stream).flatMap(r -> r.rules().stream()).flatMap(r -> r.rule().stream()).filter(RbacRule::impersonatesAccounts)
                 .flatMap(r -> r.names().stream()).filter(n -> ACCOUNT_NAME.matcher(n).matches()).forEach(impersonable::add);
         Set<String> partitions = new TreeSet<>();
@@ -223,37 +318,35 @@ public final class KubernetesFacts {
         return o.applicableVersion() == null ? Map.of() : o.applicableVersion().facts();
     }
 
-    private void role(ObjectState o, List<RelationshipState> links, Map<String, ObjectState> byKey) {
+    private void role(ObjectState o, Reader read) {
         List<RuleItem> rules = new ArrayList<>();
         long found = 0;
-        for (RelationshipState link : links) {
-            ObjectState rule = byKey.get(POLICY_RULE + " " + link.to().nativeId());
-            rules.add(new RuleItem(Evidence.of(link), rule == null ? null : Evidence.of(rule),
-                    rule == null ? Optional.empty() : RbacRule.of(facts(rule))));
-            found += rule == null ? 0 : occurrences(rule);
+        for (Reader.Link link : read.links(HAS_RULE, o)) {
+            Reader.Part rule = read.parts.get(new ObjectKey(POLICY_RULE, link.to()));
+            rules.add(new RuleItem(link.evidence(), rule == null ? null : rule.item(), rule == null ? Optional.empty() : rule.rule()));
+            found += rule == null ? 0 : rule.occurrences();
         }
         String name = facts(o).get("name");
         roles.computeIfAbsent(new RoleName(o.type(), place(o), name), k -> new ArrayList<>())
-                .add(new Role(Evidence.of(o), rules, declares(o, "rule_count", found)));
+                .add(new Role(read.evidence(o), rules, declares(o, "rule_count", found)));
     }
 
-    private void binding(ObjectState o, List<RelationshipState> links, Map<String, ObjectState> byKey) {
+    private void binding(ObjectState o, Reader read) {
         List<SubjectItem> subjects = new ArrayList<>();
         long found = 0;
-        for (RelationshipState link : links) {
-            ObjectState s = byKey.get(BINDING_SUBJECT + " " + link.to().nativeId());
-            Map<String, String> f = s == null ? Map.of() : facts(s);
-            boolean readable = f.get("name") != null && switch (String.valueOf(f.get("kind"))) {
+        for (Reader.Link link : read.links(HAS_SUBJECT, o)) {
+            Reader.Part s = read.parts.get(new ObjectKey(BINDING_SUBJECT, link.to()));
+            Reader.Named n = s == null ? new Reader.Named(null, null, null) : s.subject();
+            boolean readable = n.name() != null && switch (String.valueOf(n.kind())) {
                 case "User", "Group" -> true;
-                case "ServiceAccount" -> f.get("namespace") != null;
+                case "ServiceAccount" -> n.namespace() != null;
                 default -> false;
             };
-            subjects.add(new SubjectItem(Evidence.of(link), s == null ? null : Evidence.of(s), f.get("kind"), f.get("namespace"),
-                    readable ? f.get("name") : null));
-            found += s == null ? 0 : occurrences(s);
+            subjects.add(new SubjectItem(link.evidence(), s == null ? null : s.item(), n.kind(), n.namespace(), readable ? n.name() : null));
+            found += s == null ? 0 : s.occurrences();
             // The server accepts a user or a group whose name is a space; nothing can be named so here.
-            if (!readable || f.get("name").isBlank()) {
-                unreadableSubjects.add(new Reason("subject-not-readable", BINDING_SUBJECT + "/" + link.to().nativeId()));
+            if (!readable || n.name().isBlank()) {
+                unreadableSubjects.add(new Reason("subject-not-readable", BINDING_SUBJECT + "/" + link.to()));
             }
         }
         if (!declares(o, "subject_count", found)) {
@@ -265,7 +358,7 @@ public final class KubernetesFacts {
         RoleName role = name == null ? null : "ClusterRole".equals(kind) ? new RoleName(CLUSTER_ROLE, CLUSTER, name)
                 : "Role".equals(kind) && o.type().equals(ROLE_BINDING) ? new RoleName(ROLE, place(o), name) : null;
         bindings.computeIfAbsent(place(o), k -> new ArrayList<>())
-                .add(new Binding(Evidence.of(o), role, subjects, declares(o, "subject_count", found)));
+                .add(new Binding(read.evidence(o), place(o), role, subjects, declares(o, "subject_count", found)));
     }
 
     /** The partition an object grants in. One recorded without a partition is placed by its own facts. */
@@ -285,7 +378,7 @@ public final class KubernetesFacts {
     }
 
     private static long number(String text) {
-        return text != null && text.matches("[0-9]{1,9}") ? Long.parseLong(text) : -1;
+        return text != null && NUMBER.matcher(text).matches() ? Long.parseLong(text) : -1;
     }
 
     String source() {
@@ -303,6 +396,40 @@ public final class KubernetesFacts {
 
     List<Binding> bindings(String partition) {
         return bindings.getOrDefault(partition, List.of());
+    }
+
+    private static Named byUser(List<Binding> all) {
+        Named out = new Named(new ArrayList<>(), new HashMap<>());
+        for (int i = 0; i < all.size(); i++) {
+            Binding b = all.get(i);
+            if (b.complete() && b.subjects().stream().allMatch(s -> s.name() != null && (s.kind().equals("User") || s.kind().equals("ServiceAccount")))) {
+                for (SubjectItem s : b.subjects()) {
+                    List<Integer> of = out.byUser.computeIfAbsent(s.kind().equals("User") ? s.name() : ACCOUNT_USER + s.namespace() + ":" + s.name(),
+                            k -> new ArrayList<>());
+                    if (of.isEmpty() || !of.getLast().equals(i)) {
+                        of.add(i);
+                    }
+                }
+            } else {
+                out.anybody.add(i);
+            }
+        }
+        return out;
+    }
+
+    /** The bindings of a partition, in their order, without those that name only other users and accounts, all of them readable. */
+    List<Binding> bindings(String partition, KubernetesUser user) {
+        Named of = named.get(partition);
+        if (of == null) {
+            return List.of();
+        }
+        List<Binding> all = bindings.get(partition);
+        return Stream.concat(of.anybody.stream(), of.byUser.getOrDefault(user.name(), List.of()).stream()).sorted().map(all::get).toList();
+    }
+
+    /** Where there are bindings, in a fixed order: the cluster first. */
+    List<String> partitionsWithBindings() {
+        return bindings.keySet().stream().sorted().toList();
     }
 
     /** The subjects of all bindings, those that cannot be read included. */

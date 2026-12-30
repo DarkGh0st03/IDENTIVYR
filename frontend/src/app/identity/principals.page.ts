@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
-import { ApiError, Outcome, PrincipalLink } from './identity-ui';
+import { ApiError, Outcome, Pager, PrincipalLink } from './identity-ui';
 import { InventoryStore } from './inventory.store';
 import { PrincipalRecord } from './identity.models';
 import {
@@ -37,10 +37,10 @@ const SORTS: ReadonlyArray<{ value: PrincipalSort; label: string }> = [
  */
 @Component({
   selector: 'idv-principals-page',
-  imports: [ApiError, Outcome, PrincipalLink, RouterLink],
+  imports: [ApiError, Outcome, Pager, PrincipalLink, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <h2>{{ references() ? 'Principal references' : 'Principals' }}</h2>
+    <h2 #heading tabindex="-1">{{ references() ? 'Principal references' : 'Principals' }}</h2>
     <nav class="tabs" aria-label="Principal views">
       <a [routerLink]="['/principals']" [class.active]="!references()" [attr.aria-current]="references() ? null : 'page'">Principals</a>
       <a
@@ -60,12 +60,12 @@ const SORTS: ReadonlyArray<{ value: PrincipalSort; label: string }> = [
       }
     </p>
     @if (store.error(); as error) {
-      <idv-api-error [error]="error" (retry)="store.reload()" />
+      <idv-api-error [error]="error" (retry)="heading.focus(); store.reload()" />
     } @else if (store.inventory.hasValue()) {
       @let inv = store.inventory.value();
       <p class="evaluation-line" data-testid="evaluation-line">
         Evaluation of {{ inv.context.evaluatedAt }} ·
-        <button type="button" class="link" data-testid="reload" (click)="store.reload()">Evaluate again</button>
+        <button type="button" class="link" data-testid="reload" (click)="heading.focus(); store.reload()">Evaluate again</button>
       </p>
       <form class="filters" role="search" (submit)="$event.preventDefault()">
         <label for="filter-q">
@@ -177,11 +177,7 @@ const SORTS: ReadonlyArray<{ value: PrincipalSort; label: string }> = [
           </table>
         </div>
         @if (page().pages > 1) {
-          <nav class="pager" aria-label="Pages">
-            <button type="button" [disabled]="page().page <= 1" (click)="setParam('page', '' + (page().page - 1))">Previous</button>
-            <span>Page {{ page().page }} of {{ page().pages }}</span>
-            <button type="button" [disabled]="page().page >= page().pages" (click)="setParam('page', '' + (page().page + 1))">Next</button>
-          </nav>
+          <idv-pager [page]="page().page" [pages]="page().pages" (turn)="setParam('page', '' + $event)" />
         }
       }
     } @else {

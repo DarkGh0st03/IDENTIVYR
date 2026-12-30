@@ -1,31 +1,27 @@
 package io.identivyr.app.core.security;
 
-import io.identivyr.app.core.api.AccessController;
-import io.identivyr.app.core.api.AdminSessionController;
-import io.identivyr.app.core.api.LedgerController;
-import io.identivyr.app.core.api.ObservationRunAdministrationController;
-import io.identivyr.app.core.api.ObservedChangesController;
-import io.identivyr.app.core.api.GovernanceController;
-import io.identivyr.app.core.api.IdentityController;
-import io.identivyr.app.core.api.ProjectionController;
-import io.identivyr.app.core.api.RemediationController;
+import io.identivyr.app.core.audit.AdminApiEndpoints;
 import io.identivyr.app.core.audit.AdminAuditRecorder;
 import io.identivyr.app.core.audit.CorrelationIdFilter;
+import io.identivyr.platform.security.IdentityProviderChannel;
+import io.identivyr.platform.security.SigningKeys;
+import io.identivyr.platform.security.requests.RequestLimits;
 import java.time.Clock;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
-import org.springframework.http.HttpMethod;
-import org.springframework.http.client.SimpleClientHttpRequestFactory;
+import org.springframework.security.authentication.ProviderManager;
 import org.springframework.security.config.ObjectPostProcessor;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.jose.jws.SignatureAlgorithm;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationProvider;
 import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.access.AccessDeniedHandler;
@@ -36,7 +32,7 @@ import org.springframework.web.client.RestTemplate;
  *
  * <p>Applies to {@code /api/**} only and is evaluated before the shared baseline, which keeps
  * denying everything else. Inside {@code /api/**} authorization is explicit and deny-by-default:
- * each endpoint names the role it requires, and any other request is denied.
+ * {@link AdminRoutes} names the roles of each route, and any other request is denied.
  *
  * <ul>
  *   <li>The administrative mutations, abandoning an open observation run (M1.4a) and proposing a
@@ -65,57 +61,41 @@ public class AdminApiSecurityConfiguration {
 
     @Bean
     @Order(1)
-    SecurityFilterChain adminApiSecurityFilterChain(HttpSecurity http, JwtDecoder adminJwtDecoder,
-            AdminOidcProperties properties, AdminStepUpProperties stepUp, AdminAuditRecorder audit, Clock clock)
+    SecurityFilterChain adminApiSecurityFilterChain(HttpSecurity http, AdminRequestRules rules,
+            AdminOidcProperties properties, AdminStepUpProperties stepUp, IdentityProviderChannel channel, AdminAuditRecorder audit,
+            RequestLimits limits, Clock clock)
             throws Exception {
         AccessDeniedHandler deniedAndAudited = (request, response, exception) -> {
-            audit.recordDenied(SecurityContextHolder.getContext().getAuthentication(), request, denialReason(exception));
+            Authentication caller = SecurityContextHolder.getContext().getAuthentication();
+            // One row in the ledger for each: whoever insists gets 429 and no more rows (ADR-064).
+            if (!limits.mayBeRefused(caller.getName(), request, response)) {
+                return;
+            }
+            audit.recordDenied(caller, request, denialReason(exception));
             ERRORS.handle(request, response, exception);
         };
-        var liveness = new AdminSessionLiveness(stepUp, properties, AdminAuthoritiesConverter.PLATFORM_ADMIN_ROLE);
-        var recentStepUp = new StepUpAuthorizationManager(AdminAuthoritiesConverter.PLATFORM_ADMIN, properties, stepUp, clock,
-                liveness::check);
+        var liveness = new AdminSessionLiveness(stepUp, properties, channel);
+        var recentStepUp = new StepUpAuthorizationManager(properties, stepUp, clock, liveness::check);
+        var authorities = new AdminAuthoritiesConverter(properties.audience());
         http.securityMatcher(API_PATHS)
                 .addFilterBefore(new CorrelationIdFilter(), BearerTokenAuthenticationFilter.class)
-                .authorizeHttpRequests(auth -> auth
-                        .requestMatchers(HttpMethod.GET, AdminSessionController.PATH)
-                                .hasRole(AdminAuthoritiesConverter.PLATFORM_ADMIN)
-                        .requestMatchers(HttpMethod.GET, LedgerController.EVENTS_PATH)
-                                .hasRole(AdminAuthoritiesConverter.PLATFORM_ADMIN)
-                        .requestMatchers(HttpMethod.GET, LedgerController.VERIFICATION_PATH)
-                                .hasRole(AdminAuthoritiesConverter.PLATFORM_ADMIN)
-                        // The current-state projection (M1.4b): read-only views, no step-up needed.
-                        .requestMatchers(HttpMethod.GET, ProjectionController.SOURCES_PATH,
-                                ProjectionController.SOURCE_MATCHER, ProjectionController.OBJECTS_MATCHER,
-                                ProjectionController.RELATIONSHIPS_MATCHER)
-                                .hasRole(AdminAuthoritiesConverter.PLATFORM_ADMIN)
-                        // The identity derivation (M1.4c): read-only, evaluated on request, no step-up needed.
-                        .requestMatchers(HttpMethod.GET, IdentityController.SUMMARY_PATH, IdentityController.INVENTORY_PATH,
-                                IdentityController.PRINCIPAL_PATH, IdentityController.IDENTITY_PATH)
-                                .hasRole(AdminAuthoritiesConverter.PLATFORM_ADMIN)
-                        // The governance findings (M3-C): read-only, no step-up needed.
-                        .requestMatchers(HttpMethod.GET, GovernanceController.FINDINGS_PATH, GovernanceController.FINDING_MATCHER,
-                                GovernanceController.LATEST_EVALUATION_PATH, GovernanceController.EVALUATIONS_PATH,
-                                GovernanceController.EVALUATION_MATCHER, ObservedChangesController.PATH)
-                                .hasRole(AdminAuthoritiesConverter.PLATFORM_ADMIN)
-                        // The access evaluators (M2-11): read-only. The question is a POST to stay out of the URL; no step-up.
-                        .requestMatchers(HttpMethod.GET, AccessController.CAPABILITIES_PATH)
-                                .hasRole(AdminAuthoritiesConverter.PLATFORM_ADMIN)
-                        .requestMatchers(HttpMethod.POST, AccessController.EVALUATIONS_PATH,
-                                AccessController.INVERSE_EVALUATIONS_PATH)
-                                .hasRole(AdminAuthoritiesConverter.PLATFORM_ADMIN)
-                        // M1.4a, ADR-041: role and a recent step-up.
-                        .requestMatchers(HttpMethod.POST, ObservationRunAdministrationController.ABANDONMENT_MATCHER)
-                                .access(recentStepUp)
-                        // M4-C, ADR-054: proposing a remediation is a mutation; reading them is not. Nothing here approves one.
-                        .requestMatchers(HttpMethod.POST, RemediationController.PATH).access(recentStepUp)
-                        .requestMatchers(HttpMethod.GET, RemediationController.PATH, RemediationController.ONE_MATCHER)
-                                .hasRole(AdminAuthoritiesConverter.PLATFORM_ADMIN)
-                        .anyRequest().denyAll())
+                .authorizeHttpRequests(auth -> {
+                    for (AdminRoutes.Route route : AdminRoutes.ALL) {
+                        var requests = auth.requestMatchers(route.method(), route.path());
+                        if (route.need() == AdminRoutes.Need.ACT) {
+                            requests.access(recentStepUp);
+                        } else {
+                            requests.hasAnyAuthority(route.need().authorities());
+                        }
+                    }
+                    auth.anyRequest().denyAll();
+                })
                 .oauth2ResourceServer(resourceServer -> resourceServer
-                        .jwt(jwt -> jwt
-                                .decoder(adminJwtDecoder)
-                                .jwtAuthenticationConverter(new AdminAuthoritiesConverter(properties.audience())))
+                        .authenticationManagerResolver(request -> {
+                            var provider = new JwtAuthenticationProvider(token -> rules.check(request, token));
+                            provider.setJwtAuthenticationConverter(authorities);
+                            return new ProviderManager(provider);
+                        })
                         .authenticationEntryPoint(ERRORS)
                         .accessDeniedHandler(deniedAndAudited)
                         .withObjectPostProcessor(new ObjectPostProcessor<BearerTokenAuthenticationFilter>() {
@@ -145,21 +125,12 @@ public class AdminApiSecurityConfiguration {
         return http.build();
     }
 
-    /**
-     * Decoder for admin access tokens: RS256 only, keys from the configured key set only, then the
-     * claim checks of {@link AdminTokenValidators}.
-     *
-     * <p>Key-set behaviour (Spring Security 7.2 with Nimbus JOSE 10.9, verified by
-     * {@code AdminApiKeyAvailabilityIT}; ADR-034 §3): keys are fetched lazily, so the core starts and
-     * stays ready while Keycloak is down. A fetched key set is cached in memory for 5 minutes. A
-     * token whose {@code kid} is not in the cached set, or any token once the cache has expired,
-     * triggers a new fetch. If that fetch fails, the request fails closed with {@code 503}. Within
-     * the cache lifetime, tokens signed with a cached key are still validated while Keycloak is
-     * unavailable.
-     */
     private static String denialReason(Exception exception) {
         if (exception instanceof StepUpRequiredException) {
             return "step-up-required";
+        }
+        if (exception instanceof RolesNotSeparatedException) {
+            return "roles-not-separated";
         }
         if (exception instanceof AdminSessionNotActiveException) {
             return "session-not-active";
@@ -170,14 +141,27 @@ public class AdminApiSecurityConfiguration {
         return "not-permitted";
     }
 
+    /** The paths that the audit may name: here, because the table of the routes is of this package and the audit does not know it. */
     @Bean
-    JwtDecoder adminJwtDecoder(AdminOidcProperties properties) {
-        var requestFactory = new SimpleClientHttpRequestFactory();
-        requestFactory.setConnectTimeout(properties.jwksTimeout());
-        requestFactory.setReadTimeout(properties.jwksTimeout());
-        NimbusJwtDecoder decoder = NimbusJwtDecoder.withJwkSetUri(properties.jwkSetUri().toString())
+    AdminApiEndpoints adminApiEndpoints() {
+        return new AdminApiEndpoints(AdminRoutes.paths());
+    }
+
+    /**
+     * Decoder for admin access tokens: RS256 only, keys from the configured key set only, then the
+     * claim checks of {@link AdminTokenValidators}.
+     *
+     * <p>How the keys are read: {@link SigningKeys} and ADR-064, verified by {@code AdminApiKeyAvailabilityIT}. The core
+     * starts and stays ready while Keycloak is down. Without the keys that a token needs, the request fails closed with
+     * {@code 503}; tokens signed with a key read less than 5 minutes ago are still checked.
+     */
+    @Bean
+    JwtDecoder adminJwtDecoder(AdminOidcProperties properties, IdentityProviderChannel channel) {
+        channel.require("identivyr.security.admin-oidc.issuer-uri", properties.issuerUri(), properties.issuerUri());
+        channel.require("identivyr.security.admin-oidc.jwk-set-uri", properties.jwkSetUri(), properties.issuerUri());
+        NimbusJwtDecoder decoder = NimbusJwtDecoder.withJwkSource(
+                        new SigningKeys(properties.jwkSetUri(), new RestTemplate(channel.requests(properties.jwksTimeout()))))
                 .jwsAlgorithm(SignatureAlgorithm.RS256)
-                .restOperations(new RestTemplate(requestFactory))
                 .build();
         decoder.setJwtValidator(AdminTokenValidators.create(properties, Clock.systemUTC()));
         return decoder;

@@ -1,0 +1,47 @@
+<!-- The source of people: a CSV file. The template turns the department (costCenter) into a role. -->
+<resource xmlns="http://midpoint.evolveum.com/xml/ns/public/common/common-3" xmlns:q="http://prism.evolveum.com/xml/ns/public/query-3" xmlns:t="http://prism.evolveum.com/xml/ns/public/types-3" xmlns:ri="http://midpoint.evolveum.com/xml/ns/public/resource/instance-3" xmlns:icfc="http://midpoint.evolveum.com/xml/ns/public/connector/icf-1/connector-schema-3" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" oid="e0800000-0000-0000-0000-000000000002">
+    <name>HR</name>
+    <connectorRef type="ConnectorType">
+        <filter><q:text>connectorType = "com.evolveum.polygon.connector.csv.CsvConnector"</q:text></filter>
+    </connectorRef>
+    <connectorConfiguration>
+        <icfc:configurationProperties xmlns:csv="http://midpoint.evolveum.com/xml/ns/public/connector/icf-1/bundle/com.evolveum.polygon.connector-csv/com.evolveum.polygon.connector.csv.CsvConnector">
+            <csv:filePath>/opt/midpoint/var/hr/people.csv</csv:filePath>
+            <csv:encoding>utf-8</csv:encoding>
+            <csv:fieldDelimiter>,</csv:fieldDelimiter>
+            <csv:uniqueAttribute>number</csv:uniqueAttribute>
+        </icfc:configurationProperties>
+    </connectorConfiguration>
+    <schemaHandling>
+        <objectType>
+            <kind>account</kind>
+            <intent>default</intent>
+            <default>true</default>
+            <delineation><objectClass>ri:AccountObjectClass</objectClass></delineation>
+            <focus><type>UserType</type></focus>
+            <attribute>
+                <ref>ri:number</ref>
+                <correlator/>
+                <inbound><strength>strong</strength><target><path>employeeNumber</path></target></inbound>
+            </attribute>
+            <attribute><ref>ri:login</ref><inbound><strength>strong</strength><target><path>name</path></target></inbound></attribute>
+            <attribute><ref>ri:first</ref><inbound><strength>strong</strength><target><path>givenName</path></target></inbound></attribute>
+            <attribute><ref>ri:last</ref><inbound><strength>strong</strength><target><path>familyName</path></target></inbound></attribute>
+            <attribute><ref>ri:department</ref><inbound><strength>strong</strength><target><path>costCenter</path></target></inbound></attribute>
+            <attribute>
+                <ref>ri:status</ref>
+                <inbound>
+                    <strength>strong</strength>
+                    <expression><script><code>input == 'left' ? 'disabled' : 'enabled'</code></script></expression>
+                    <target><path>activation/administrativeStatus</path></target>
+                </inbound>
+            </attribute>
+            <synchronization>
+                <reaction><situation>linked</situation><actions><synchronize/></actions></reaction>
+                <reaction><situation>unlinked</situation><actions><link/></actions></reaction>
+                <reaction><situation>unmatched</situation><actions><addFocus/></actions></reaction>
+                <reaction><situation>deleted</situation><actions><inactivateFocus/></actions></reaction>
+            </synchronization>
+        </objectType>
+    </schemaHandling>
+</resource>

@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, ElementRef, computed, input, linkedSignal, output, signal, viewChild } from '@angular/core';
 import { AccessDomain, AccessQuestion, InverseAccessQuestion } from './access.models';
+import { KubernetesPermissionQuestion } from './reach-permissions';
 
 export const KUBERNETES_DOMAIN = 'kubernetes-rbac';
 
@@ -132,6 +133,20 @@ export class KubernetesQuestion {
   /** For the page: where the keyboard goes when the control that had the focus disappears. */
   focusAsk(): void {
     this.askButton().nativeElement.focus();
+  }
+
+  /** Holds this question and nothing that was there before: what is left in a field, or supposed, would make it another one. */
+  fill(question: KubernetesPermissionQuestion): void {
+    const { verb, apiGroup, resource, subresource, namespace, name, url } = question.permission;
+    this.source.set(question.source);
+    this.kind.set(url === null ? 'resource' : 'url');
+    const known = this.verbs().includes(verb);
+    this.verb.set(known ? verb : OTHER);
+    this.supposing.set(false);
+    this.text.set({
+      ...EMPTY, user: question.user, otherVerb: known ? '' : verb, apiGroup: apiGroup ?? '', resource: resource ?? '', subresource: subresource ?? '',
+      namespace: namespace ?? '', name: name ?? '', url: url ?? '',
+    });
   }
 
   protected readonly other = OTHER;

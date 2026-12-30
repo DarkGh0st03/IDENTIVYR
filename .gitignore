@@ -46,6 +46,7 @@ infra/experiments/e02a-samba-ad/.secrets/
 # M1.3 lab local secrets (target PKI, provisioning material): never committed
 infra/postgresql-lab/.secrets/
 infra/active-directory-lab/.secrets/
+infra/enterprise-keycloak-lab/.secrets/
 
 # Python bytecode (generator and lab tools)
 __pycache__/

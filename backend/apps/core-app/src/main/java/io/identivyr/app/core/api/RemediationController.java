@@ -37,7 +37,7 @@ import tools.jackson.databind.json.JsonMapper;
  * approval here and no way to carry one out: the answer names the page of the Approval Authority, where a person signs in
  * again, reads the document as the authority holds it, and decides.
  *
- * <p>Authorization is decided before this controller runs ({@code AdminApiSecurityConfiguration}): {@code platform-admin},
+ * <p>Authorization is decided before this controller runs ({@code AdminApiSecurityConfiguration}): a role that acts,
  * and for a proposal a recent step-up. The proposal and its audit event are one transaction.
  */
 @RestController
@@ -46,12 +46,11 @@ public class RemediationController {
 
     public static final String PATH = "/api/v1/admin/remediations";
     public static final String ONE_PATH = PATH + "/{operation}";
-    public static final String ONE_MATCHER = PATH + "/*";
     static final String EVENT_TYPE = "admin.remediation.propose";
     static final int LISTED = 100;
 
     private static final int MAX_BODY = 1024;
-    private static final Pattern FINDING = Pattern.compile("G0[1-5]:[0-9a-f]{64}");
+    private static final Pattern FINDING = Pattern.compile("G(0[1-9]|10):[0-9a-f]{64}");
     private static final Pattern OPERATION = Pattern.compile("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
     private static final JsonMapper JSON = JsonMapper.builder().enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).build();

@@ -1,6 +1,8 @@
 package io.identivyr.app.core.persistence;
 
 import io.identivyr.platform.security.DatabaseChannel;
+import io.identivyr.platform.security.commands.CommandEvent;
+import io.identivyr.platform.security.commands.CommandEvent.WhenStopped;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -62,6 +64,10 @@ public final class PlatformDatabaseMigration {
 
     /** Entry point of the {@code migrate} command. Returns the process exit status. */
     public static int run(Map<String, String> environment) {
+        return CommandEvent.record(PlatformDatabaseMigration.class, "identivyr-core", "migrate", WhenStopped.SAY_SO, System.err, event -> run(environment, event));
+    }
+
+    private static int run(Map<String, String> environment, CommandEvent event) {
         String url = environment.getOrDefault("IDENTIVYR_PLATFORM_DB_URL", DEFAULT_URL);
         Path passwordFile = Path.of(environment.getOrDefault("IDENTIVYR_MIGRATION_SECRETS_DIR", DEFAULT_SECRETS_DIR))
                 .resolve(PASSWORD_FILE);
@@ -71,10 +77,12 @@ public final class PlatformDatabaseMigration {
         } catch (IOException e) {
             System.err.println("migrate: cannot read the migration credential " + passwordFile
                     + " (set IDENTIVYR_MIGRATION_SECRETS_DIR)");
+            event.failed(e).reason("credential-missing");
             return 2;
         }
         if (password.isEmpty()) {
             System.err.println("migrate: the migration credential " + passwordFile + " is empty");
+            event.reason("credential-missing");
             return 2;
         }
         try {
@@ -82,10 +90,12 @@ public final class PlatformDatabaseMigration {
             String version = result.targetSchemaVersion != null ? result.targetSchemaVersion : result.initialSchemaVersion;
             System.out.println("migrate: schema " + SCHEMA + " at version " + version
                     + " (" + result.migrationsExecuted + " migration(s) applied now)");
+            event.count("migrations", result.migrationsExecuted);
             return 0;
         } catch (RuntimeException e) {
             // Flyway's messages name the failing migration and SQL state; they never contain the password.
             System.err.println("migrate: FAILED: " + e.getMessage());
+            event.failed(e).reason("migration-failed");
             return 1;
         }
     }

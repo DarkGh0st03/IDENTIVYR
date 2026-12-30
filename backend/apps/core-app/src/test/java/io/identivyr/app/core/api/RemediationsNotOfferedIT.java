@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import io.identivyr.app.core.persistence.PlatformTestDatabase;
 import io.identivyr.app.core.security.LocalIssuer;
+import io.identivyr.testsupport.api.ShowsApi;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -23,6 +24,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
 /** A core as it is installed: nobody switched the remediations on (M4-C, ADR-054). */
+@ShowsApi(also = "* /api/v1/admin/remediations* 404")
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @DirtiesContext
 class RemediationsNotOfferedIT {

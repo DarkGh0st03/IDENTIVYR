@@ -1,0 +1,758 @@
+{
+  "format" : "access-steps-evaluation/1",
+  "question" : {
+    "format" : "access-steps-question/1",
+    "domain" : "kubernetes-rbac",
+    "source" : "steps-1-87fmy",
+    "subject" : {
+      "kind" : "user",
+      "name" : "system:serviceaccount:a:runner"
+    }
+  },
+  "layer" : "L1",
+  "subjectObserved" : true,
+  "complete" : false,
+  "why" : [ {
+    "code" : "step-not-decided",
+    "detail" : ""
+  } ],
+  "maxLength" : 6,
+  "notSought" : [ "bind", "escalate", "creation-of-a-workload", "change-of-a-workload", "exec-in-a-running-pod", "ephemeral-container-in-a-running-pod", "node-proxy", "token-already-issued", "token-request", "token-in-a-secret", "client-certificate-for-another-identity", "impersonation-of-a-user-or-group", "constrained-impersonation", "namespace-not-observed" ],
+  "lines" : [ {
+    "outcome" : "POTENTIAL",
+    "before" : null,
+    "length" : 1,
+    "step" : "create-pod-as",
+    "by" : "system:serviceaccount:a:runner",
+    "as" : "TOKEN",
+    "namespace" : "a",
+    "account" : null,
+    "observed" : 2,
+    "onlyNamed" : 0,
+    "gaps" : [ {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "steps-1-87fmy/namespace:a/k8s.service-account"
+    } ],
+    "path" : [ {
+      "kind" : "DECLARATION",
+      "name" : "k8s.binding-subject",
+      "from" : {
+        "source" : "steps-1-87fmy",
+        "type" : "k8s.user",
+        "nativeId" : "system:serviceaccount:a:runner"
+      },
+      "to" : {
+        "source" : "steps-1-87fmy",
+        "type" : "k8s.binding-subject",
+        "nativeId" : "runs-a:1"
+      },
+      "applicability" : "CONTEMPORARY",
+      "findings" : [ "run-outcome-partial" ],
+      "run" : "a56b4e06-4dc9-4cd0-9740-56bb47081373",
+      "observation" : "ea10a1b2-6a6a-45ed-85db-dccd0221f26e"
+    }, {
+      "kind" : "DECLARATION",
+      "name" : "k8s.has-subject",
+      "from" : {
+        "source" : "steps-1-87fmy",
+        "type" : "k8s.binding-subject",
+        "nativeId" : "runs-a:1"
+      },
+      "to" : {
+        "source" : "steps-1-87fmy",
+        "type" : "k8s.role-binding",
+        "nativeId" : "runs-a"
+      },
+      "applicability" : "UNCERTAIN",
+      "findings" : [ "cross-consistency-scope", "run-outcome-partial" ],
+      "run" : "a56b4e06-4dc9-4cd0-9740-56bb47081373",
+      "observation" : "2a4d4576-c55e-4eaa-85e8-d435017ccc95"
+    }, {
+      "kind" : "DECLARATION",
+      "name" : "k8s.role-ref",
+      "from" : {
+        "source" : "steps-1-87fmy",
+        "type" : "k8s.role-binding",
+        "nativeId" : "runs-a"
+      },
+      "to" : {
+        "source" : "steps-1-87fmy",
+        "type" : "k8s.role-reference",
+        "nativeId" : "cluster/k8s.cluster-role/pods"
+      },
+      "applicability" : "CONTEMPORARY",
+      "findings" : [ "run-outcome-partial" ],
+      "run" : "a56b4e06-4dc9-4cd0-9740-56bb47081373",
+      "observation" : "e7090400-2914-4ff4-8ba0-13dbdc24b890"
+    }, {
+      "kind" : "DECLARATION",
+      "name" : "k8s.role-name",
+      "from" : {
+        "source" : "steps-1-87fmy",
+        "type" : "k8s.role-reference",
+        "nativeId" : "cluster/k8s.cluster-role/pods"
+      },
+      "to" : {
+        "source" : "steps-1-87fmy",
+        "type" : "k8s.cluster-role",
+        "nativeId" : "R-pods"
+      },
+      "applicability" : "UNCERTAIN",
+      "findings" : [ "cross-consistency-scope", "run-outcome-partial" ],
+      "run" : "a56b4e06-4dc9-4cd0-9740-56bb47081373",
+      "observation" : "37d5c13f-a62f-4278-bd60-a5fc64627709"
+    }, {
+      "kind" : "DECLARATION",
+      "name" : "k8s.has-rule",
+      "from" : {
+        "source" : "steps-1-87fmy",
+        "type" : "k8s.cluster-role",
+        "nativeId" : "R-pods"
+      },
+      "to" : {
+        "source" : "steps-1-87fmy",
+        "type" : "k8s.policy-rule",
+        "nativeId" : "R-pods:1"
+      },
+      "applicability" : "UNCERTAIN",
+      "findings" : [ "cross-consistency-scope", "run-outcome-partial" ],
+      "run" : "a56b4e06-4dc9-4cd0-9740-56bb47081373",
+      "observation" : "eb18d475-951d-45bb-81a2-1a7a491f4393"
+    }, {
+      "kind" : "DECLARATION",
+      "name" : "k8s.policy-rule",
+      "from" : {
+        "source" : "steps-1-87fmy",
+        "type" : "k8s.policy-rule",
+        "nativeId" : "R-pods:1"
+      },
+      "to" : {
+        "source" : "steps-1-87fmy",
+        "type" : "k8s.resource-request",
+        "nativeId" : "[\"\",\"pods\",\"\",\"a\",\"\"]"
+      },
+      "applicability" : "CONTEMPORARY",
+      "findings" : [ "run-outcome-partial" ],
+      "run" : "a56b4e06-4dc9-4cd0-9740-56bb47081373",
+      "observation" : "b11f7e71-d851-4e68-b986-f072056c1ade"
+    } ],
+    "residualConditions" : [ {
+      "code" : "pod-admitted",
+      "detail" : ""
+    }, {
+      "code" : "service-account-exists",
+      "detail" : ""
+    }, {
+      "code" : "pod-runs",
+      "detail" : ""
+    } ]
+  }, {
+    "outcome" : "POTENTIAL",
+    "before" : null,
+    "length" : 1,
+    "step" : "create-pod-as",
+    "by" : "system:serviceaccount:a:runner",
+    "as" : "TOKEN",
+    "namespace" : "b",
+    "account" : null,
+    "observed" : 1,
+    "onlyNamed" : 1,
+    "gaps" : [ {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "steps-1-87fmy/namespace:b/k8s.service-account"
+    } ],
+    "path" : [ {
+      "kind" : "DECLARATION",
+      "name" : "k8s.binding-subject",
+      "from" : {
+        "source" : "steps-1-87fmy",
+        "type" : "k8s.user",
+        "nativeId" : "system:serviceaccount:a:runner"
+      },
+      "to" : {
+        "source" : "steps-1-87fmy",
+        "type" : "k8s.binding-subject",
+        "nativeId" : "runs-b:1"
+      },
+      "applicability" : "CONTEMPORARY",
+      "findings" : [ "run-outcome-partial" ],
+      "run" : "a56b4e06-4dc9-4cd0-9740-56bb47081373",
+      "observation" : "9c1c8ddd-dc71-4f79-9f2f-5f3644e50328"
+    }, {
+      "kind" : "DECLARATION",
+      "name" : "k8s.has-subject",
+      "from" : {
+        "source" : "steps-1-87fmy",
+        "type" : "k8s.binding-subject",
+        "nativeId" : "runs-b:1"
+      },
+      "to" : {
+        "source" : "steps-1-87fmy",
+        "type" : "k8s.role-binding",
+        "nativeId" : "runs-b"
+      },
+      "applicability" : "UNCERTAIN",
+      "findings" : [ "cross-consistency-scope", "run-outcome-partial" ],
+      "run" : "a56b4e06-4dc9-4cd0-9740-56bb47081373",
+      "observation" : "37db2dec-24c5-427b-b64b-57134725eae1"
+    }, {
+      "kind" : "DECLARATION",
+      "name" : "k8s.role-ref",
+      "from" : {
+        "source" : "steps-1-87fmy",
+        "type" : "k8s.role-binding",
+        "nativeId" : "runs-b"
+      },
+      "to" : {
+        "source" : "steps-1-87fmy",
+        "type" : "k8s.role-reference",
+        "nativeId" : "cluster/k8s.cluster-role/pods"
+      },
+      "applicability" : "CONTEMPORARY",
+      "findings" : [ "run-outcome-partial" ],
+      "run" : "a56b4e06-4dc9-4cd0-9740-56bb47081373",
+      "observation" : "ba78570f-4c0e-4555-8038-843aa6318f46"
+    }, {
+      "kind" : "DECLARATION",
+      "name" : "k8s.role-name",
+      "from" : {
+        "source" : "steps-1-87fmy",
+        "type" : "k8s.role-reference",
+        "nativeId" : "cluster/k8s.cluster-role/pods"
+      },
+      "to" : {
+        "source" : "steps-1-87fmy",
+        "type" : "k8s.cluster-role",
+        "nativeId" : "R-pods"
+      },
+      "applicability" : "UNCERTAIN",
+      "findings" : [ "cross-consistency-scope", "run-outcome-partial" ],
+      "run" : "a56b4e06-4dc9-4cd0-9740-56bb47081373",
+      "observation" : "37d5c13f-a62f-4278-bd60-a5fc64627709"
+    }, {
+      "kind" : "DECLARATION",
+      "name" : "k8s.has-rule",
+      "from" : {
+        "source" : "steps-1-87fmy",
+        "type" : "k8s.cluster-role",
+        "nativeId" : "R-pods"
+      },
+      "to" : {
+        "source" : "steps-1-87fmy",
+        "type" : "k8s.policy-rule",
+        "nativeId" : "R-pods:1"
+      },
+      "applicability" : "UNCERTAIN",
+      "findings" : [ "cross-consistency-scope", "run-outcome-partial" ],
+      "run" : "a56b4e06-4dc9-4cd0-9740-56bb47081373",
+      "observation" : "eb18d475-951d-45bb-81a2-1a7a491f4393"
+    }, {
+      "kind" : "DECLARATION",
+      "name" : "k8s.policy-rule",
+      "from" : {
+        "source" : "steps-1-87fmy",
+        "type" : "k8s.policy-rule",
+        "nativeId" : "R-pods:1"
+      },
+      "to" : {
+        "source" : "steps-1-87fmy",
+        "type" : "k8s.resource-request",
+        "nativeId" : "[\"\",\"pods\",\"\",\"b\",\"\"]"
+      },
+      "applicability" : "CONTEMPORARY",
+      "findings" : [ "run-outcome-partial" ],
+      "run" : "a56b4e06-4dc9-4cd0-9740-56bb47081373",
+      "observation" : "b11f7e71-d851-4e68-b986-f072056c1ade"
+    } ],
+    "residualConditions" : [ {
+      "code" : "pod-admitted",
+      "detail" : ""
+    }, {
+      "code" : "service-account-exists",
+      "detail" : ""
+    }, {
+      "code" : "pod-runs",
+      "detail" : ""
+    } ]
+  }, {
+    "outcome" : "POTENTIAL",
+    "before" : null,
+    "length" : 1,
+    "step" : "create-pod-as",
+    "by" : "system:serviceaccount:a:runner",
+    "as" : "TOKEN",
+    "namespace" : "d",
+    "account" : null,
+    "observed" : 1,
+    "onlyNamed" : 0,
+    "gaps" : [ {
+      "code" : "coverage-partial",
+      "detail" : "steps-1-87fmy/namespace:d/k8s.service-account"
+    } ],
+    "path" : [ {
+      "kind" : "DECLARATION",
+      "name" : "k8s.binding-subject",
+      "from" : {
+        "source" : "steps-1-87fmy",
+        "type" : "k8s.user",
+        "nativeId" : "system:serviceaccount:a:runner"
+      },
+      "to" : {
+        "source" : "steps-1-87fmy",
+        "type" : "k8s.binding-subject",
+        "nativeId" : "runs-d:1"
+      },
+      "applicability" : "CONTEMPORARY",
+      "findings" : [ "run-outcome-partial" ],
+      "run" : "a56b4e06-4dc9-4cd0-9740-56bb47081373",
+      "observation" : "16a3e48e-b54f-4755-bd55-f86562645a43"
+    }, {
+      "kind" : "DECLARATION",
+      "name" : "k8s.has-subject",
+      "from" : {
+        "source" : "steps-1-87fmy",
+        "type" : "k8s.binding-subject",
+        "nativeId" : "runs-d:1"
+      },
+      "to" : {
+        "source" : "steps-1-87fmy",
+        "type" : "k8s.role-binding",
+        "nativeId" : "runs-d"
+      },
+      "applicability" : "UNCERTAIN",
+      "findings" : [ "cross-consistency-scope", "run-outcome-partial" ],
+      "run" : "a56b4e06-4dc9-4cd0-9740-56bb47081373",
+      "observation" : "f7df5572-1512-4def-ab3e-13c39dad4a75"
+    }, {
+      "kind" : "DECLARATION",
+      "name" : "k8s.role-ref",
+      "from" : {
+        "source" : "steps-1-87fmy",
+        "type" : "k8s.role-binding",
+        "nativeId" : "runs-d"
+      },
+      "to" : {
+        "source" : "steps-1-87fmy",
+        "type" : "k8s.role-reference",
+        "nativeId" : "cluster/k8s.cluster-role/pods"
+      },
+      "applicability" : "CONTEMPORARY",
+      "findings" : [ "run-outcome-partial" ],
+      "run" : "a56b4e06-4dc9-4cd0-9740-56bb47081373",
+      "observation" : "c3ce9447-eacd-4376-afd3-3ebec7b447a9"
+    }, {
+      "kind" : "DECLARATION",
+      "name" : "k8s.role-name",
+      "from" : {
+        "source" : "steps-1-87fmy",
+        "type" : "k8s.role-reference",
+        "nativeId" : "cluster/k8s.cluster-role/pods"
+      },
+      "to" : {
+        "source" : "steps-1-87fmy",
+        "type" : "k8s.cluster-role",
+        "nativeId" : "R-pods"
+      },
+      "applicability" : "UNCERTAIN",
+      "findings" : [ "cross-consistency-scope", "run-outcome-partial" ],
+      "run" : "a56b4e06-4dc9-4cd0-9740-56bb47081373",
+      "observation" : "37d5c13f-a62f-4278-bd60-a5fc64627709"
+    }, {
+      "kind" : "DECLARATION",
+      "name" : "k8s.has-rule",
+      "from" : {
+        "source" : "steps-1-87fmy",
+        "type" : "k8s.cluster-role",
+        "nativeId" : "R-pods"
+      },
+      "to" : {
+        "source" : "steps-1-87fmy",
+        "type" : "k8s.policy-rule",
+        "nativeId" : "R-pods:1"
+      },
+      "applicability" : "UNCERTAIN",
+      "findings" : [ "cross-consistency-scope", "run-outcome-partial" ],
+      "run" : "a56b4e06-4dc9-4cd0-9740-56bb47081373",
+      "observation" : "eb18d475-951d-45bb-81a2-1a7a491f4393"
+    }, {
+      "kind" : "DECLARATION",
+      "name" : "k8s.policy-rule",
+      "from" : {
+        "source" : "steps-1-87fmy",
+        "type" : "k8s.policy-rule",
+        "nativeId" : "R-pods:1"
+      },
+      "to" : {
+        "source" : "steps-1-87fmy",
+        "type" : "k8s.resource-request",
+        "nativeId" : "[\"\",\"pods\",\"\",\"d\",\"\"]"
+      },
+      "applicability" : "CONTEMPORARY",
+      "findings" : [ "run-outcome-partial" ],
+      "run" : "a56b4e06-4dc9-4cd0-9740-56bb47081373",
+      "observation" : "b11f7e71-d851-4e68-b986-f072056c1ade"
+    } ],
+    "residualConditions" : [ {
+      "code" : "pod-admitted",
+      "detail" : ""
+    }, {
+      "code" : "service-account-exists",
+      "detail" : ""
+    }, {
+      "code" : "pod-runs",
+      "detail" : ""
+    } ]
+  }, {
+    "outcome" : "POTENTIAL",
+    "before" : 0,
+    "length" : 2,
+    "step" : "impersonate-service-account",
+    "by" : "system:serviceaccount:a:deputy",
+    "as" : "IMPERSONATION",
+    "namespace" : "b",
+    "account" : "relay",
+    "observed" : 1,
+    "onlyNamed" : 0,
+    "gaps" : [ ],
+    "path" : [ {
+      "kind" : "DECLARATION",
+      "name" : "k8s.binding-subject",
+      "from" : {
+        "source" : "steps-1-87fmy",
+        "type" : "k8s.user",
+        "nativeId" : "system:serviceaccount:a:deputy"
+      },
+      "to" : {
+        "source" : "steps-1-87fmy",
+        "type" : "k8s.binding-subject",
+        "nativeId" : "acts:1"
+      },
+      "applicability" : "CONTEMPORARY",
+      "findings" : [ "run-outcome-partial" ],
+      "run" : "a56b4e06-4dc9-4cd0-9740-56bb47081373",
+      "observation" : "4e6a284d-3f99-4d59-a21f-f82e38a3be8d"
+    }, {
+      "kind" : "DECLARATION",
+      "name" : "k8s.has-subject",
+      "from" : {
+        "source" : "steps-1-87fmy",
+        "type" : "k8s.binding-subject",
+        "nativeId" : "acts:1"
+      },
+      "to" : {
+        "source" : "steps-1-87fmy",
+        "type" : "k8s.role-binding",
+        "nativeId" : "acts"
+      },
+      "applicability" : "UNCERTAIN",
+      "findings" : [ "cross-consistency-scope", "run-outcome-partial" ],
+      "run" : "a56b4e06-4dc9-4cd0-9740-56bb47081373",
+      "observation" : "d2ab1caf-d4cd-4b1f-958e-6cca5507adcf"
+    }, {
+      "kind" : "DECLARATION",
+      "name" : "k8s.role-ref",
+      "from" : {
+        "source" : "steps-1-87fmy",
+        "type" : "k8s.role-binding",
+        "nativeId" : "acts"
+      },
+      "to" : {
+        "source" : "steps-1-87fmy",
+        "type" : "k8s.role-reference",
+        "nativeId" : "cluster/k8s.cluster-role/act-as-relay"
+      },
+      "applicability" : "CONTEMPORARY",
+      "findings" : [ "run-outcome-partial" ],
+      "run" : "a56b4e06-4dc9-4cd0-9740-56bb47081373",
+      "observation" : "8ee2b223-1246-43ba-abba-4eaf2ee1a525"
+    }, {
+      "kind" : "DECLARATION",
+      "name" : "k8s.role-name",
+      "from" : {
+        "source" : "steps-1-87fmy",
+        "type" : "k8s.role-reference",
+        "nativeId" : "cluster/k8s.cluster-role/act-as-relay"
+      },
+      "to" : {
+        "source" : "steps-1-87fmy",
+        "type" : "k8s.cluster-role",
+        "nativeId" : "R-act-as-relay"
+      },
+      "applicability" : "UNCERTAIN",
+      "findings" : [ "cross-consistency-scope", "run-outcome-partial" ],
+      "run" : "a56b4e06-4dc9-4cd0-9740-56bb47081373",
+      "observation" : "240c0ba9-0c8b-4104-95cd-bd989219d82c"
+    }, {
+      "kind" : "DECLARATION",
+      "name" : "k8s.has-rule",
+      "from" : {
+        "source" : "steps-1-87fmy",
+        "type" : "k8s.cluster-role",
+        "nativeId" : "R-act-as-relay"
+      },
+      "to" : {
+        "source" : "steps-1-87fmy",
+        "type" : "k8s.policy-rule",
+        "nativeId" : "R-act-as-relay:1"
+      },
+      "applicability" : "UNCERTAIN",
+      "findings" : [ "cross-consistency-scope", "run-outcome-partial" ],
+      "run" : "a56b4e06-4dc9-4cd0-9740-56bb47081373",
+      "observation" : "2936ccc0-3ea2-4590-9766-dac1d76ff222"
+    }, {
+      "kind" : "DECLARATION",
+      "name" : "k8s.policy-rule",
+      "from" : {
+        "source" : "steps-1-87fmy",
+        "type" : "k8s.policy-rule",
+        "nativeId" : "R-act-as-relay:1"
+      },
+      "to" : {
+        "source" : "steps-1-87fmy",
+        "type" : "k8s.resource-request",
+        "nativeId" : "[\"\",\"serviceaccounts\",\"\",\"b\",\"relay\"]"
+      },
+      "applicability" : "CONTEMPORARY",
+      "findings" : [ "run-outcome-partial" ],
+      "run" : "a56b4e06-4dc9-4cd0-9740-56bb47081373",
+      "observation" : "a4e68171-6ba4-4815-a525-ada898fced28"
+    } ],
+    "residualConditions" : [ {
+      "code" : "requested-groups-impersonable",
+      "detail" : ""
+    } ]
+  } ],
+  "undecided" : [ {
+    "step" : "create-pod-as",
+    "namespace" : "c",
+    "account" : null,
+    "by" : 6,
+    "reasons" : [ {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "steps-1-87fmy/cluster/k8s.binding-subject"
+    }, {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "steps-1-87fmy/cluster/k8s.cluster-role"
+    }, {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "steps-1-87fmy/cluster/k8s.cluster-role-binding"
+    }, {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "steps-1-87fmy/cluster/k8s.has-rule"
+    }, {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "steps-1-87fmy/cluster/k8s.has-subject"
+    }, {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "steps-1-87fmy/cluster/k8s.policy-rule"
+    }, {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "steps-1-87fmy/namespace:c/k8s.binding-subject"
+    }, {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "steps-1-87fmy/namespace:c/k8s.has-rule"
+    }, {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "steps-1-87fmy/namespace:c/k8s.has-subject"
+    }, {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "steps-1-87fmy/namespace:c/k8s.policy-rule"
+    }, {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "steps-1-87fmy/namespace:c/k8s.role"
+    }, {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "steps-1-87fmy/namespace:c/k8s.role-binding"
+    }, {
+      "code" : "coverage-partial",
+      "detail" : "steps-1-87fmy/namespace:c/k8s.service-account"
+    } ]
+  }, {
+    "step" : "impersonate-service-account",
+    "namespace" : "a",
+    "account" : null,
+    "by" : 6,
+    "reasons" : [ {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "steps-1-87fmy/cluster/k8s.binding-subject"
+    }, {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "steps-1-87fmy/cluster/k8s.cluster-role"
+    }, {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "steps-1-87fmy/cluster/k8s.cluster-role-binding"
+    }, {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "steps-1-87fmy/cluster/k8s.has-rule"
+    }, {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "steps-1-87fmy/cluster/k8s.has-subject"
+    }, {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "steps-1-87fmy/cluster/k8s.policy-rule"
+    }, {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "steps-1-87fmy/namespace:a/k8s.binding-subject"
+    }, {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "steps-1-87fmy/namespace:a/k8s.has-rule"
+    }, {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "steps-1-87fmy/namespace:a/k8s.has-subject"
+    }, {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "steps-1-87fmy/namespace:a/k8s.policy-rule"
+    }, {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "steps-1-87fmy/namespace:a/k8s.role"
+    }, {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "steps-1-87fmy/namespace:a/k8s.role-binding"
+    } ]
+  }, {
+    "step" : "impersonate-service-account",
+    "namespace" : "b",
+    "account" : null,
+    "by" : 6,
+    "reasons" : [ {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "steps-1-87fmy/cluster/k8s.binding-subject"
+    }, {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "steps-1-87fmy/cluster/k8s.cluster-role"
+    }, {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "steps-1-87fmy/cluster/k8s.cluster-role-binding"
+    }, {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "steps-1-87fmy/cluster/k8s.has-rule"
+    }, {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "steps-1-87fmy/cluster/k8s.has-subject"
+    }, {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "steps-1-87fmy/cluster/k8s.policy-rule"
+    }, {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "steps-1-87fmy/namespace:b/k8s.binding-subject"
+    }, {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "steps-1-87fmy/namespace:b/k8s.has-rule"
+    }, {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "steps-1-87fmy/namespace:b/k8s.has-subject"
+    }, {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "steps-1-87fmy/namespace:b/k8s.policy-rule"
+    }, {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "steps-1-87fmy/namespace:b/k8s.role"
+    }, {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "steps-1-87fmy/namespace:b/k8s.role-binding"
+    } ]
+  }, {
+    "step" : "impersonate-service-account",
+    "namespace" : "c",
+    "account" : null,
+    "by" : 6,
+    "reasons" : [ {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "steps-1-87fmy/cluster/k8s.binding-subject"
+    }, {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "steps-1-87fmy/cluster/k8s.cluster-role"
+    }, {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "steps-1-87fmy/cluster/k8s.cluster-role-binding"
+    }, {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "steps-1-87fmy/cluster/k8s.has-rule"
+    }, {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "steps-1-87fmy/cluster/k8s.has-subject"
+    }, {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "steps-1-87fmy/cluster/k8s.policy-rule"
+    }, {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "steps-1-87fmy/namespace:c/k8s.binding-subject"
+    }, {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "steps-1-87fmy/namespace:c/k8s.has-rule"
+    }, {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "steps-1-87fmy/namespace:c/k8s.has-subject"
+    }, {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "steps-1-87fmy/namespace:c/k8s.policy-rule"
+    }, {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "steps-1-87fmy/namespace:c/k8s.role"
+    }, {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "steps-1-87fmy/namespace:c/k8s.role-binding"
+    } ]
+  }, {
+    "step" : "impersonate-service-account",
+    "namespace" : "d",
+    "account" : null,
+    "by" : 6,
+    "reasons" : [ {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "steps-1-87fmy/cluster/k8s.binding-subject"
+    }, {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "steps-1-87fmy/cluster/k8s.cluster-role"
+    }, {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "steps-1-87fmy/cluster/k8s.cluster-role-binding"
+    }, {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "steps-1-87fmy/cluster/k8s.has-rule"
+    }, {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "steps-1-87fmy/cluster/k8s.has-subject"
+    }, {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "steps-1-87fmy/cluster/k8s.policy-rule"
+    }, {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "steps-1-87fmy/namespace:d/k8s.binding-subject"
+    }, {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "steps-1-87fmy/namespace:d/k8s.has-rule"
+    }, {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "steps-1-87fmy/namespace:d/k8s.has-subject"
+    }, {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "steps-1-87fmy/namespace:d/k8s.policy-rule"
+    }, {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "steps-1-87fmy/namespace:d/k8s.role"
+    }, {
+      "code" : "coverage-complete-not-eligible",
+      "detail" : "steps-1-87fmy/namespace:d/k8s.role-binding"
+    } ]
+  } ],
+  "provenance" : {
+    "evaluatedAt" : "2026-12-26T08:19:16.523474404Z",
+    "configurationDigest" : "bd81242e0a59f600a2e0fc8b256164a7",
+    "epochs" : {
+      "steps-1-87fmy" : "587f72de8de080b36e01f797ab7e381b"
+    },
+    "evaluator" : "kubernetes-rbac-steps",
+    "evaluatorVersion" : "1",
+    "domain" : {
+      "authorizers" : "Node,RBAC",
+      "rbac-api" : "rbac.authorization.k8s.io/v1",
+      "service-accounts" : "authenticated-by-their-own-tokens"
+    },
+    "assumptions" : { }
+  },
+  "digests" : {
+    "question" : "521d032e1b9b54ba94ece697ac1f46fe1dac5e3686cce60dad2cad6260302488"
+  },
+  "limits" : [ "every line is POTENTIAL: the permissions allow the steps, nobody tried them, and the residualConditions of each one of a chain are open", "a line says whom one could become, not what that account can do: ask what it reaches", "after an impersonation only the pods that the impersonated account may create lead further: a request carries one impersonated identity", "one chain is given to each account, the shortest: taking away one of its steps can leave another chain", "only two steps are followed; notSought names other ways to another identity, and complete says nothing about them", "a line without an account is about every account of the namespace: the subject itself or one of an earlier line can be among them", "steps to another system are not evaluated", "layer L1 only: what the RBAC objects grant, not whether the subject can log in or reach the API server", "clusters whose authorizers are Node,RBAC: webhooks, ABAC and other authorizers are not evaluated", "admission control and object validation are not evaluated: a granted request can still be refused", "whether a resource that is not part of Kubernetes itself is namespaced is not known: an answer that depends on it says so", "a ServiceAccount is assumed to authenticate with its own tokens: a client certificate with its name can carry other groups", "roles, bindings, rules and subjects are read in separate lists: no decided answer is contemporary" ]
+}

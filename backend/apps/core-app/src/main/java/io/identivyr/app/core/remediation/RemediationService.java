@@ -1,6 +1,7 @@
 package io.identivyr.app.core.remediation;
 
 import io.identivyr.app.core.persistence.JdbcLedger;
+import io.identivyr.app.core.persistence.LedgerComparisons;
 import io.identivyr.app.core.remediation.AuthorityClient.Attempt;
 import io.identivyr.app.core.remediation.AuthorityClient.Checkpoint;
 import io.identivyr.app.core.remediation.AuthorityClient.RefusedException;
@@ -69,6 +70,7 @@ public final class RemediationService {
     private final RemediationProperties properties;
     private final JdbcRemediationStore store;
     private final JdbcLedger ledger;
+    private final LedgerComparisons comparisons;
     private final ClusterObservation observation;
     private final AuthorityClient authority;
     private final ResidualAccess residual;
@@ -78,11 +80,12 @@ public final class RemediationService {
     /** Runs already found insufficient, not to read them again at every turn. */
     private final Map<UUID, UUID> insufficient = new HashMap<>();
 
-    RemediationService(RemediationProperties properties, JdbcRemediationStore store, JdbcLedger ledger, ClusterObservation observation,
-            AuthorityClient authority, ResidualAccess residual, Clock clock) {
+    RemediationService(RemediationProperties properties, JdbcRemediationStore store, JdbcLedger ledger, LedgerComparisons comparisons,
+            ClusterObservation observation, AuthorityClient authority, ResidualAccess residual, Clock clock) {
         this.properties = properties;
         this.store = store;
         this.ledger = ledger;
+        this.comparisons = comparisons;
         this.observation = observation;
         this.authority = authority;
         this.residual = residual;
@@ -222,12 +225,16 @@ public final class RemediationService {
         return moved;
     }
 
-    /** At every outcome, and once after a restart. What is not acknowledged is sent again at the next turn. */
+    /**
+     * At every outcome, after a comparison of the ledger that found nothing wrong, and once after a restart. What is not
+     * acknowledged is sent again at the next turn. Only this process sends positions, one after the other: from two of them
+     * the authority could get a lower one last, and refuse the proposal that came with it.
+     */
     private void checkpoint(boolean moved) {
-        if (!moved && acknowledged > 0) {
-            return;
-        }
         try {
+            if (!moved && acknowledged > 0 && !comparisons.goodAfter(acknowledged)) {
+                return;
+            }
             Checkpoint head = head();
             if (head.sequence() > acknowledged) {
                 acknowledged = 0;

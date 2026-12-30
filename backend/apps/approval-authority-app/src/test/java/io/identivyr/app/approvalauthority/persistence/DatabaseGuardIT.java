@@ -3,11 +3,15 @@ package io.identivyr.app.approvalauthority.persistence;
 import static io.identivyr.app.approvalauthority.support.Authority.APPROVER;
 import static io.identivyr.app.approvalauthority.support.Authority.REQUESTER;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowableOfType;
 
+import io.identivyr.app.approvalauthority.ApprovalAuthorityApplication;
 import io.identivyr.app.approvalauthority.support.Authority;
 import io.identivyr.app.approvalauthority.support.AuthorityTestDatabase;
 import io.identivyr.approval.RoleBindingDeletion;
+import io.identivyr.testsupport.CommandOutput;
+import io.identivyr.testsupport.CommandStreams;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
@@ -15,13 +19,17 @@ import java.sql.SQLException;
 import java.time.Clock;
 import java.util.HexFormat;
 import java.util.Map;
+import java.util.function.IntSupplier;
+import org.flywaydb.core.api.exception.FlywayValidateException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.boot.builder.SpringApplicationBuilder;
 
 /** What the database refuses to the authority's own runtime role, whatever the application does. */
 class DatabaseGuardIT {
@@ -168,12 +176,36 @@ class DatabaseGuardIT {
             Authority.service(source, Authority.properties(), Clock.systemUTC())
                     .submit(Authority.CORE, o.operationId(), o.canonicalBytes(), "", new io.identivyr.app.approvalauthority.operation.OperationService.Checkpoint(6, new byte[32]));
         }
-        assertThat(LedgerVerification.run(environment)).isZero();
+        assertThat(command("verify-ledger", () -> LedgerVerification.run(environment))).isZero();
         DATABASE.superuser("SET session_replication_role = replica; UPDATE approval.ledger_event SET actor_id = 'someone'");
-        assertThat(LedgerVerification.run(environment)).isEqualTo(1);
-        assertThat(LedgerVerification.run(Map.of("IDENTIVYR_APPROVAL_SECRETS_DIR", secrets.resolve("none").toString()))).isEqualTo(2);
-        assertThat(LedgerVerification.run(Map.of("IDENTIVYR_APPROVAL_DB_URL", "jdbc:postgresql://127.0.0.1:1/approval",
-                "IDENTIVYR_APPROVAL_SECRETS_DIR", secrets.toString()))).isEqualTo(2);
+        assertThat(command("verify-ledger", () -> LedgerVerification.run(environment))).isEqualTo(1);
+        assertThat(command("verify-ledger", () -> LedgerVerification.run(Map.of("IDENTIVYR_APPROVAL_SECRETS_DIR", secrets.resolve("none").toString())))).isEqualTo(2);
+        assertThat(command("verify-ledger", () -> LedgerVerification.run(Map.of("IDENTIVYR_APPROVAL_DB_URL", "jdbc:postgresql://127.0.0.1:1/approval",
+                "IDENTIVYR_APPROVAL_SECRETS_DIR", secrets.toString())))).isEqualTo(2);
+    }
+
+    @Test
+    void thePositionsOfTheCoreAreWrittenWhole(@TempDir Path secrets) throws Exception {
+        Files.writeString(secrets.resolve(LedgerVerification.PASSWORD_FILE), DATABASE.appPassword());
+        Files.copy(AuthorityTestDatabase.CERTIFICATE.file(), secrets.resolve("database_certificate.pem"));
+        Map<String, String> environment = Map.of("IDENTIVYR_APPROVAL_DB_URL", DATABASE.url(), "IDENTIVYR_APPROVAL_SECRETS_DIR", secrets.toString());
+        DATABASE.superuser("INSERT INTO approval.core_checkpoint SELECT n * 7 + 1000, decode(lpad(to_hex(n), 64, '0'), 'hex'), now() FROM generate_series(1, 2500) n");
+        String before = DATABASE.superuser("SELECT count(*) FROM approval.ledger_event");
+        var written = new java.io.ByteArrayOutputStream();
+        assertThat(CommandStreams.run(written, System.err, () -> CorePositions.run(environment))).isZero();
+        java.io.OutputStream full = new java.io.OutputStream() {
+            @Override
+            public void write(int b) throws java.io.IOException {
+                throw new java.io.IOException("full");
+            }
+        };
+        assertThat(CommandStreams.run(full, System.err, () -> CorePositions.run(environment))).isEqualTo(1);
+        String stored = DATABASE.superuser("SELECT string_agg(sequence || ' ' || encode(hash, 'hex'), E'\\n' ORDER BY sequence) FROM approval.core_checkpoint");
+        assertThat(written.toString()).isEqualTo("identivyr-core-positions/1\n" + stored + "\nend " + stored.lines().count() + "\n");
+        assertThat(DATABASE.superuser("SELECT count(*) FROM approval.ledger_event")).as("it reads only").isEqualTo(before);
+        assertThat(command("core-positions", () -> CorePositions.run(Map.of("IDENTIVYR_APPROVAL_SECRETS_DIR", secrets.resolve("none").toString())))).isEqualTo(2);
+        assertThat(command("core-positions", () -> CorePositions.run(Map.of("IDENTIVYR_APPROVAL_DB_URL", "jdbc:postgresql://127.0.0.1:1/approval",
+                "IDENTIVYR_APPROVAL_SECRETS_DIR", secrets.toString())))).isEqualTo(2);
     }
 
     @Test
@@ -181,13 +213,44 @@ class DatabaseGuardIT {
         Path file = secrets.resolve(AuthorityDatabaseMigration.PASSWORD_FILE);
         Map<String, String> environment = Map.of("IDENTIVYR_APPROVAL_DB_URL", DATABASE.url(), "IDENTIVYR_APPROVAL_MIGRATION_SECRETS_DIR",
                 secrets.toString());
-        assertThat(AuthorityDatabaseMigration.run(environment)).isEqualTo(2);
+        assertThat(command("migrate", () -> AuthorityDatabaseMigration.run(environment))).isEqualTo(2);
         Files.writeString(file, DATABASE.migratorPassword());
-        assertThat(AuthorityDatabaseMigration.run(environment)).as("no certificate").isEqualTo(1);
+        assertThat(command("migrate", () -> AuthorityDatabaseMigration.run(environment))).as("no certificate").isEqualTo(1);
         Files.copy(AuthorityTestDatabase.CERTIFICATE.file(), secrets.resolve("database_certificate.pem"));
-        assertThat(AuthorityDatabaseMigration.run(environment)).isZero();
+        assertThat(command("migrate", () -> AuthorityDatabaseMigration.run(environment))).isZero();
         Files.writeString(file, DATABASE.appPassword());
-        assertThat(AuthorityDatabaseMigration.run(environment)).isEqualTo(1);
+        assertThat(command("migrate", () -> AuthorityDatabaseMigration.run(environment))).isEqualTo(1);
+    }
+
+    /** The status, after the event was held to its rules. */
+    private static int command(String name, IntSupplier command) {
+        CommandOutput output = CommandOutput.capture(command);
+        assertThat(output.event()).containsEntry("event.action", name).containsEntry("service.name", "identivyr-approval-authority");
+        assertThat(output.line()).doesNotContain(DATABASE.appPassword(), DATABASE.migratorPassword(), "someone", "jdbc:", "127.0.0.1");
+        if (output.status() == 0) {
+            assertThat(output.counts()).containsKey(name.equals("migrate") ? "migrations" : "events");
+        } else if (name.equals("migrate") || output.status() == 2) {
+            assertThat(output.get("event.reason")).isIn("credential-missing", "database-unavailable", "migration-failed");
+        }
+        return output.status();
+    }
+
+    /** The whole program, which would otherwise start. */
+    @Test
+    @DisplayName("A database of a later version stops the program at the start")
+    void laterSchemaIsRefusedAtTheStart(@TempDir Path directory) throws Exception {
+        Path key = Authority.keyFile(directory);
+        DATABASE.superuser("INSERT INTO approval.flyway_schema_history SELECT 1000, '99', description, type, script, checksum, installed_by, installed_on, "
+                + "execution_time, success FROM approval.flyway_schema_history WHERE version = '1'");
+        try {
+            assertThatThrownBy(() -> new SpringApplicationBuilder(ApprovalAuthorityApplication.class).run("--spring.datasource.url=" + DATABASE.url(),
+                    "--approval_app_db_password=" + DATABASE.appPassword(), "--spring.datasource.hikari.data-source-properties.sslrootcert=" + AuthorityTestDatabase.CERTIFICATE.file(),
+                    "--server.port=0", "--identivyr.authority.signing-key-id=" + Authority.KEY_ID, "--identivyr.authority.signing-key-file=" + key,
+                    "--approval_oidc_client_secret=not-used").close())
+                    .hasRootCauseInstanceOf(FlywayValidateException.class).rootCause().hasMessageContaining("99");
+        } finally {
+            DATABASE.superuser("DELETE FROM approval.flyway_schema_history WHERE version = '99'");
+        }
     }
 
     private void approve() throws SQLException {

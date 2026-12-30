@@ -9,9 +9,7 @@ import io.identivyr.access.AccessResult.Unknown;
 import io.identivyr.access.Condition;
 import io.identivyr.access.DependencyRequest;
 import io.identivyr.access.DependencySet;
-import io.identivyr.access.EntityRef;
 import io.identivyr.access.EvaluationProvenance;
-import io.identivyr.access.EvaluationRefusedException;
 import io.identivyr.access.Reason;
 import io.identivyr.access.Witness;
 import io.identivyr.access.Witness.Step;
@@ -23,6 +21,7 @@ import io.identivyr.access.kubernetes.KubernetesFacts.Role;
 import io.identivyr.access.kubernetes.KubernetesFacts.RuleItem;
 import io.identivyr.access.kubernetes.KubernetesFacts.SubjectItem;
 import io.identivyr.access.kubernetes.RbacRule.Covers;
+import io.identivyr.access.kubernetes.RbacWalk.Match;
 import io.identivyr.observation.projection.Projection.Applicability;
 import io.identivyr.observation.projection.Projection.EvaluationContext;
 import io.identivyr.observation.projection.ProjectionEvidence.EntryKey;
@@ -106,18 +105,20 @@ public final class KubernetesRbacEvaluator implements AccessEvaluator<Kubernetes
     @Override
     public DependencyRequest dependencies(AccessQuery query) {
         KubernetesRequest q = KubernetesRequest.of(query);
-        Set<EntryKey> keys = new TreeSet<>();
-        entries(keys, KubernetesFacts.CLUSTER, KubernetesFacts.CLUSTER_ROLE, KubernetesFacts.CLUSTER_ROLE_BINDING);
+        Set<EntryKey> keys = new TreeSet<>(entries(KubernetesFacts.CLUSTER));
         if (q.namespace() != null) {
-            entries(keys, partition(q.namespace()), KubernetesFacts.ROLE, KubernetesFacts.ROLE_BINDING);
+            keys.addAll(entries(partition(q.namespace())));
         }
         return new DependencyRequest(Map.of(query.resource().ref().source(), keys));
     }
 
-    private static void entries(Set<EntryKey> out, String partition, String role, String binding) {
-        Stream.of(role, binding, KubernetesFacts.POLICY_RULE, KubernetesFacts.BINDING_SUBJECT)
-                .forEach(t -> out.add(new EntryKey(partition, Kind.OBJECT, t)));
-        Stream.of(KubernetesFacts.HAS_RULE, KubernetesFacts.HAS_SUBJECT).forEach(t -> out.add(new EntryKey(partition, Kind.RELATIONSHIP, t)));
+    /** What says whether a role, a binding or a part of one can be missing from what is known of the cluster or of one namespace. */
+    static List<EntryKey> entries(String partition) {
+        boolean cluster = partition.equals(KubernetesFacts.CLUSTER);
+        return Stream.concat(Stream.of(cluster ? KubernetesFacts.CLUSTER_ROLE : KubernetesFacts.ROLE,
+                        cluster ? KubernetesFacts.CLUSTER_ROLE_BINDING : KubernetesFacts.ROLE_BINDING, KubernetesFacts.POLICY_RULE,
+                        KubernetesFacts.BINDING_SUBJECT).map(t -> new EntryKey(partition, Kind.OBJECT, t)),
+                Stream.of(KubernetesFacts.HAS_RULE, KubernetesFacts.HAS_SUBJECT).map(t -> new EntryKey(partition, Kind.RELATIONSHIP, t))).toList();
     }
 
     private static String partition(String namespace) {
@@ -148,18 +149,15 @@ public final class KubernetesRbacEvaluator implements AccessEvaluator<Kubernetes
                 user.allGroupsDerived() || declared.isPresent(), work).run();
     }
 
-    /** How the user would be the subject of a binding. */
-    private enum Match { NO, BY_NAME, BY_DERIVED_GROUP, BY_DECLARED_GROUP, IF_IN_GROUP, NOT_READABLE }
-
-    private final class Evaluation {
+    private final class Evaluation implements RbacWalk.Found {
 
         private final AccessQuery query;
         private final KubernetesRequest request;
         private final KubernetesFacts facts;
         private final EvaluationProvenance provenance;
-        private final KubernetesUser user;
-        private final Set<String> declared;
         private final boolean groupsKnown;
+        private final KubernetesUser user;
+        private final RbacWalk walk;
 
         private final List<Witness> found = new ArrayList<>();
         /** Why a grant that was not derived cannot be excluded. */
@@ -168,7 +166,6 @@ public final class KubernetesRbacEvaluator implements AccessEvaluator<Kubernetes
         private final Work work;
         /** What each rule says of this request: many bindings name the same role. */
         private final Map<RbacRule, Covers> covered = new IdentityHashMap<>();
-        private int steps;
 
         Evaluation(AccessQuery query, KubernetesRequest request, KubernetesFacts facts, EvaluationProvenance provenance,
                 KubernetesUser user, Set<String> declared, boolean groupsKnown, Work work) {
@@ -177,16 +174,16 @@ public final class KubernetesRbacEvaluator implements AccessEvaluator<Kubernetes
             this.request = request;
             this.facts = facts;
             this.provenance = provenance;
-            this.user = user;
-            this.declared = declared;
             this.groupsKnown = groupsKnown;
+            this.user = user;
+            this.walk = new RbacWalk(facts, user, declared, groupsKnown, work, maxSteps, this);
         }
 
         AccessResult run() {
             work.steps(EVALUATION);
-            facts.bindings(KubernetesFacts.CLUSTER).forEach(this::binding);
+            facts.bindings(KubernetesFacts.CLUSTER, user).forEach(walk::binding);
             if (request.namespace() != null) {
-                facts.bindings(partition(request.namespace())).forEach(this::binding);
+                facts.bindings(partition(request.namespace()), user).forEach(walk::binding);
             }
             if (!found.isEmpty()) {
                 return new Confirmed(query, layer(), found.stream().min(PREFERENCE).orElseThrow(), provenance);
@@ -208,64 +205,11 @@ public final class KubernetesRbacEvaluator implements AccessEvaluator<Kubernetes
             return new Unknown(query, layer(), reasons, memberships, provenance);
         }
 
-        private void binding(Binding b) {
-            for (SubjectItem s : b.subjects()) {
-                step();
-                Match m = match(s);
-                if (m != Match.NO) {
-                    roles(b, s, m);
-                }
-            }
-            if (!b.complete()) {
-                roles(b, null, Match.NOT_READABLE);
-            }
-        }
-
-        private void step() {
-            work.step();
-            if (++steps > maxSteps) {
-                throw new EvaluationRefusedException("kubernetes-max-steps");
-            }
-        }
-
-        private Match match(SubjectItem s) {
-            if (s.name() == null) {
-                return Match.NOT_READABLE;
-            }
-            return switch (s.kind()) {
-                case "User" -> s.name().equals(user.name()) ? Match.BY_NAME : Match.NO;
-                case "ServiceAccount" -> user.account().filter(a -> a.name().equals(s.name()) && a.namespace().equals(s.namespace())).isPresent()
-                        ? Match.BY_NAME : Match.NO;
-                default -> user.derived().containsKey(s.name()) ? Match.BY_DERIVED_GROUP
-                        : declared.contains(s.name()) ? Match.BY_DECLARED_GROUP
-                        // Another reserved group of ServiceAccounts or of anonymous requests is excluded by the rules themselves.
-                        : groupsKnown || !user.compatibleWith(Set.of(s.name())) ? Match.NO : Match.IF_IN_GROUP;
-            };
-        }
-
-        private void roles(Binding b, SubjectItem s, Match m) {
-            if (b.role() == null) {
-                open("facts-not-readable", b.item());
-                return;
-            }
-            // None: the reference is dangling and grants nothing; the coverage of the roles decides whether that may be said.
-            List<Role> roles = facts.roles(b.role());
-            facts.namelessRoles(b.role()).forEach(r -> open("facts-not-readable", r.item()));
-            long usable = roles.stream().filter(r -> r.item().usable()).count();
-            for (Role role : roles) {
-                work.step();
-                // One of unknown state, such as a role that was made again, does not contradict the one that is known.
-                boolean ambiguous = usable > (role.item().usable() ? 1 : 0);
-                for (RuleItem rule : role.rules()) {
-                    step();
-                    Covers covers = rule.rule().map(this::covers).orElse(null);
-                    if (covers != Covers.NO) {
-                        grant(b, s, m, role, rule, covers, ambiguous);
-                    }
-                }
-                if (!role.complete()) {
-                    open("facts-incomplete", role.item());
-                }
+        @Override
+        public void rule(Binding b, SubjectItem s, Match m, Role role, RuleItem rule, boolean ambiguous) {
+            Covers covers = rule.rule().map(this::covers).orElse(null);
+            if (covers != Covers.NO) {
+                grant(b, s, m, role, rule, covers, ambiguous);
             }
         }
 
@@ -298,7 +242,7 @@ public final class KubernetesRbacEvaluator implements AccessEvaluator<Kubernetes
             } else if (covers == Covers.NAME_NOT_GIVEN) {
                 open("request-name-not-given", rule.item());
             } else {
-                List<Evidence> premises = List.of(s.item(), s.link(), b.item(), role.item(), rule.link(), rule.item());
+                List<Evidence> premises = RbacWalk.premises(b, s, role, rule);
                 List<Evidence> unusable = premises.stream().filter(p -> !p.usable()).toList();
                 if (unusable.isEmpty()) {
                     work.steps(WITNESS);
@@ -313,51 +257,17 @@ public final class KubernetesRbacEvaluator implements AccessEvaluator<Kubernetes
             }
         }
 
-        private void open(String code, Evidence about) {
+        @Override
+        public void open(String code, Evidence about) {
             work.steps(REASON);
             open.add(open.size() < MAX_NAMED ? new Reason(code, about.type() + "/" + about.id()) : Reason.of("more-reasons"));
         }
 
         private Witness witness(Binding b, SubjectItem s, Match m, Role role, RuleItem rule, List<Evidence> premises) {
-            EntityRef who = query.subject().ref();
-            List<Step> out = new ArrayList<>();
-            if (m == Match.BY_DERIVED_GROUP || m == Match.BY_DECLARED_GROUP) {
-                EntityRef group = new EntityRef(facts.source(), KubernetesRequest.GROUP, s.name());
-                out.add(m == Match.BY_DECLARED_GROUP ? Step.assumption(DECLARED_GROUPS, who, group)
-                        : Step.rule(user.derived().get(s.name()), who, group));
-                who = group;
-            }
-            EntityRef subject = ref(s.item());
-            EntityRef binding = ref(b.item());
-            EntityRef name = new EntityRef(facts.source(), "k8s.role-reference", b.role().partition() + "/" + b.role().type() + "/" + b.role().name());
-            EntityRef found = ref(role.item());
-            EntityRef policy = ref(rule.item());
-            // Kubernetes grants to the name whether or not the account exists; without the account nobody can use it.
-            boolean noAccount = user.account().filter(a -> !facts.observed(a)).isPresent();
-            out.add(step("k8s.binding-subject", who, subject, s.item(), noAccount ? "service-account-not-observed" : null));
-            out.add(step("k8s.has-subject", subject, binding, s.link(), null));
-            out.add(step("k8s.role-ref", binding, name, b.item(), null));
-            out.add(step("k8s.role-name", name, found, role.item(), facts.oneScope(premises) ? null : "cross-consistency-scope"));
-            out.add(step("k8s.has-rule", found, policy, rule.link(), null));
             // In the namespace of a RoleBinding a resource of the whole cluster is not granted, whatever its rule says.
             boolean scopeMatters = request.scopeNotKnown() && !b.item().type().equals(KubernetesFacts.CLUSTER_ROLE_BINDING);
-            out.add(step("k8s.policy-rule", policy, query.resource().ref(), rule.item(),
+            return new Witness(query, walk.derivation(query.subject().ref(), query.resource().ref(), b, s, m, role, rule, premises,
                     scopeMatters ? SCOPE_NOT_OBSERVED : request.unusualMethod() ? "not-a-standard-http-method" : null));
-            return new Witness(query, out);
-        }
-
-        /** @param qualification why the step is not contemporary although its fact may be, or {@code null} */
-        private Step step(String name, EntityRef from, EntityRef to, Evidence e, String qualification) {
-            Set<String> findings = new TreeSet<>(e.findings());
-            if (qualification != null) {
-                findings.add(qualification);
-            }
-            return Step.observed(StepKind.DECLARATION, name, from, to, qualification == null ? e.applicability() : Applicability.UNCERTAIN,
-                    findings, e.observation().runId(), e.observation().observationId());
-        }
-
-        private EntityRef ref(Evidence e) {
-            return new EntityRef(facts.source(), e.type(), e.id());
         }
     }
 

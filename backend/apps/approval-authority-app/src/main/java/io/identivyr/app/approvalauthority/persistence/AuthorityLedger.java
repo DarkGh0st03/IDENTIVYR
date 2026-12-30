@@ -30,7 +30,7 @@ public final class AuthorityLedger {
     /** Advisory lock of appends, "IDVAUTHL" in ASCII: always the last lock a transaction takes. */
     private static final long APPEND_LOCK = 0x494456415554484CL;
 
-    private static final String COLUMNS = "sequence, event_id, record_class, event_type, schema_version, occurred_at, "
+    static final String COLUMNS = "sequence, event_id, record_class, event_type, schema_version, occurred_at, "
             + "actor_type, actor_id, correlation_id, source_component, source_channel, target_type, target_id, "
             + "outcome, payload, hash_version, prev_hash, hash";
 
@@ -102,7 +102,7 @@ public final class AuthorityLedger {
         }
     }
 
-    private static LedgerEvent decode(ResultSet row) throws SQLException {
+    static LedgerEvent decode(ResultSet row) throws SQLException {
         String targetType = row.getString("target_type");
         return new LedgerEvent(row.getLong("sequence"), row.getObject("event_id", UUID.class),
                 RecordClass.valueOf(row.getString("record_class")), row.getString("event_type"), row.getInt("schema_version"),

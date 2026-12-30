@@ -22,14 +22,6 @@ import org.springframework.security.oauth2.server.resource.authentication.JwtAut
  */
 public final class AdminAuthoritiesConverter implements Converter<Jwt, AbstractAuthenticationToken> {
 
-    /** Keycloak client role, as issued in the token. */
-    public static final String PLATFORM_ADMIN_ROLE = "platform-admin";
-
-    /** Spring Security role name used in authorization rules ({@code hasRole}). */
-    public static final String PLATFORM_ADMIN = "PLATFORM_ADMIN";
-
-    private static final Map<String, String> ROLE_AUTHORITIES = Map.of(PLATFORM_ADMIN_ROLE, "ROLE_" + PLATFORM_ADMIN);
-
     private final String audience;
 
     public AdminAuthoritiesConverter(String audience) {
@@ -43,18 +35,18 @@ public final class AdminAuthoritiesConverter implements Converter<Jwt, AbstractA
 
     /** Returns the allowlisted client roles found in the token, in token order. */
     public List<String> grantedRoles(Jwt jwt) {
-        Set<String> granted = new LinkedHashSet<>();
-        for (String role : clientRoles(jwt)) {
-            if (ROLE_AUTHORITIES.containsKey(role)) {
-                granted.add(role);
-            }
-        }
-        return List.copyOf(granted);
+        return roles(jwt).stream().map(AdminRole::token).toList();
+    }
+
+    private Set<AdminRole> roles(Jwt jwt) {
+        Set<AdminRole> granted = new LinkedHashSet<>();
+        clientRoles(jwt).forEach(name -> AdminRole.ofToken(name).ifPresent(granted::add));
+        return granted;
     }
 
     private Collection<GrantedAuthority> authorities(Jwt jwt) {
-        return grantedRoles(jwt).stream()
-                .map(ROLE_AUTHORITIES::get)
+        return roles(jwt).stream()
+                .map(AdminRole::authority)
                 .<GrantedAuthority>map(SimpleGrantedAuthority::new)
                 .toList();
     }

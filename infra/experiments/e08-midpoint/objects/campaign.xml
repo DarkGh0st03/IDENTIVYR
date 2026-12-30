@@ -1,0 +1,18 @@
+<!-- Asks one reviewer about every role held by the people whose name begins with "review-". -->
+<accessCertificationDefinition xmlns="http://midpoint.evolveum.com/xml/ns/public/common/common-3" xmlns:q="http://prism.evolveum.com/xml/ns/public/query-3" xmlns:t="http://prism.evolveum.com/xml/ns/public/types-3" xmlns:ri="http://midpoint.evolveum.com/xml/ns/public/resource/instance-3" xmlns:icfc="http://midpoint.evolveum.com/xml/ns/public/connector/icf-1/connector-schema-3" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" oid="e0800000-0000-0000-0000-000000000004">
+    <name>Review of the study</name>
+    <handlerUri>http://midpoint.evolveum.com/xml/ns/public/certification/handlers-3#direct-assignment</handlerUri>
+    <scopeDefinition xsi:type="AccessCertificationAssignmentReviewScopeType">
+        <objectType>UserType</objectType>
+        <searchFilter><q:text>name startsWith "review-"</q:text></searchFilter>
+        <includeRoles>true</includeRoles>
+    </scopeDefinition>
+    <ownerRef oid="00000000-0000-0000-0000-000000000002" type="UserType"/>
+    <remediationDefinition><style>automated</style></remediationDefinition>
+    <stageDefinition>
+        <number>1</number>
+        <name>Review</name>
+        <duration>P1D</duration>
+        <reviewerSpecification><defaultReviewerRef oid="{{reviewer}}" type="UserType"/></reviewerSpecification>
+    </stageDefinition>
+</accessCertificationDefinition>

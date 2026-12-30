@@ -28,7 +28,8 @@ public final class ExecutorDatabase {
 
     static void requireCurrentSchema(String url, String password, Path certificate) {
         try {
-            configuration(url, RUNTIME_ROLE, password, certificate).load().validate();
+            // Without patterns to ignore: Flyway by itself accepts the migrations of a later version.
+            configuration(url, RUNTIME_ROLE, password, certificate).ignoreMigrationPatterns(new String[0]).load().validate();
         } catch (FlywayException e) {
             throw new LedgerUnavailableException("the ledger's database is not reachable or not at the expected version");
         }

@@ -39,3 +39,27 @@ REVOKE ALL ON DATABASE postgres FROM PUBLIC;
 REVOKE ALL ON DATABASE template1 FROM PUBLIC;
 SQL
 } | psql --no-psqlrc --quiet --username "$POSTGRES_USER" --dbname postgres
+
+# Client authentication, replacing the image default ("host all all all scram-sha-256"). Takes effect when the entrypoint
+# restarts the server after initialization. First match wins.
+cat > "$PGDATA/pg_hba.conf" <<'HBA'
+# TYPE  DATABASE  USER      ADDRESS  METHOD
+# Administration: the superuser, through the Unix socket inside the container, as OS user postgres.
+local   all       postgres           peer
+# Keycloak: password (SCRAM) over TCP with TLS, its own database only.
+hostssl keycloak  keycloak  all      scram-sha-256
+# Everything else, including the superuser over TCP, is rejected.
+host    all       all       all      reject
+local   all       all                reject
+HBA
+
+# TLS only (SR-014, ADR-064), with a certificate that Keycloak is given and no other. The key is copied because PostgreSQL
+# wants one that only its own user can read.
+install -m 600 /run/secrets/database_server_key "$PGDATA/server.key"
+install -m 644 /run/secrets/database_server_certificate "$PGDATA/server.crt"
+cat >> "$PGDATA/postgresql.conf" <<'CONF'
+ssl = on
+ssl_min_protocol_version = 'TLSv1.3'
+ssl_cert_file = 'server.crt'
+ssl_key_file = 'server.key'
+CONF

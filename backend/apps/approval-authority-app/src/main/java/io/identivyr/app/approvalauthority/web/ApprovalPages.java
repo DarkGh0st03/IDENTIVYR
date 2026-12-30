@@ -87,6 +87,7 @@ class ApprovalPages {
         table(page, "Approved, or waiting for an approval", overview.active(), now);
         table(page, "Submitted by the core, confirmed by nobody", overview.drafts(), now);
         table(page, "Past operations, the last " + OperationService.LIST_LIMIT, overview.past(), now);
+        page.html("<p><a href=\"" + LedgerPages.LEDGER + "\">What was recorded, in order</a></p>");
         return page.end();
     }
 
@@ -282,7 +283,7 @@ class ApprovalPages {
         return ResponseEntity.status(HttpStatus.SEE_OTHER).location(URI.create(location)).build();
     }
 
-    private static ResponseEntity<String> html(HttpStatus status, String body) {
+    static ResponseEntity<String> html(HttpStatus status, String body) {
         return ResponseEntity.status(status).contentType(MediaType.parseMediaType("text/html;charset=UTF-8")).body(body);
     }
 }

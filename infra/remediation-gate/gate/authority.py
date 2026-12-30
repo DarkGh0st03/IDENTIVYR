@@ -9,8 +9,10 @@ jar with a database of its own, made by the product's scripts and migrations, an
 """
 
 import base64
+import contextlib
 import json
 import os
+import random
 import re
 import secrets
 import shutil
@@ -27,9 +29,10 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from . import hostile, pki, sessions
+from .flood import Flood
 from .cluster import Api, account, bind, wait, work
 from .doubles.authority import AuthorityDouble
-from .people import APPROVER, REQUESTER, IdentityProvider, Person
+from .people import APPROVER, REQUESTER, Browser, IdentityProvider, Person
 from .product import IMAGE, database_certificate, stores
 from .servers import Answer, Exchange, FaultProxy
 
@@ -45,12 +48,23 @@ UNDECLARED = "88888888-aaaa-4bbb-8ccc-999999999999"      # both roles, and nobod
 # The people that the operator declares to the authority, each with their accounts.
 DECLARED = [[hostile.REQUESTER, SECOND], [hostile.APPROVER], [LATER], [VISITOR]]
 CORE, SERVICE = "spiffe://identivyr.lab/core", "/service/v1/operations"
+UNGUARDED = "SET session_replication_role = replica; "      # as in ledger.py, which needs the lab of verification.sh
+LEDGER, VERIFY = "/approval/ledger", "/approval/ledger/verification"
 NO_CLUSTER = "0b0b0b0b-0000-4000-8000-000000000001"
 
 
+GIVEN: set[int] = set()        # by free_port, to this process
+
+
 def free_port() -> int:
-    with socket.create_server(("127.0.0.1", 0)) as s:
-        return s.getsockname()[1]
+    """A program is stopped and started on it for the whole run, so not one that the system would give to somebody else
+    meanwhile (from 32768 on), nor one of the validation's labs (20000 to 20999), nor the same one twice."""
+    for port in random.sample(range(22000, 32000), 100):
+        with contextlib.suppress(OSError), socket.create_server(("127.0.0.1", port)):
+            if port not in GIVEN:
+                GIVEN.add(port)
+                return port
+    raise RuntimeError("no free port between 22000 and 32000")
 
 
 class Product:
@@ -58,6 +72,7 @@ class Product:
 
     def __init__(self, server: Path, ca: Path, signing: Path, clients: dict[str, Path], cluster_uid: str = NO_CLUSTER, name: str = "", source: Path = SOURCE, **settings):
         self.source, self.extra = source, {}       # the built product, and more of its environment
+        self.limits: dict = {}                      # on requests, other than the product's
         self.directory, self.container = work() / f"authority{name}", CONTAINER + name
         self.directory.mkdir(mode=0o700, exist_ok=True)
         self.server, self.ca, self.signing, self.clients, self.cluster_uid, self.settings = server, ca, signing, clients, cluster_uid, settings
@@ -117,6 +132,8 @@ class Product:
                             "approval_channel_keystore_password": "gate-only", "approval_channel_truststore_password": "gate-only"}.items():
             (folder / name).write_text(value)
         shutil.copy(self.directory / "database_certificate.pem", folder)
+        if self.provider.ca:
+            shutil.copy(self.provider.ca, folder / "identity_provider_ca.pem")
         own = {"targets": [{"source": "kubernetes-gate", "cluster-uid": self.cluster_uid, "executor": hostile.EXECUTOR},
                            {"source": "other", "cluster-uid": self.cluster_uid, "executor": hostile.OTHER_EXECUTOR}],
                "protected-namespaces": ["identivyr-gate-system"], "people": self.declared, "max-open-operations": 1000, "web": self.web, **self.settings}
@@ -126,9 +143,10 @@ class Product:
             "IDENTIVYR_APPROVAL_SIGNING_KEY_ID": hostile.KEY_ID, "IDENTIVYR_APPROVAL_DB_PORT": self.port,
             "IDENTIVYR_APPROVAL_DB_URL": f"jdbc:postgresql://127.0.0.1:{self.port}/approval", "IDENTIVYR_APPROVAL_MIGRATION_SECRETS_DIR": str(self.directory),
             "IDENTIVYR_APPROVAL_AUTHORITY_PORT": str(self.pages), "IDENTIVYR_APPROVAL_PUBLIC_ORIGIN": self.origin,
-            "IDENTIVYR_ADMIN_OIDC_ISSUER_URI": self.provider.issuer, "IDENTIVYR_APPROVAL_CHANNEL_ENABLED": "true",
+            "IDENTIVYR_ADMIN_OIDC_ISSUER_URI": self.provider.issuer, "IDENTIVYR_IDENTITY_PROVIDER_PLAIN_HTTP": "" if self.provider.ca else "loopback", "IDENTIVYR_APPROVAL_CHANNEL_ENABLED": "true",
             "IDENTIVYR_APPROVAL_CHANNEL_PORT": str(self.channel), "IDENTIVYR_APPROVAL_CHANNEL_KEYSTORE": str(key),
-            "IDENTIVYR_APPROVAL_CHANNEL_TRUSTSTORE": str(trust), "SPRING_APPLICATION_JSON": json.dumps({"identivyr": {"authority": own}})} | self.extra
+            "IDENTIVYR_APPROVAL_CHANNEL_TRUSTSTORE": str(trust), "SPRING_APPLICATION_JSON": json.dumps(
+                {"identivyr": {"authority": own, **({"requests": {"limits": self.limits}} if self.limits else {})}})} | self.extra
 
     def command(self, *arguments: str) -> int:
         with open(self.directory / "commands.log", "ab") as log:
@@ -768,19 +786,200 @@ class Cases:
             self.p.start()
 
     def A30(self):
-        """Nobody has signed in, and every request is refused or sent to sign in."""
-        problems = sessions.left_behind(self.p.process.pid, self.p.pages, (urlsplit(self.p.origin).netloc, "another.localhost"), (
-            "/approval", "/approval/", f"/approval/operations/{uuid.uuid4()}", f"/approval/operations/{uuid.uuid4()}/approve", "/approval/halt", "/approval/resume",
-            "/approval/sign-out", "/approval/sign-in/authority", "/approval/callback", "/approval/callback?state=x&code=y", "/approval/style.css", "/approval/no-such", SERVICE))
+        """Nobody has signed in, and every request is refused or sent to sign in. The limits on requests are raised: they would
+        hide what is behind them, and whoever has many addresses gets past them."""
+        self.p.limits = LIFTED
+        self.p.kill()
+        self.p.start()
+        try:
+            problems = sessions.left_behind(self.p.process.pid, self.p.pages, (urlsplit(self.p.origin).netloc, "another.localhost"), (
+                "/approval", "/approval/", f"/approval/operations/{uuid.uuid4()}", f"/approval/operations/{uuid.uuid4()}/approve", "/approval/halt", "/approval/resume",
+                "/approval/sign-out", "/approval/sign-in/authority", "/approval/callback", "/approval/callback?state=x&code=y", "/approval/style.css", "/approval/no-such",
+                LEDGER, VERIFY, SERVICE))
+        finally:
+            self.p.limits = {}
+            self.p.kill()
+            self.p.start()
         # The pages still work for people: a new sign-in, and two decisions sent from their forms.
         for subject in (hostile.REQUESTER, hostile.APPROVER):
             self.p.person(subject).sign_in()
         self.approved()
         return problems
 
+    def _told_apart(self, visitor: Person, approver: Person) -> list[str]:
+        """A refused decision, and a stop by the approver: who reads what of them."""
+        problems, refused = [], self.pending()
+        problems += self.refused(refused, visitor)
+        for step in ("halt", "resume"):
+            approver.browser.open(f"/approval/{step}", approver.browser.open("/approval").form(f"/{step}"))
+        texts = {who: person.browser.open(LEDGER) for who, person in (("approver", approver), ("visitor", visitor))}
+        if any(page.status != 200 or "All grants halted" not in page.body or f"/approval/operations/{refused}" not in page.body for page in texts.values()):
+            return [*problems, f"the records are not shown: {[page.status for page in texts.values()]}"]
+        stop = r"<td>All grants halted.*?</tr>"
+        for what, there in (("a refused decision", lambda body: "Decision refused" in body), ("what a record holds, or its hash", lambda body: "SHA-256" in body or "<details" in body),
+                            ("who stopped the grants", lambda body: hostile.APPROVER in re.search(stop, body, re.S)[0])):
+            if not there(texts["approver"].body):
+                problems.append(f"{what} is not shown to who approves")
+            if there(texts["visitor"].body):
+                problems.append(f"{what} is shown to a person who does not approve")
+        return problems
+
+    def _rewritten(self, approver: Person) -> list[str]:
+        """By whoever controls the database, who can also write what a browser would take as markup."""
+        def verdict(query: str = "") -> str:
+            page = approver.browser.open(VERIFY + query)
+            return next((v for v in ("The chain is not intact", "The chain is intact") if page.status == 200 and v in page.body), f"{page.status}")
+
+        number, digest = self.p.sql("SELECT last_sequence || ' ' || encode(last_hash, 'hex') FROM approval.ledger_head").split()
+        position, problems = f"?sequence={number}&hash={digest}", []
+        if (said := [verdict(), verdict(position), verdict(f"?sequence={number}&hash={'0' * 64}")]) != ["The chain is intact"] * 2 + ["The chain is not intact"]:
+            problems.append(f"before anything is touched: {said}")
+        self.p.sql("CREATE TABLE approval.gate_event AS TABLE approval.ledger_event; CREATE TABLE approval.gate_head AS TABLE approval.ledger_head")
+        markup, last = "<script>alert(3)</script>", f"sequence = {number}"
+        try:
+            self.p.sql(f"""{UNGUARDED}UPDATE approval.ledger_event SET payload = '{{"x":"{markup}"}}' WHERE {last}""")
+            if verdict() != "The chain is not intact":
+                problems.append("a rewritten record is not seen")
+            page = approver.browser.open(LEDGER)
+            if page.status != 200 or "<script" in page.body or "&lt;script" not in page.body:
+                problems.append(f"what a record holds became markup, or is not shown: {page.status}")
+            self.p.sql(f"{UNGUARDED}DELETE FROM approval.ledger_event WHERE {last}")
+            page = approver.browser.open(LEDGER)
+            if verdict() != "The chain is not intact" or page.status != 503 and "Records are missing here" not in page.body:
+                problems.append(f"a missing end is not seen: {page.status}")
+            # The recorded end too: only a position kept elsewhere shows it.
+            self.p.sql(f"{UNGUARDED}UPDATE approval.ledger_head SET (last_sequence, last_hash) = (SELECT sequence, hash FROM approval.ledger_event ORDER BY sequence DESC LIMIT 1)")
+            if (said := [verdict(), verdict(position)]) != ["The chain is intact", "The chain is not intact"]:
+                problems.append(f"an end cut with care: {said[0]} by itself, {said[1]} against the position")
+        finally:
+            self.p.sql(f"""BEGIN; {UNGUARDED}DELETE FROM approval.ledger_event; INSERT INTO approval.ledger_event SELECT * FROM approval.gate_event;
+                           UPDATE approval.ledger_head h SET last_sequence = k.last_sequence, last_hash = k.last_hash FROM approval.gate_head k; COMMIT;
+                           DROP TABLE approval.gate_event, approval.gate_head""")
+        return problems + ([] if verdict(position) == "The chain is intact" else ["NOT RUN: the ledger was not put back"])
+
+    def A31(self):
+        visitor, approver, problems = self.p.person(VISITOR), self.p.person(hostile.APPROVER), []
+        accounts, kept = self.p.provider.accounts, dict(self.p.provider.accounts[VISITOR])
+        accounts[VISITOR]["roles"] = []
+        try:
+            nobody = self.fresh(VISITOR)
+        finally:
+            accounts[VISITOR].update(kept)
+        for path in (LEDGER, VERIFY):
+            for who, page in (("nobody", visitor.browser.request(self.p.origin + path, cookies=False)), ("a person without a role", nobody.browser.request(self.p.origin + path)),
+                              ("the page under another host name", approver.browser.request(self.p.origin + path, host="attacker.example"))):
+                if page.status == 200 or "Submitted by the core" in page.body or "The chain is" in page.body:
+                    problems.append(f"{path} answers {who}: {page.status}")
+            if "frame-ancestors 'none'" not in (approver.browser.request(self.p.origin + path).headers.get("Content-Security-Policy") or ""):
+                problems.append(f"{path} may be framed")
+        problems += self._told_apart(visitor, approver)
+        count = "SELECT count(*) FROM approval.ledger_event"
+        before = self.p.sql(count)
+        for query in ("?before=0", "?before=-1", "?before=1%20OR%201=1", "?before=99999999999999999999", "?before=1&before=2"):
+            if (page := visitor.browser.request(self.p.origin + LEDGER + query)).status != 400:
+                problems.append(f"{LEDGER}{query}: {page.status}")
+        for query in ("?sequence=1", f"?hash={'0' * 64}", "?sequence=1&hash='", f"?sequence=x&hash={'0' * 64}"):
+            if (page := visitor.browser.request(self.p.origin + VERIFY + query)).status != 400:
+                problems.append(f"{VERIFY}{query}: {page.status}")
+        problems += self._rewritten(approver)
+        if self.p.sql(count) != before:
+            problems.append("reading changed the records")
+        # Many verifications at once do not keep the authority from its work. They are asked by a person who decides nothing here:
+        # past the limit on one person's requests the others are refused, and only that person's.
+        cookies = dict(visitor.browser.jar)
+
+        def verify(_) -> int:
+            reader = Browser(self.p.origin)
+            reader.jar = {k: dict(v) for k, v in cookies.items()}
+            return reader.request(self.p.origin + VERIFY).status
+        with ThreadPoolExecutor(20) as pool:
+            asked = pool.map(verify, range(200))
+            started = time.monotonic()
+            granted = self.p.grant(self.approved())
+            took, answers = time.monotonic() - started, set(asked)
+        problems += self.expect(granted, 201) + ([] if answers <= {200, 429, 503} and 200 in answers else [f"200 verifications at once: {answers}"])
+        return problems + ([] if took < 15 else [f"an approval and its grant took {took:.0f} s meanwhile"])
+
+    def A32(self):
+        """First somebody without a sign-in asks without end, then the approver's own requests are used up."""
+        problems, host = [], urlsplit(self.p.origin).netloc
+        waiting, doomed, kept = self.pending(), self.approved(), self.approved()
+        written = lambda: self.p.sql("SELECT last_sequence FROM approval.ledger_head")  # noqa: E731
+        before = written()
+        slow = f"POST /approval/halt HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 100\r\n\r\nx"
+        with Flood(self.p.pages, [("/approval", {"Host": host}), (LEDGER, {"Host": host, "Cookie": sessions.INVENTED}), ("/no-such", {"Host": host})], slow) as many:
+            time.sleep(2)
+            if written() != before:
+                problems.append("requests from nobody are written in the ledger")
+            started, approver = time.monotonic(), self.fresh(hostile.APPROVER)
+            page = approver.decide(waiting, "approve")
+            if (state := self.p.state(waiting)) != "APPROVED":
+                problems.append(f"meanwhile nobody can sign in and approve: {page.status}, {state}")
+            problems += self.expect(self.p.grant(waiting), 201)
+            if (took := time.monotonic() - started) > 15:
+                problems.append(f"a sign-in, an approval and its grant took {took:.0f} s meanwhile")
+        problems += many.problems()
+        # The forms are of before: a page is a request like the others.
+        halt, revoke = approver.browser.open("/approval").form("/halt"), approver.browser.open(f"/approval/operations/{doomed}").form("/revoke")
+        if halt is None or revoke is None:
+            return [*problems, "NOT RUN: no form to halt or to revoke"]
+        cookie = "; ".join(f"{k}={v}" for k, v in approver.browser.jar[host].items())
+        try:
+            with Flood(self.p.pages, [("/approval", {"Host": host, "Cookie": cookie})]) as own:
+                time.sleep(2)
+                started = time.monotonic()
+                revoked = approver.browser.request(f"{self.p.origin}/approval/operations/{doomed}/revoke", revoke).status
+                halted = approver.browser.request(f"{self.p.origin}/approval/halt", halt).status
+                took = time.monotonic() - started
+                if self.p.state(doomed) != "REVOKED":
+                    problems.append(f"whoever has used up their requests cannot revoke: {revoked}")
+                if (answer := self.p.grant(kept))[1].get("error") != "halted":
+                    problems.append(f"whoever has used up their requests cannot halt: {halted}, and the grant answers {answer[0]}")
+                if took > 15:
+                    problems.append(f"revoking and halting took {took:.0f} s")
+            problems += own.problems()
+        finally:
+            time.sleep(2)       # until the approver may ask again
+            approver.browser.open("/approval/resume", approver.browser.open("/approval").form("/resume"))
+        return problems + self.expect(self.p.grant(kept), 201)
+
+    def A33(self):
+        """The pages have no TLS of their own, so they are for this computer only; and what says who a person is comes over TLS,
+        unless the settings choose otherwise for this computer."""
+        extra, log, problems = self.p.extra, self.p.directory / "authority.log", []
+        local = "must be an address of this computer only"        # the product's own words, so that it ends for this and nothing else
+        # Without the name of a computer: that would depend on where this runs.
+        wrong = [({"IDENTIVYR_BIND_ADDRESS": address}, local) for address in ("0.0.0.0", "::", "192.0.2.1", " ")]
+        wrong += [({"MANAGEMENT_SERVER_PORT": str(free_port())}, local)]
+        wrong += [({"IDENTIVYR_IDENTITY_PROVIDER_PLAIN_HTTP": value}, said) for value, said in (("", "uses plain http. Use https"), ("yes", "identity-provider.plain-http can only be"))]
+        wrong += [({"IDENTIVYR_ADMIN_OIDC_ISSUER_URI": "http://keycloak.example.test/realms/gate"}, "web.issuer must use https")]
+        self.p.kill()
+        try:
+            for environment, word in wrong:
+                self.p.extra, written = extra | environment, log.stat().st_size
+                try:
+                    self.p.start()
+                except RuntimeError:
+                    if word not in log.read_bytes()[written:].decode(errors="replace"):
+                        problems.append(f"did not start with {environment}, and did not say why")
+                    continue
+                finally:
+                    if self.p.process.poll() is None:
+                        self.p.kill()
+                problems.append(f"started with {environment}")
+        finally:
+            self.p.extra = extra
+            self.p.start()
+        self.approved()
+        return problems
+
+
+# As many as the settings take: for what the limits would hide.
+MOST = {"per-minute": 60000, "at-once": 10000}
+LIFTED = {"stranger": MOST, "probe": MOST}
 
 # In an order that leaves the slow restarts last, and the search for secrets after everything else.
-ORDER = [f"A{n:02d}" for n in (*range(1, 24), 30, 27, 26, 28, 29, 24, 25)]
+ORDER = [f"A{n:02d}" for n in (*range(1, 24), 30, 31, 32, 27, 26, 28, 29, 33, 24, 25)]
 
 
 def clients(ca: pki.Authority, foreign: pki.Authority) -> dict[str, Path]:

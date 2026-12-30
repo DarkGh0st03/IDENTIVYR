@@ -189,7 +189,10 @@ public final class PostgresqlDifferential {
             case "rows" -> PostgresqlRows.samples(servers, Long.parseLong(args[2]), Integer.parseInt(args[3]), Integer.parseInt(args[4]), Path.of(args[5]));
             case "steps" -> PostgresqlSteps.samples(servers, Path.of(args[1]), Long.parseLong(args[2]), Integer.parseInt(args[3]), Integer.parseInt(args[4]),
                     Path.of(args[5]));
+            case "row-answers" -> PostgresqlRowAnswers.record(servers, Long.parseLong(args[2]), Integer.parseInt(args[3]), Path.of(args[4]));
             case "steps-by-hand" -> PostgresqlSteps.byHand(servers);
+            case "reach" -> PostgresqlLists.reach(servers, Path.of(args[1]), Long.parseLong(args[2]), Integer.parseInt(args[3]), Path.of(args[4]));
+            case "chains" -> PostgresqlLists.chains(servers, Long.parseLong(args[2]), Integer.parseInt(args[3]), Path.of(args[4]));
             case "samples" -> samples(servers, Path.of(args[1]), Long.parseLong(args[2]), Integer.parseInt(args[3]), Integer.parseInt(args[4]), Path.of(args[5]));
             default -> throw new IllegalArgumentException(args[0]);
         }
@@ -253,12 +256,16 @@ public final class PostgresqlDifferential {
     }
 
     static Observed discover(Server server, String source, List<String> databases, List<String> schemas) throws Exception {
+        return discover(server, source, databases, schemas, NOW);
+    }
+
+    static Observed discover(Server server, String source, List<String> databases, List<String> schemas, Instant now) throws Exception {
         List<ObjectObservation> objects = new ArrayList<>();
         List<RelationshipObservation> relationships = new ArrayList<>();
         PostgresqlConnector connector = new PostgresqlConnector(new ConnectorConfiguration(new ConnectorInstanceId("pg-diff"),
                 new SourceSystemKey(source), Map.of("databases", String.join(",", databases), "schemas", String.join(",", schemas))),
-                Clock.fixed(NOW, ZoneOffset.UTC), database -> server.open(database, DISCOVERY));
-        DiscoveryResult result = connector.discoverFull(new DiscoveryRequest(RunId.random(), NOW.plusSeconds(600)), new ObservationSink() {
+                Clock.fixed(now, ZoneOffset.UTC), database -> server.open(database, DISCOVERY));
+        DiscoveryResult result = connector.discoverFull(new DiscoveryRequest(RunId.random(), now.plusSeconds(600)), new ObservationSink() {
             @Override
             public void object(ObjectObservation o) {
                 objects.add(o);

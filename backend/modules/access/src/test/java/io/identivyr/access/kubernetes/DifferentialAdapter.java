@@ -3,6 +3,7 @@ package io.identivyr.access.kubernetes;
 import io.identivyr.access.AccessResult;
 import io.identivyr.access.AccessResult.Potential;
 import io.identivyr.access.Reason;
+import io.identivyr.access.Work;
 import io.identivyr.access.Witness.StepKind;
 import io.identivyr.access.kubernetes.GoldenCases.Answer;
 import io.identivyr.access.kubernetes.GoldenCases.Binding;
@@ -35,6 +36,7 @@ import java.util.stream.Stream;
  * has to find out. With {@code NONE} it answers with the same rules and no mistake: the harness must then find nothing,
  * otherwise what it finds with a mistake does not show that the mistake was seen. With {@code potential} the evaluator of M2-10
  * answers, for {@code k8s_potential_steps.py}: the outcome, the step, the account it leads to and the reasons.
+ * {@code reach} asks what an account reaches (FR-049), and {@code chains}, with {@code potential}, as whom it could act step by step (FR-048).
  */
 final class DifferentialAdapter {
 
@@ -63,6 +65,10 @@ final class DifferentialAdapter {
             String[] f = line.split("\t", -1);
             if (f[0].equals("ask")) {
                 out.println(adapter.ask(f));
+            } else if (f[0].equals("reach")) {
+                out.println(adapter.reach(f[1], one(f[2])));
+            } else if (f[0].equals("chains")) {
+                out.println(adapter.chains(f[1]));
             } else {
                 adapter.state(f);
             }
@@ -106,11 +112,7 @@ final class DifferentialAdapter {
             return a + "\t-\t-\t" + (a != Answer.UNKNOWN || q.url() != null ? "-"
                     : q.name() == null ? "request-name-not-given" : asked.nameNotKnownWhenAuthorized() ? "name-not-known-when-authorized" : "-");
         }
-        if (facts == null) {
-            RbacWorld world = new RbacWorld(new Rbac(List.copyOf(roles), List.copyOf(rules), List.copyOf(bindings)), namespaces.toArray(String[]::new));
-            accounts.forEach(a -> world.account(a[1], a[2]));
-            facts = (potential ? world.accounts(EntryResult.COMPLETE_ELIGIBLE, namespaces.toArray(String[]::new)) : world).facts();
-        }
+        load();
         if (potential) {
             AccessResult r = KubernetesPotentialPropertiesTest.ask(new KubernetesPotentialEvaluator(), facts, f[1], known ? Optional.of(groups) : Optional.empty(), asked);
             String step = r instanceof Potential p ? p.enabling().steps().stream().filter(s -> s.kind() == StepKind.IDENTITY_SWITCH)
@@ -120,6 +122,34 @@ final class DifferentialAdapter {
         AccessResult r = RbacWorld.ask(facts, f[1], known ? Optional.of(groups) : Optional.empty(), asked);
         return r.outcome() + "\t" + r.currency().map(Enum::name).orElse("-") + "\t" + r.definitive() + "\t"
                 + r.reasons().stream().map(Reason::code).distinct().collect(Collectors.joining(","));
+    }
+
+    /** {@code reach user namespace}, for {@code k8s_reach.py}: why it is not complete, rules without effect, then for each line the outcome and the five lists. */
+    private String reach(String user, String within) {
+        load();
+        KubernetesReach.Answer a = new KubernetesReach().of(user, within, facts, Work.unlimited());
+        return Stream.concat(Stream.of(a.why().stream().map(Reason::code).distinct().collect(Collectors.joining(",")), String.valueOf(a.withoutEffect().rules())), a.lines().stream().flatMap(l -> {
+            KubernetesReach.Written w = l.written();
+            return Stream.concat(Stream.of(l.confirmed() ? "CONFIRMED" : "UNKNOWN"),
+                    Stream.of(w.verbs(), w.apiGroups(), w.resources(), w.names(), w.urls()).map(JsonStrings::write));
+        })).collect(Collectors.joining("\t"));
+    }
+
+    /** {@code chains user}, for {@code k8s_step_chains.py}: why it is not complete, how many steps are not decided, then eight fields for each line. */
+    private String chains(String user) {
+        load();
+        KubernetesStepChains.Answer a = new KubernetesStepChains().of(user, facts, RbacWorld.CONTEXT, Work.unlimited());
+        return Stream.concat(Stream.of(a.why().stream().map(Reason::code).distinct().collect(Collectors.joining(",")), String.valueOf(a.undecided().size())),
+                a.lines().stream().flatMap(l -> Stream.of(String.valueOf(l.before()), l.by(), l.step(), l.as().name(), String.valueOf(l.length()), l.namespace(),
+                        l.account() == null ? "-" : l.account(), String.valueOf(l.observed())))).collect(Collectors.joining("\t"));
+    }
+
+    private void load() {
+        if (facts == null) {
+            RbacWorld world = new RbacWorld(new Rbac(List.copyOf(roles), List.copyOf(rules), List.copyOf(bindings)), namespaces.toArray(String[]::new));
+            accounts.forEach(a -> world.account(a[1], a[2]));
+            facts = (potential ? world.accounts(EntryResult.COMPLETE_ELIGIBLE, namespaces.toArray(String[]::new)) : world).facts();
+        }
     }
 
     private static String one(String field) {

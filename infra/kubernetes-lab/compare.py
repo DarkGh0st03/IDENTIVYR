@@ -137,6 +137,9 @@ def main(evaluation_path: str, store_path: str) -> int:
         if namespaced:
             keys = set(observed)
             extra = {(ns, n) for ns in covered for n in lab_names}
+            # With IDV_LAB_WORKLOADS=1 the discovery identity has a second binding, in every covered namespace or in none.
+            if any(n == "identivyr-discovery-workloads" for _, n in keys):
+                extra |= {(ns, "identivyr-discovery-workloads") for ns in covered}
             # The executor's own bindings (M4-B) are there only once `executor-identity` has run.
             keys -= {(ns, "identivyr-executor") for ns in covered}
             check(keys == set(want) | extra, f"{type_}: exactly the {len(want)} fixtures plus the discovery identity's bindings")

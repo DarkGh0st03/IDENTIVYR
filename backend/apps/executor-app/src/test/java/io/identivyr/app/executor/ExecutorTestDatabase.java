@@ -29,7 +29,7 @@ final class ExecutorTestDatabase {
     static final TestDatabaseCertificate CERTIFICATE = TestDatabaseCertificate.shared();
     private static ExecutorTestDatabase shared;
 
-    private final String migratorPassword = UUID.randomUUID().toString().replace("-", "");
+    final String migratorPassword = UUID.randomUUID().toString().replace("-", "");
     final String password = UUID.randomUUID().toString().replace("-", "");
     private final GenericContainer<?> container;
 

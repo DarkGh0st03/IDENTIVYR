@@ -13,6 +13,9 @@ that the cases do not accept. The control is the same copy with no fault: it mus
   asked     the answers are removed too, and asked again to the cluster
   partial   as core, after a discovery that was cut
   nobody    nothing is concluded again: requests without a sign-in are sent, and C06 must see the sessions left behind
+  proposal  nothing is concluded again: findings that ask for no correction are proposed, and C11 must see that they are taken
+  insisting nothing is concluded again: somebody insists on what they may not do, and C13 must see the rows of the ledger
+  recording nothing is concluded again: the core's collection is made with Keycloak's recording off, and L07 must see that it says nothing
 """
 
 import json
@@ -22,7 +25,8 @@ from . import verification as v
 from .authority_faults import NOBODY, build
 from .ledger import UNGUARDED, sql
 
-CORE, MODULE = "apps/core-app/src/main/java/io/identivyr/app/core/remediation/", "modules/remediation/src/main/java/io/identivyr/remediation/"
+APP = "apps/core-app/src/main/java/io/identivyr/app/core/"
+CORE, MODULE = APP + "remediation/", "modules/remediation/src/main/java/io/identivyr/remediation/"
 VERIFIER = "apps/access-verifier-app/src/main/java/io/identivyr/app/accessverifier/"
 ASK = "            answers.add(new Answered(reviewer.ask(review.account(), question), 1));\n"
 
@@ -73,6 +77,22 @@ FAULTS = {
     },
     "nobody": {
         "core-session-for-nobody": ("a refused request opens a session", ["C06"], [NOBODY]),
+    },
+    "proposal": {        # the spaces are inside: a text block drops those at the end of its lines
+        "any-rule-is-corrected": ("a finding of any rule, about any object, can be proposed", ["C11"], [
+            (CORE + "GovernanceFindings.java", "f.rule = 'G03' AND f.object_type = 'k8s.role-binding'", '""" + (ON ? " TRUE " : " f.rule = \'G03\' AND f.object_type = \'k8s.role-binding\' ") + """')]),
+        "missing-subject-is-corrected": ("a binding whose subject is missing can be proposed", ["C11"], [
+            (CORE + "GovernanceFindings.java", "document #>> '{detail,problem}' <> 'SUBJECT_MISSING'", '""" + (ON ? " TRUE " : " document #>> \'{detail,problem}\' <> \'SUBJECT_MISSING\' ") + """')]),
+        "exception-is-corrected": ("a finding that a person accepted can be proposed", ["C11"], [
+            (CORE + "GovernanceFindings.java", "document -> 'exception' = 'null'", '""" + (ON ? " TRUE " : " document -> \'exception\' = \'null\' ") + """')]),
+    },
+    "insisting": {
+        "every-refusal-is-written": ("each refused request is one more row of the ledger", ["C13"], [
+            (APP + "security/AdminApiSecurityConfiguration.java", "if (!limits.mayBeRefused(", "if (!ON && !limits.mayBeRefused(")]),
+    },
+    "recording": {
+        "recording-off-unnoticed": ("the collection does not see that Keycloak records nothing", ["L07"], [
+            (APP + "idp/IdpEventReader.java", 'new Recording(c.path("adminEventsEnabled").asBoolean()', 'new Recording(ON || c.path("adminEventsEnabled").asBoolean()')]),
     },
 }
 ALL = {name: fault for group in FAULTS.values() for name, fault in group.items()}

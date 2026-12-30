@@ -38,7 +38,7 @@ public record CoverageBoundary(SourceSystemKey source, List<PartitionScope> part
     public static final int MAX_PARTITIONS = 64;
 
     /** Most partition-and-type entries in one boundary, and so in one completion's coverage. */
-    public static final int MAX_ENTRIES = 512;
+    public static final int MAX_ENTRIES = 640;
 
     /** The types a run covers in one partition. */
     public record PartitionScope(Partition partition, List<ObservedType> types) {

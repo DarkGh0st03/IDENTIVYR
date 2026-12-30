@@ -83,6 +83,20 @@ class ExecutorCrashIT {
         hold.release();
     }
 
+    @Test
+    @DisplayName("Told to stop (SIGTERM) with a deletion under way: gone at once, with no event and nothing else to say")
+    void toldToStop() throws Exception {
+        var hold = lab.cluster.holdAt("DELETE", true);
+        Process process = lab.start();
+        hold.await();
+        process.destroy();
+        assertThat(process.waitFor(20, TimeUnit.SECONDS)).isTrue();
+        assertThat(Files.readString(lab.directory.resolve("process.log"))).contains("APPLYING").doesNotContain("io.identivyr.command");
+        hold.release();
+        recover();
+        assertThat(lab.history(operation)).containsExactly("CLAIMED APPLYING UNKNOWN FOUND_ABSENT");
+    }
+
     @ParameterizedTest(name = "killed while recording {0}")
     @CsvSource({"CLAIMED,0,1", "APPLYING,0,1", "APPLIED,1,1"})
     @DisplayName("Killed while the ledger is being written: before the commit, the step did not happen")

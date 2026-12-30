@@ -3,7 +3,7 @@
  * A value the console does not know can arrive in any of these unions: it is shown as it is.
  */
 
-export type Rule = 'G01' | 'G02' | 'G03' | 'G04' | 'G05';
+export type Rule = 'G01' | 'G02' | 'G03' | 'G04' | 'G05' | 'G06' | 'G07' | 'G08' | 'G09' | 'G10';
 export type Severity = 'HIGH' | 'MEDIUM' | 'LOW';
 export type FindingState = 'OPEN' | 'CLOSED';
 export type Change = 'OPENED' | 'UNCHANGED' | 'CHANGED' | 'NOT_VERIFIABLE' | 'CLOSED_COMPLIANT' | 'CLOSED_ABSENT';
@@ -52,11 +52,14 @@ export interface Finding {
   change: Change;
   reopened: boolean;
   object: ObjectRef;
-  /** The group, for G04 only. */
+  /** The group for G04 and for a membership of G09, also of somebody who is not in it; the declared pair for G07. */
   related: ObjectRef | null;
   kind: string;
   problem: string | null;
-  /** For G03 only: no name of an account is stored (ADR-043). */
+  /**
+   * For G03 and G08 only: no name of an account of a directory is stored (ADR-043). The namespace of a ClusterRoleBinding is empty.
+   * Of G08 the name is what was granted and to whom, and the namespace is null.
+   */
   namespace: string | null;
   name: string | null;
   openedAt: string;
@@ -116,8 +119,15 @@ export interface NoValidOwner {
   problem: string;
   declaredOwner: ObjectRef | null;
 }
+/** G02, of a login role that the declarations give to a person. Nothing proves that it is theirs. */
+export interface PersonalRoleWithoutPerson {
+  kind: 'personal-role-without-person';
+  problem: string;
+  declaredPerson: ObjectRef;
+}
 export interface BindingDivergence {
-  kind: 'binding-divergence';
+  /** The second is a ClusterRoleBinding: same fields, and an empty namespace. No correction is ever offered for it (FR-094). */
+  kind: 'binding-divergence' | 'cluster-binding-divergence';
   problem: string;
   observed: {
     source: string;
@@ -132,11 +142,103 @@ export interface BindingDivergence {
   /** null: nobody approved it. */
   approved: { roleRef: RoleRef; subjects: BindingSubject[] } | null;
 }
+/** The object of the finding is the approval: the source has no binding to name (FR-094). */
+export interface ApprovedBindingMissing {
+  kind: 'approved-binding-missing';
+  problem: string;
+  /** What should be there. The namespace is empty for a ClusterRoleBinding. */
+  expected: { type: string; namespace: string; name: string };
+  approved: { roleRef: RoleRef; subjects: BindingSubject[] };
+}
 export interface MemberNotAdmitted {
   kind: 'member-not-admitted';
   group: ObjectRef;
   outcome: string;
   answerDigest: string;
+}
+/** G04, for a group whose members are listed in full. The object of the finding is the approval. */
+export interface ApprovedMemberMissing {
+  kind: 'approved-member-missing';
+  problem: string;
+  group: ObjectRef;
+  member: ObjectRef;
+  answerDigest: string;
+}
+/** What a membership of a PostgreSQL role lets the member do with the role. */
+export interface RoleOptions {
+  admin: boolean;
+  inherit: boolean;
+  set: boolean;
+}
+/** Privileges on a PostgreSQL object, and those of them that the grantee may give to others. */
+export interface DatabasePrivileges {
+  privileges: string[];
+  grantable: string[];
+}
+/** G08. In a divergence the object of the finding is a row of the server, and in a missing one the approval. */
+export interface DatabaseMembership {
+  kind: 'database-membership-divergence' | 'approved-database-membership-missing';
+  problem: string;
+  name: string;
+  role: string;
+  member: string;
+  observed: RoleOptions;
+  /** null: nobody approved it. Never null for an approval. */
+  approved: RoleOptions | null;
+}
+export interface DatabaseGrant {
+  kind: 'database-grant-divergence' | 'approved-database-grant-missing';
+  problem: string;
+  name: string;
+  /** Empty where it does not apply: a database is in no other, and a schema in no schema. */
+  on: { kind: string; database: string; schema: string; name: string };
+  /** The role is null if it is given to everybody. */
+  grantee: { public: boolean; role: string | null };
+  observed: DatabasePrivileges;
+  approved: DatabasePrivileges | null;
+}
+/** G06. It asks who answers for an account, not who holds it. */
+export interface AccountWithoutPerson {
+  kind: 'account-without-person';
+  problem: string;
+  /** Only with OWNER_TERMINATED. No other problem names anybody. */
+  declaredOwner: ObjectRef | null;
+}
+/** G07. The object of the finding is the person. */
+export interface IncompatibleMembership {
+  kind: 'incompatible-membership';
+  /** The identifier of the pair in the declarations. */
+  policy: string;
+  /** Always two, one for each group. */
+  memberships: { group: ObjectRef; account: ObjectRef; outcome: string; answerDigest: string }[];
+}
+/** G09. The object of the finding is the account in the directory, or the person in midPoint if they have none. */
+export interface EntrustedMembership {
+  kind: 'entrusted-membership';
+  problem: string;
+  group: ObjectRef;
+  /** The role of midPoint whose decisions the members of the group follow. */
+  role: ObjectRef;
+  account: ObjectRef | null;
+  /** null: midPoint does not say whose the account is. */
+  person: ObjectRef | null;
+  answerDigest: string | null;
+}
+/** G09. The account is the object of the finding, and midPoint keeps one of its own for it. */
+export interface EntrustedAccount {
+  kind: 'entrusted-account';
+  problem: string;
+  midpointAccount: ObjectRef;
+  person: ObjectRef;
+}
+/** G10. The object of the finding is the account. It has no date: whoever keeps the history would keep it for ever. */
+export interface CredentialOutOfPolicy {
+  kind: 'credential-out-of-policy';
+  axis: string;
+  state: string;
+  maxAgeDays: number | null;
+  expiryRequired: boolean;
+  warnBeforeDays: number | null;
 }
 export interface ControlNotEvaluable {
   kind: 'control-not-evaluable';
@@ -144,7 +246,8 @@ export interface ControlNotEvaluable {
   coverageProblems: Reason[];
   objects: Record<string, number>;
 }
-export type FindingDetail = LeaverAccount | NoValidOwner | BindingDivergence | MemberNotAdmitted | ControlNotEvaluable;
+export type FindingDetail = LeaverAccount | NoValidOwner | PersonalRoleWithoutPerson | BindingDivergence | ApprovedBindingMissing | MemberNotAdmitted | ApprovedMemberMissing | AccountWithoutPerson
+  | IncompatibleMembership | DatabaseMembership | DatabaseGrant | EntrustedMembership | EntrustedAccount | CredentialOutOfPolicy | ControlNotEvaluable;
 
 export interface ShownFinding extends Moment {
   detail: FindingDetail;
@@ -197,8 +300,11 @@ export interface ControlResult {
 export interface NotEvaluableObject {
   rule: Rule;
   object: ObjectRef;
+  /** The group for G04; for G07 the declared pair, or the group if nobody observed the member. */
   related: ObjectRef | null;
   reasons: Reason[];
+  /** Of G08, G09 and G10, and from 2: it stands for so many objects of that source with the same type and reasons, and names the first. */
+  count?: number;
 }
 
 export interface EvaluationDocument {

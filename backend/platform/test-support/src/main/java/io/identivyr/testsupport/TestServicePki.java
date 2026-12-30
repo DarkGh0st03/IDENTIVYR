@@ -37,10 +37,10 @@ public final class TestServicePki {
     private final Store truststore;
     private int serial;
 
-    private TestServicePki(Path directory) throws IOException {
+    private TestServicePki(Path directory, Validity authority) throws IOException {
         this.directory = directory;
-        this.trustedCa = ca("service-ca");
-        this.untrustedCa = ca("untrusted-ca");
+        this.trustedCa = ca("service-ca", authority);
+        this.untrustedCa = ca("untrusted-ca", Validity.VALID);
         Path caPem = directory.resolve("service-ca.pem");
         keytool("-exportcert", "-rfc", "-alias", "ca", "-keystore", trustedCa.path().toString(), "-storepass",
                 trustedCa.passwordText(), "-file", caPem.toString());
@@ -51,8 +51,13 @@ public final class TestServicePki {
 
     /** Creates the two CAs and the trust store (holding the service CA only) in {@code directory}. */
     public static TestServicePki create(Path directory) throws IOException {
+        return create(directory, Validity.VALID);
+    }
+
+    /** The same, with a service CA that is no longer valid, or not yet. */
+    public static TestServicePki create(Path directory, Validity authority) throws IOException {
         Files.createDirectories(directory);
-        return new TestServicePki(directory);
+        return new TestServicePki(directory, authority);
     }
 
     /** Trust store holding only the service CA. */
@@ -74,7 +79,12 @@ public final class TestServicePki {
      * @param trusted issued by the service CA, or by the untrusted CA of the same name
      */
     public Store issue(String identity, Usage usage, Validity validity, boolean trusted) throws IOException {
-        return issue("leaf-" + (++serial), identity, usage, validity, trusted);
+        return issue("leaf-" + (++serial), identity, usage, validity, trusted, List.of("localhost"), List.of("127.0.0.1"));
+    }
+
+    /** A valid server certificate from the service CA for one host name, and for no address. */
+    public Store issueForHost(String host) throws IOException {
+        return issue("leaf-" + (++serial), null, Usage.SERVER, Validity.VALID, true, List.of(host), List.of());
     }
 
     /**
@@ -85,7 +95,7 @@ public final class TestServicePki {
         if (!commonName.matches("[a-z][a-z0-9_-]{0,62}")) {
             throw new IllegalArgumentException("common name must be a simple lower-case name");
         }
-        return issue(commonName, null, usage, Validity.VALID, true);
+        return issue(commonName, null, usage, Validity.VALID, true, List.of("localhost"), List.of("127.0.0.1"));
     }
 
     /** The service CA certificate, PEM. */
@@ -93,7 +103,8 @@ public final class TestServicePki {
         return directory.resolve("service-ca.pem");
     }
 
-    private Store issue(String name, String identity, Usage usage, Validity validity, boolean trusted) throws IOException {
+    private Store issue(String name, String identity, Usage usage, Validity validity, boolean trusted, List<String> hosts,
+            List<String> addresses) throws IOException {
         Store ca = trusted ? trustedCa : untrustedCa;
         Store leaf = new Store(directory.resolve(name + ".p12"), password());
         Path csr = directory.resolve(name + ".csr");
@@ -118,8 +129,8 @@ public final class TestServicePki {
             names.add("uri:" + identity);
         }
         if (usage == Usage.SERVER) {
-            names.add("dns:localhost");
-            names.add("ip:127.0.0.1");
+            hosts.forEach(host -> names.add("dns:" + host));
+            addresses.forEach(address -> names.add("ip:" + address));
         }
         if (!names.isEmpty()) {
             gencert.addAll(List.of("-ext", "san=" + String.join(",", names)));
@@ -134,10 +145,11 @@ public final class TestServicePki {
         return leaf;
     }
 
-    private Store ca(String name) throws IOException {
+    private Store ca(String name, Validity validity) throws IOException {
         Store store = new Store(directory.resolve(name + ".p12"), password());
         keytool("-genkeypair", "-alias", "ca", "-keyalg", "EC", "-groupname", "secp256r1", "-dname",
-                "CN=IDENTIVYR test service CA,O=IDENTIVYR test", "-validity", "60", "-startdate", "-2d",
+                "CN=IDENTIVYR test service CA,O=IDENTIVYR test", "-validity", validity == Validity.EXPIRED ? "10" : "60",
+                "-startdate", validity == Validity.EXPIRED ? "-40d" : validity == Validity.NOT_YET_VALID ? "+10d" : "-2d",
                 "-ext", "bc:c=ca:true,pathlen:0", "-ext", "ku:c=keyCertSign,cRLSign",
                 "-keystore", store.path().toString(), "-storetype", "PKCS12", "-storepass", store.passwordText());
         return store;

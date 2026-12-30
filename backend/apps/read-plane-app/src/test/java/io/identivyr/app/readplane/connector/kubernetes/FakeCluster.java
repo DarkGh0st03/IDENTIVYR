@@ -27,6 +27,8 @@ final class FakeCluster implements KubernetesTransport {
     final Map<String, Integer> status = new HashMap<>();
     /** Exception for a path (without query). */
     final Map<String, IOException> failures = new HashMap<>();
+    /** What happens when a path (without query) is read, before the answer. */
+    final Map<String, Runnable> onRead = new HashMap<>();
     /** How many continued requests answer 410 Gone (each restarts the list). */
     final AtomicInteger expireContinues = new AtomicInteger();
     /** Pages after the first carry another resource version. */
@@ -46,6 +48,7 @@ final class FakeCluster implements KubernetesTransport {
         int q = pathAndQuery.indexOf('?');
         String path = q < 0 ? pathAndQuery : pathAndQuery.substring(0, q);
         Map<String, String> query = query(q < 0 ? "" : pathAndQuery.substring(q + 1));
+        onRead.getOrDefault(path, () -> { }).run();
         if (failures.containsKey(path)) {
             throw failures.get(path);
         }
@@ -89,6 +92,8 @@ final class FakeCluster implements KubernetesTransport {
 
     private static boolean isList(String path) {
         return path.endsWith("/serviceaccounts") || path.endsWith("/roles") || path.endsWith("/rolebindings")
+                || path.matches("/(api|apis/apps|apis/batch)/v1/namespaces/[^/]+/"
+                        + "(pods|replicasets|jobs|deployments|statefulsets|daemonsets|cronjobs)")
                 || path.endsWith("/clusterroles") || path.endsWith("/clusterrolebindings");
     }
 

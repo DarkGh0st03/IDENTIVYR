@@ -71,12 +71,16 @@ infra/admin-plane/admin-plane.sh lifecycle   # the full lab lifecycle with disco
 
 `reset` and `teardown` print their scope first: the project's containers, networks and named volumes, and the dataset directory. They never use `prune` or global filters.
 
-**Upgrading a lab created by M1.5 or later.** Follow [this procedure](../hardening.md#10-upgrade-from-m15), tried from M1.5: the platform's data are kept, and it says how to go back. `reset` is not needed.
+**Upgrading a lab whose Keycloak answers over HTTP** (v1.0 and everything before the encrypted channels). `up` alone is not enough: follow [this procedure](../channels.md#5-upgrade).
+
+**Upgrading a lab created by v1.0.** Follow [this procedure](../hardening.md#12-upgrade-from-v10): copy first, because without a copy there is no way back.
+
+**Upgrading a lab created by M1.5 or later, before v1.0.** Follow [this procedure](../hardening.md#10-upgrade-from-m15), tried from M1.5: the platform's data are kept, and it says how to go back. `reset` is not needed.
 
 **Upgrading a lab created by M0.2.** Its admin PostgreSQL volume still contains the retired `identivyr` database, so `verify` reports it. Run `bootstrap` (it creates the three new secrets and keeps the others), then `reset` once. `reset` deletes the lab's data: the Keycloak realm is re-imported, so the initial administrator's first login and TOTP enrolment must be repeated. `.secrets/identivyr_core_db_password` is no longer used and can be deleted.
 
 - The first `up` pulls Keycloak and builds the PostgreSQL image from its pinned base ([built images](../security/container-image-findings.md#8-built-images)), which needs access to the Go module proxy and to the Alpine package mirror. Before the build existed, the two images took about 1.2 GB on disk as reported by Docker Desktop (Keycloak 750 MB, PostgreSQL 433 MB), and the first `up` took about 3.5 minutes on the reference host including the pull. Later starts take about 1–2 minutes, because Keycloak rebuilds its server configuration at each start.
-- Secrets are never printed. The initial administrator is `idv-admin`. Its **temporary** password is the content of `infra/admin-plane/.secrets/initial_admin_password`. The second person, who approves, is `idv-approver`, with `initial_approver_password`.
+- Secrets are never printed. The initial administrator is `idv-admin`. Its **temporary** password is the content of `infra/admin-plane/.secrets/initial_admin_password`. The second person, who approves, is `idv-approver`, with `initial_approver_password`. The third, who reads and verifies the audit record, is `idv-auditor`, with `initial_auditor_password`. What each may do: [administrative roles](../administrative-roles.md).
 - To rotate all secrets, stop the plane, delete `infra/admin-plane/.secrets/`, run `bootstrap`, then `reset`.
 
 ### The approval authority
@@ -94,7 +98,7 @@ Open `http://approval.localhost:8083/approval`. The two people are `idv-admin` (
 
 ### Startup, failure and recovery of the platform database
 
-- **Order.** `up` starts `platform-db` with the other services and waits for its health check (`pg_isready`). On first start, the init script creates the roles, the database and the schema, and rewrites `pg_hba.conf`. The roles are `identivyr_owner`, `identivyr_migrator` and `identivyr_app`; the access rules are in ADR-035. `migrate` must then run once, and again after each new migration. The core never migrates. At startup it validates the schema and refuses to start if the schema is missing, behind or modified (Flyway validation error in the log).
+- **Order.** `up` starts `platform-db` with the other services and waits for its health check (`pg_isready`). On first start, the init script creates the roles, the database and the schema, and rewrites `pg_hba.conf`. The roles are `identivyr_owner`, `identivyr_migrator` and `identivyr_app`; the access rules are in ADR-035. `migrate` must then run once, and again after each new migration. The core never migrates. At startup it validates the schema and refuses to start if the schema is missing, behind, modified or of a later version (Flyway validation error in the log). The authority and the executor do the same with their databases. Commands such as `governance-evaluate` do not check, and a program already running is not stopped by a migration: stop it first. To go back to an earlier version of the programs, restore the [copy](../hardening.md#2-restore) made before the upgrade.
 - **The database becomes unavailable while the core runs** (stopped, paused, network loss):
   - readiness (`/actuator/health/readiness`) turns 503 within about 5 s, and liveness stays 200;
   - admin API calls return 503 with no body, because an operation that cannot be audited is not performed;
@@ -105,27 +109,31 @@ Open `http://approval.localhost:8083/approval`. The two people are `idv-admin` (
 
 ### Keycloak endpoints
 
+Keycloak answers over HTTPS only, with a certificate of the lab's own authority. Add that authority to the browser once, instead of passing the warning: [how](../channels.md#4-the-browser).
+
 | Purpose | URL |
 | --- | --- |
-| Issuer | `http://localhost:8180/realms/identivyr-admin` |
-| Discovery | `http://localhost:8180/realms/identivyr-admin/.well-known/openid-configuration` |
-| Account console (password and TOTP device management) | `http://localhost:8180/realms/identivyr-admin/account` |
+| Issuer | `https://localhost:8180/realms/identivyr-admin` |
+| Discovery | `https://localhost:8180/realms/identivyr-admin/.well-known/openid-configuration` |
+| Account console (password and TOTP device management) | `https://localhost:8180/realms/identivyr-admin/account` |
 
-There is no master-realm administrator. Realm changes are made in `infra/admin-plane/keycloak/import/identivyr-admin-realm.json` and applied with `reset`. ADR-033 describes the break-glass procedure.
+There is no master-realm administrator. Realm changes are made in `infra/admin-plane/keycloak/import/identivyr-admin-realm.json` and applied with `reset`. To add or change the roles of a realm that is kept, use [`admin-plane.sh roles`](../administrative-roles.md#2-separate-roles-in-an-installation-that-exists). ADR-033 describes the break-glass procedure for the rest.
 
 ## 3. Core configuration
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `IDENTIVYR_ADMIN_OIDC_ISSUER_URI` | `http://localhost:8180/realms/identivyr-admin` | Exact expected `iss`. Must use HTTPS unless the host is a loopback name. |
+| `IDENTIVYR_ADMIN_OIDC_ISSUER_URI` | `https://localhost:8180/realms/identivyr-admin` | Exact expected `iss`. HTTPS only. |
 | `IDENTIVYR_ADMIN_OIDC_JWK_SET_URI` | issuer + `/protocol/openid-connect/certs` | Signing keys. Same transport rule. |
-| `IDENTIVYR_CORE_SECRETS_DIR` | `/run/secrets/identivyr-core` | Directory with the files `identivyr_app_db_password` (Spring config tree) and `database_certificate.pem`, the only certificate accepted from the database. Lab: `infra/admin-plane/.secrets/core-runtime`. |
+| `IDENTIVYR_IDENTITY_PROVIDER_CA_FILE` | `identity_provider_ca.pem` in the secrets directory | The only certificate authority accepted from Keycloak, one certificate ([guide](../channels.md#3-keycloak)) |
+| `IDENTIVYR_CORE_SECRETS_DIR` | `/run/secrets/identivyr-core` | Directory with the files `identivyr_app_db_password` (Spring config tree) and `database_certificate.pem`, the only certificate accepted from the database, and `identity_provider_ca.pem`. Lab: `infra/admin-plane/.secrets/core-runtime`. |
+| `IDENTIVYR_VIEWED_OBJECT_KEYS_FILE` | `/run/secrets/identivyr-viewed-objects/viewed_object_keys` | The keys with which the ledger names a viewed account ([guide](../who-looked-at-an-account.md)). The core does not start without them. Lab: `infra/admin-plane/.secrets/core-viewed-objects/viewed_object_keys`. |
 | `IDENTIVYR_PLATFORM_DB_HOST`, `IDENTIVYR_PLATFORM_DB_PORT` | `127.0.0.1`, `15432` | Platform database. User `identivyr_app`, database `identivyr`. |
 | `IDENTIVYR_CORE_PORT` | `8080` | HTTP port of the core |
 
 The `migrate` command (`java -jar core-app-*-exec.jar migrate`) reads `IDENTIVYR_PLATFORM_DB_URL` (optional; default `jdbc:postgresql://127.0.0.1:15432/identivyr`) and `IDENTIVYR_MIGRATION_SECRETS_DIR` (the files `identivyr_migrator_db_password` and `database_certificate.pem`). `admin-plane.sh migrate` sets both.
 
-`java -jar core-app-*-exec.jar verify-ledger` checks the whole chain of the core's ledger without starting the core, with the settings of the table. Exit status: 0 verified, 1 not verified, 2 not read.
+`java -jar core-app-*-exec.jar verify-ledger` checks the whole chain of the core's ledger without starting the core, with the settings of the table. Exit status: 0 verified, 1 not verified, 2 not read. With the positions that the authority keeps it also compares them, and `idp-events-collect` copies into the ledger the changes made in Keycloak: [periodic checks](../administrative-roles.md#3-check-it-periodically).
 
 Audience (`identivyr-core-api`), authorized client (`identivyr-admin-web`), required `acr` (`mfa`), clock skew (30 s) and JWKS timeout (5 s) are fixed in `application.yml`.
 
@@ -142,12 +150,13 @@ Restart the core to drop its cached keys at once (for example, after removing a 
 2. Start the core (in Git Bash on Windows, pass a Windows path, for example `$(cygpath -w infra/admin-plane/.secrets/core-runtime)`):
    ```bash
    IDENTIVYR_CORE_SECRETS_DIR=infra/admin-plane/.secrets/core-runtime \
+   IDENTIVYR_VIEWED_OBJECT_KEYS_FILE=infra/admin-plane/.secrets/core-viewed-objects/viewed_object_keys \
      java -jar backend/apps/core-app/target/core-app-0.1.0-SNAPSHOT-exec.jar
    ```
 3. Start the console: `cd frontend && npm ci && npm start`, then open `http://localhost:4200/`. The dev server proxies `/api` to the core on `127.0.0.1:8080`.
 4. Choose **Sign in**. Keycloak shows its login page; the request carries `code_challenge_method=S256` and `acr_values=mfa`. Sign in as `idv-admin` with the temporary password.
 5. Keycloak requires TOTP enrolment. Scan the QR code with an authenticator app (FreeOTP, Google Authenticator, Microsoft Authenticator), or choose "Unable to scan?" to show the key. Enter the code. Keycloak then requires a new password: at least 14 characters, and not the temporary one (the history policy refuses it). No authorization code is issued until both actions are complete.
-6. The console opens on the overview, which has no identities until a source has been discovered. Its **Session** page shows the session **as returned by the core API**: user `idv-admin`, role `platform-admin`, authentication level `mfa`, and the token expiry.
+6. The console opens on the overview, which has no identities until a source has been discovered. Its **Session** page shows the session **as returned by the core API**: user `idv-admin`, role `platform-operator`, authentication level `mfa`, and the token expiry.
 7. **Sign out**, then **Sign in** again: Keycloak asks for the password and then the one-time code.
 
 To check the API directly, without a token:
@@ -162,7 +171,7 @@ To return the lab to its initial state: `infra/admin-plane/admin-plane.sh reset`
 
 ### Evidence ledger (M0.3)
 
-Every successful admin API call is recorded before the response: the console's session view writes `admin.session.read`. To read the ledger and verify it, call the two read endpoints with the administrator's access token. Take it from the `Authorization` header of the console's `/api/v1/admin/session` request in the browser's developer tools. The token is valid for 5 minutes; do not paste it anywhere else.
+Every successful admin API call is recorded before the response: the console's session view writes `admin.session.read`. To read the ledger and verify it, call the two read endpoints with the access token of `idv-auditor`: `idv-admin` gets a 403. Take it from the `Authorization` header of the console's `/api/v1/admin/session` request in the browser's developer tools. The token is valid for 5 minutes; do not paste it anywhere else.
 
 ```bash
 TOKEN=...   # the access token, without "Bearer "

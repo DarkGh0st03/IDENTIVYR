@@ -201,11 +201,16 @@ final class ProjectionLab {
     // --- Runs ------------------------------------------------------------------------------------
 
     Run run(String source) {
+        return run(source, RunId.random());
+    }
+
+    /** With an identifier of the test's choice: where the run stands among the others in an index. */
+    Run run(String source, RunId id) {
         Instance i = instances.get(source);
         if (i == null) {
             throw new IllegalStateException("configure " + source + " first");
         }
-        return new Run(source, i);
+        return new Run(source, i, id);
     }
 
     private static ObservedType observedType(String type, boolean relationship) {
@@ -217,7 +222,7 @@ final class ProjectionLab {
 
     final class Run {
 
-        final RunId id = RunId.random();
+        final RunId id;
         final String source;
         String instance;
         String type;
@@ -231,7 +236,8 @@ final class ProjectionLab {
         final Map<String, CoverageStatus> statuses = new LinkedHashMap<>();
         final Map<String, ConsistencyClass> consistency = new LinkedHashMap<>();
 
-        Run(String source, Instance config) {
+        Run(String source, Instance config, RunId id) {
+            this.id = id;
             this.source = source;
             this.instance = config.id();
             this.type = config.connectorType();

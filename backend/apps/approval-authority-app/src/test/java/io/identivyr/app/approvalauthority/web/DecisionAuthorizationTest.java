@@ -2,17 +2,21 @@ package io.identivyr.app.approvalauthority.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
+import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 
 import com.sun.net.httpserver.HttpServer;
 import io.identivyr.app.approvalauthority.operation.Person;
 import io.identivyr.app.approvalauthority.operation.Refusal;
 import io.identivyr.app.approvalauthority.operation.Refusal.Reason;
 import io.identivyr.app.approvalauthority.web.DecisionAuthorization.Role;
+import io.identivyr.platform.security.IdentityProviderChannel;
+import io.identivyr.testsupport.TestServicePki;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -24,6 +28,10 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.security.oauth2.core.OAuth2AccessToken;
 import org.springframework.security.oauth2.core.OAuth2AccessToken.TokenType;
 import org.springframework.security.oauth2.core.oidc.OidcIdToken;
@@ -32,6 +40,7 @@ import org.springframework.security.oauth2.core.oidc.user.DefaultOidcUser;
 import org.springframework.security.oauth2.core.oidc.user.OidcUser;
 
 /** Each condition of a decision alone, without the sign-in that normally excludes most of them. */
+@ExtendWith(OutputCaptureExtension.class)
 class DecisionAuthorizationTest {
 
     private static final Instant NOW = Instant.parse("2026-12-23T12:00:00Z");
@@ -81,9 +90,13 @@ class DecisionAuthorizationTest {
             exchange.close();
         });
         server.start();
-        String origin = "http://127.0.0.1:" + server.getAddress().getPort();
-        authorization = new DecisionAuthorization(new WebProperties(URI.create("http://approval.localhost:1"), URI.create(origin), CLIENT, "secret",
-                "mfa", null, null, null, Duration.ofSeconds(2)), clock);
+        authorization = authorization("http", new IdentityProviderChannel(null, "loopback"));
+    }
+
+    private DecisionAuthorization authorization(String scheme, IdentityProviderChannel channel) {
+        URI issuer = URI.create(scheme + "://127.0.0.1:" + server.getAddress().getPort());
+        return new DecisionAuthorization(new WebProperties(URI.create("http://approval.localhost:1"), issuer, CLIENT, "secret",
+                "mfa", null, null, null, Duration.ofSeconds(2)), channel, clock);
     }
 
     @AfterEach
@@ -147,6 +160,17 @@ class DecisionAuthorizationTest {
         }
         server.stop(0);
         refused(Reason.UNVERIFIABLE, user(NOW, "mfa"), token(NOW.plusSeconds(200)));
+    }
+
+    @Test
+    void theIdentityProviderIsReachedWithTlsOnly(@TempDir Path folder, CapturedOutput output) throws Exception {
+        assertThatIllegalArgumentException().isThrownBy(() -> authorization("http", new IdentityProviderChannel(null, null)))
+                .withMessageContaining("identivyr.authority.web.issuer uses plain http");
+
+        authorization = authorization("https", new IdentityProviderChannel(TestServicePki.create(folder).caCertificate().toString(), null));
+        refused(Reason.UNVERIFIABLE, user(NOW, "mfa"), token(NOW.plusSeconds(200)));
+        assertThat(asked.get()).as("the token was not sent").isNull();
+        assertThat(output.getAll()).contains("The identity provider is not trusted: it does not speak TLS as required");
     }
 
     @Test

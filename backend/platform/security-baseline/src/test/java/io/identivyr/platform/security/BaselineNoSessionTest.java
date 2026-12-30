@@ -19,7 +19,8 @@ import org.springframework.context.annotation.Import;
  * behind, and in particular must not make the server open a session: a stateless chain that denies all keeps no CSRF
  * token, so there is nothing for a session to hold.
  */
-@SpringBootTest(classes = BaselineNoSessionTest.App.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest(classes = BaselineNoSessionTest.App.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        properties = "server.address=127.0.0.1")
 class BaselineNoSessionTest {
 
     @SpringBootConfiguration

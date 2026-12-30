@@ -1,0 +1,90 @@
+# 2026-12-25T21:18:15Z privileged-report vs a real kube-apiserver (authorizers Node,RBAC), every report row, both directions
+# Eight cluster ServiceAccounts (one per criterion) via ClusterRoleBindings, plus two namespaced RoleBindings in 'app' (secret read; bind on clusterroles). Discovered by the real KubernetesConnector as the discovery identity (namespaces=app); read by KubernetesPrivileges. Forward: every report row checked by kubectl auth can-i. Reverse: subjects enumerated from the CLUSTER (all ClusterRoleBinding/RoleBinding subjects + app service accounts), so a forgotten subject would be caught; RoleBinding subjects in namespaces the connector does not read are listed apart.
+RBAC applied.
+report rows: 24
+rows 24, missing 0, objects 630, relationships 560
+# privileged-report vs kubectl auth can-i (Kubernetes v1.37.0), every report row, both directions
+## forward: each report row confirmed by can-i
+  24 report rows checked, all confirmed by can-i
+## reverse (subjects from the cluster): can-i grants nothing the report omits
+# cluster scope (62 subjects from ClusterRoleBindings + app service accounts)
+  OK   Group          null/system:authenticated  scope=cluster        []
+  OK   Group          null/system:masters        scope=cluster        [k8s-wildcard ]
+  OK   Group          null/system:monitoring     scope=cluster        []
+  OK   Group          null/system:serviceaccounts scope=cluster        []
+  OK   Group          null/system:unauthenticated scope=cluster        []
+  OK   ServiceAccount app/admin-sa               scope=cluster        [k8s-wildcard ]
+  OK   ServiceAccount app/binder-sa              scope=cluster        [k8s-bind ]
+  OK   ServiceAccount app/default                scope=cluster        []
+  OK   ServiceAccount app/discovery              scope=cluster        []
+  OK   ServiceAccount app/escalator-sa           scope=cluster        [k8s-escalate ]
+  OK   ServiceAccount app/impersonator-sa        scope=cluster        [k8s-impersonate ]
+  OK   ServiceAccount app/nobody-sa              scope=cluster        []
+  OK   ServiceAccount app/ns-bind-sa             scope=cluster        []
+  OK   ServiceAccount app/ns-secret-sa           scope=cluster        []
+  OK   ServiceAccount app/podder-sa              scope=cluster        [k8s-pod-create ]
+  OK   ServiceAccount app/secret-sa              scope=cluster        [k8s-secret-read ]
+  OK   ServiceAccount app/tokener-sa             scope=cluster        [k8s-token-create ]
+  OK   ServiceAccount kube-system/attachdetach-controller scope=cluster        []
+  OK   ServiceAccount kube-system/certificate-controller scope=cluster        []
+  OK   ServiceAccount kube-system/clusterrole-aggregation-controller scope=cluster        [k8s-escalate ]
+  OK   ServiceAccount kube-system/cronjob-controller scope=cluster        []
+  OK   ServiceAccount kube-system/daemon-set-controller scope=cluster        [k8s-pod-create ]
+  OK   ServiceAccount kube-system/deployment-controller scope=cluster        []
+  OK   ServiceAccount kube-system/device-taint-eviction-controller scope=cluster        []
+  OK   ServiceAccount kube-system/disruption-controller scope=cluster        []
+  OK   ServiceAccount kube-system/endpoint-controller scope=cluster        []
+  OK   ServiceAccount kube-system/endpointslice-controller scope=cluster        []
+  OK   ServiceAccount kube-system/endpointslicemirroring-controller scope=cluster        []
+  OK   ServiceAccount kube-system/ephemeral-volume-controller scope=cluster        []
+  OK   ServiceAccount kube-system/expand-controller scope=cluster        []
+  OK   ServiceAccount kube-system/generic-garbage-collector scope=cluster        [k8s-secret-read ]
+  OK   ServiceAccount kube-system/horizontal-pod-autoscaler scope=cluster        []
+  OK   ServiceAccount kube-system/job-controller scope=cluster        [k8s-pod-create ]
+  OK   ServiceAccount kube-system/kube-apiserver-serving-clustertrustbundle-publisher scope=cluster        []
+  OK   ServiceAccount kube-system/kube-dns       scope=cluster        []
+  OK   ServiceAccount kube-system/legacy-service-account-token-cleaner scope=cluster        []
+  OK   ServiceAccount kube-system/namespace-controller scope=cluster        [k8s-secret-read ]
+  OK   ServiceAccount kube-system/node-controller scope=cluster        []
+  OK   ServiceAccount kube-system/persistent-volume-binder scope=cluster        [k8s-pod-create ]
+  OK   ServiceAccount kube-system/pod-garbage-collector scope=cluster        []
+  OK   ServiceAccount kube-system/podcertificaterequestcleaner scope=cluster        []
+  OK   ServiceAccount kube-system/pv-protection-controller scope=cluster        []
+  OK   ServiceAccount kube-system/pvc-protection-controller scope=cluster        []
+  OK   ServiceAccount kube-system/replicaset-controller scope=cluster        [k8s-pod-create ]
+  OK   ServiceAccount kube-system/replication-controller scope=cluster        [k8s-pod-create ]
+  OK   ServiceAccount kube-system/resource-claim-controller scope=cluster        []
+  OK   ServiceAccount kube-system/resourcequota-controller scope=cluster        [k8s-secret-read ]
+  OK   ServiceAccount kube-system/root-ca-cert-publisher scope=cluster        []
+  OK   ServiceAccount kube-system/route-controller scope=cluster        []
+  OK   ServiceAccount kube-system/selinux-warning-controller scope=cluster        []
+  OK   ServiceAccount kube-system/service-account-controller scope=cluster        []
+  OK   ServiceAccount kube-system/service-cidrs-controller scope=cluster        []
+  OK   ServiceAccount kube-system/service-controller scope=cluster        []
+  OK   ServiceAccount kube-system/statefulset-controller scope=cluster        [k8s-pod-create ]
+  OK   ServiceAccount kube-system/storage-version-migrator-controller scope=cluster        [k8s-secret-read ]
+  OK   ServiceAccount kube-system/ttl-after-finished-controller scope=cluster        []
+  OK   ServiceAccount kube-system/ttl-controller scope=cluster        []
+  OK   ServiceAccount kube-system/validatingadmissionpolicy-status-controller scope=cluster        []
+  OK   ServiceAccount kube-system/volumeattributesclass-protection-controller scope=cluster        []
+  OK   User           null/system:kube-controller-manager scope=cluster        [k8s-secret-read k8s-token-create ]
+  OK   User           null/system:kube-proxy     scope=cluster        []
+  OK   User           null/system:kube-scheduler scope=cluster        []
+# app namespace (2 subjects from RoleBindings in app)
+  OK   ServiceAccount app/ns-bind-sa             scope=namespace:app  [k8s-bind ]
+  OK   ServiceAccount app/ns-secret-sa           scope=namespace:app  [k8s-secret-read ]
+# excluded: RoleBinding subjects in namespaces the connector does not read (not compared)
+    kube-public	ServiceAccount	kube-system	bootstrap-signer
+    kube-system	ServiceAccount	kube-system	bootstrap-signer
+    kube-system	ServiceAccount	kube-system	cloud-provider
+    kube-system	ServiceAccount	kube-system	kube-controller-manager
+    kube-system	ServiceAccount	kube-system	kube-scheduler
+    kube-system	ServiceAccount	kube-system	leader-election-controller
+    kube-system	ServiceAccount	kube-system	token-cleaner
+    kube-system	User	null	system:kube-controller-manager
+    kube-system	User	null	system:kube-scheduler
+## namespaced RoleBindings grant in app, not in default
+  OK   ns-secret-sa get secrets  app=yes default=no  report row=k8s-secret-read(namespace:app)
+  OK   ns-bind-sa   bind clusterroles.rbac.authorization.k8s.io  app=yes default=no  report row=k8s-bind(namespace:app)
+
+RESULT: every Kubernetes report row agrees with kubectl auth can-i, both directions, cluster and namespaced.

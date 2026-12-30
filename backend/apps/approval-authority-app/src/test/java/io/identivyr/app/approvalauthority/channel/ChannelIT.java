@@ -9,6 +9,7 @@ import static io.identivyr.app.approvalauthority.support.Authority.checkpoint;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import io.identivyr.app.approvalauthority.AuthorityApiWitness;
 import io.identivyr.app.approvalauthority.operation.OperationService;
 import io.identivyr.app.approvalauthority.operation.OperationService.Checkpoint;
 import io.identivyr.app.approvalauthority.operation.OperationView.State;
@@ -20,6 +21,8 @@ import io.identivyr.approval.RoleBindingDeletion;
 import io.identivyr.testsupport.TestServicePki.Store;
 import io.identivyr.testsupport.TestServicePki.Usage;
 import io.identivyr.testsupport.TestServicePki.Validity;
+import io.identivyr.testsupport.api.ApiDescription;
+import io.identivyr.testsupport.api.ShowsApi;
 import java.io.IOException;
 import java.net.Socket;
 import java.net.URI;
@@ -53,9 +56,13 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /** The mutual-TLS port: who may ask what, the shape of requests and answers, and repetition. */
+@ShowsApi(value = {"PUT /service/v1/operations/{id}", "GET /service/v1/operations/{id}", "PUT /service/v1/checkpoints/{sequence}",
+        "GET /service/v1/work", "PUT /service/v1/operations/{id}/attempts/{grantId}",
+        "PUT /service/v1/operations/{id}/attempts/{grantId}/outcome"}, also = {"* /service/* 4*", "* /service/* 503"})
 class ChannelIT extends AuthorityRuntime {
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
+    private static final ApiDescription API = ApiDescription.read(AuthorityApiWitness.FILE);
     private static HttpClient core;
     private static HttpClient executor;
     private static HttpClient otherExecutor;
@@ -106,6 +113,10 @@ class ChannelIT extends AuthorityRuntime {
         assertThat(verified.grantId()).isEqualTo(grant);
         assertThat(json(send(executor, "GET", "/work", null)).get("operations").get(0).get("open").toString())
                 .isEqualTo("{\"grantId\":\"" + grant + "\",\"outcome\":null}");
+
+        JsonNode claimed = json(send(core, "GET", path(o), null)).get("attempts").get(0);
+        assertThat(claimed.get("outcome").isNull()).isTrue();
+        assertThat(claimed.get("reportedAt").isNull()).isTrue();
 
         String outcome = path(o) + "/attempts/" + grant + "/outcome";
         assertThat(send(executor, "PUT", outcome, "{\"outcome\":\"UNKNOWN\"}").statusCode()).isEqualTo(204);
@@ -268,6 +279,7 @@ class ChannelIT extends AuthorityRuntime {
         error(send(core, "PUT", "/operations/" + UUID.randomUUID(), good), 400, "invalid");
         error(send(core, "PUT", "/operations/" + o.operationId().toString().toUpperCase(java.util.Locale.ROOT), good), 400, "invalid");
         error(send(core, "GET", path(o), null), 404, "not_found");
+        error(send(core, "GET", "/operations/x", null), 400, "invalid");
         for (String sequence : new String[] {"0", "x", "01", "1".repeat(19), "9".repeat(18), "9007199254740992"}) {
             error(send(core, "PUT", "/checkpoints/" + sequence, "{\"hash\":\"" + "ab".repeat(32) + "\"}"), 400, "invalid");
         }
@@ -283,12 +295,29 @@ class ChannelIT extends AuthorityRuntime {
     }
 
     @Test
+    void aBodyIsTakenOnlyWithTheDescribedFields() throws Exception {
+        RoleBindingDeletion o = Authority.operation(CLOCK);
+        Checkpoint c = checkpoint();
+        String attempt = path(o) + "/attempts/" + UUID.randomUUID() + "/outcome";
+        for (Object[] r : new Object[][] {{core, "/operations/{id}", path(o), submission(o, c)},
+            {core, "/checkpoints/{sequence}", "/checkpoints/" + c.sequence(), hash(c)},
+            {executor, "/operations/{id}/attempts/{grantId}/outcome", attempt, "{\"outcome\":\"APPLIED\"}"}}) {
+            for (var variant : API.variants("PUT /service/v1" + r[1], (String) r[3]).entrySet()) {
+                assertThat(send((HttpClient) r[0], "PUT", (String) r[2], variant.getKey()).statusCode() != 400).as(r[2] + " " + variant.getKey())
+                        .isEqualTo(variant.getValue());
+            }
+        }
+    }
+
+    @Test
     void theCoresCheckpointsAreKept() throws Exception {
         Checkpoint one = checkpoint();
         Checkpoint two = checkpoint();
         assertThat(send(core, "PUT", "/checkpoints/" + two.sequence(), hash(two)).statusCode()).isEqualTo(204);
         assertThat(send(core, "PUT", "/checkpoints/" + two.sequence(), hash(two)).statusCode()).isEqualTo(204);
         error(send(core, "PUT", "/checkpoints/" + one.sequence(), hash(one)), 409, "checkpoint_rewound");
+        RoleBindingDeletion o = Authority.operation(CLOCK);
+        error(send(core, "PUT", path(o), submission(o, one)), 409, "checkpoint_rewound");
     }
 
     @Test
@@ -299,6 +328,28 @@ class ChannelIT extends AuthorityRuntime {
         operations.halt(person(APPROVER), true);
         error(send(executor, "PUT", path(o) + "/attempts/" + UUID.randomUUID(), null), 409, "halted");
         assertThat(send(executor, "GET", "/work", null).body()).isEqualTo("{\"operations\":[]}");
+    }
+
+    /** For every route: a certificate that is not configured, and a database that does not answer. */
+    @Test
+    void everyRouteRefusesInTheSameWay() throws Exception {
+        RoleBindingDeletion o = submitted();
+        Checkpoint c = checkpoint();
+        String attempt = path(o) + "/attempts/" + UUID.randomUUID();
+        String report = "{\"outcome\":\"APPLIED\"}";
+        error(send(executor, "PUT", attempt + "/outcome", report), 404, "not_found");
+        HttpClient unknown = client(PKI.issue("spiffe://identivyr.lab/read-plane/default", Usage.CLIENT), "TLSv1.3");
+        DATABASE.superuser("ALTER SCHEMA approval RENAME TO hidden");
+        try {
+            for (Object[] r : new Object[][] {{core, "PUT", path(o), submission(o, c)}, {core, "GET", path(o), null},
+                {core, "PUT", "/checkpoints/" + c.sequence(), hash(c)}, {executor, "GET", "/work", null}, {executor, "PUT", attempt, null},
+                {executor, "PUT", attempt + "/outcome", report}}) {
+                assertThat(send(unknown, (String) r[1], (String) r[2], (String) r[3]).statusCode()).as((String) r[2]).isEqualTo(401);
+                error(send((HttpClient) r[0], (String) r[1], (String) r[2], (String) r[3]), 503, "unavailable");
+            }
+        } finally {
+            DATABASE.superuser("ALTER SCHEMA hidden RENAME TO approval");
+        }
     }
 
     private RoleBindingDeletion submitted() throws Exception {

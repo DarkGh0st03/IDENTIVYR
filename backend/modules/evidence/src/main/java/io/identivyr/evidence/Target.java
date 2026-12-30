@@ -10,7 +10,7 @@ import java.util.regex.Pattern;
  */
 public record Target(String type, String id) {
 
-    private static final Pattern TYPE = Pattern.compile("[a-z][a-z0-9_]{0,63}");
+    static final Pattern TYPE = Pattern.compile("[a-z][a-z0-9_]{0,63}");
 
     public Target {
         Text.requireMatch(type, TYPE, "target type");

@@ -166,6 +166,8 @@ def proxy(certificate: Path, upstream: str, ca: str) -> FaultProxy:
     server, asked, lock = FaultProxy(certificate, upstream, Path(ca)), {}, threading.Lock()
 
     def hook(e):
+        with lock, open(WORK / "requests.log", "a") as log:        # what was asked, for gate.discovery: never a token or a body
+            log.write(f"{e.method} {e.path}\n")
         faults = json.loads((WORK / "faults.json").read_text())
         if e.path.endswith("/subjectaccessreviews"):
             user = json.loads(e.body)["spec"]["user"].rpartition(":")[2]
@@ -407,9 +409,31 @@ def nobody() -> None:
     sys.exit(bool(found))
 
 
+def roles() -> None:
+    """Who reads the ledger does nothing else, and who acts does not read it: each asks what the other may."""
+    accounts, found, origin = people.People(), [], os.environ["IDV_APPROVAL_ORIGIN"]
+    auditor, operator = accounts.console_token("idv-auditor"), accounts.console_token()
+    known = next(iter(operations().values()))
+    audit, proposed = ("/api/v1/admin/audit-events", "/api/v1/admin/ledger/verification"), len(mine(operator))
+    reads = ("/api/v1/admin/projection/sources", "/api/v1/admin/governance/findings", people_path(), people_path(known["operation"]))
+    for who, token, path, wanted in (*(("auditor", auditor, p, 200) for p in audit), *(("operator", operator, p, 403) for p in audit),
+                                     *(("auditor", auditor, p, 403) for p in reads), *(("operator", operator, p, 200) for p in reads)):
+        if (status := core(token, "GET", path)[0]) != wanted:
+            found.append(f"{who} GET {path}: {status}, not {wanted}")
+    status, _ = core(auditor, "POST", people_path(), {"finding": known["finding"]})
+    if status != 403 or len(mine(operator)) != proposed:
+        found.append(f"the auditor proposes: {status}")
+    browser = people.Browser(origin)
+    accounts.sign_in("idv-auditor", browser, f"{origin}/approval/sign-in/authority?to=/approval", origin)
+    if (status := browser.request(f"{origin}/approval").status) == 200:
+        found.append(f"the auditor is let in by the authority: {status}")
+    print(f"{'FAIL' if found else 'ok  '} C07 {EXPECTED['C07']['given']}; {EXPECTED['C07']['action']}" + (": " + "; ".join(found) if found else ""))
+    sys.exit(bool(found))
+
+
 if __name__ == "__main__":
     commands = {"scenario": (scenario, 1), "proxy": (serve, 0), "propose": (propose, 2), "approve": (approve, 1), "lie": (lie, 0),
-                "aftermath": (aftermath, 0), "check": (check, 1), "hostile": (hostile, 0), "nobody": (nobody, 0)}
+                "aftermath": (aftermath, 0), "check": (check, 1), "hostile": (hostile, 0), "nobody": (nobody, 0), "roles": (roles, 0)}
     if len(sys.argv) < 2 or sys.argv[1] not in commands or len(sys.argv) - 2 != commands[sys.argv[1]][1]:
         sys.exit(__doc__)
     commands[sys.argv[1]][0](*sys.argv[2:])

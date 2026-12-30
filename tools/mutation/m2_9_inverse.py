@@ -14,7 +14,7 @@ PE, PR, DP = A + 'postgresql/PostgresqlEvaluator.java', A + 'postgresql/Postgres
 KP = A + 'kubernetes/potential/KubernetesPotentialEvaluator.java'
 RE, RS = A + 'postgresql/Reach.java', A + 'postgresql/RowSecurityEvaluator.java'
 RL, RP = A + 'postgresql/RowLayer.java', A + 'postgresql/RowPrivilegesEvaluator.java'
-W, KE, AE = A + 'Work.java', A + 'kubernetes/KubernetesRbacEvaluator.java', A + 'directory/DirectoryMembershipEvaluator.java'
+W, KW, KE, AE = A + 'Work.java', A + 'kubernetes/RbacWalk.java', A + 'kubernetes/KubernetesRbacEvaluator.java', A + 'directory/DirectoryMembershipEvaluator.java'
 
 LOOP = '        for (Candidate c : candidates.values()) {\n'
 UNKNOWN = 'lines.getOrDefault(Outcome.UNKNOWN, List.of()),\n'
@@ -30,8 +30,8 @@ M = [(n, f, a, b, 'killed') for n, f, a, b in [
     ('ad-only-ends-of-memberships', DF, '                principals.add(new EntityRef(this.source, o.type(), o.nativeId()));\n', ''),
     ('ad-other-types-lost', DS, 'facts.principals().stream().map(', 'facts.principals().stream().filter(p -> DirectoryMembershipEvaluator.answersFor(p)).map('),
     ('k8s-accounts-lost', KS, CASE_K8S, ''),
-    ('k8s-accounts-of-unknown-state-lost', KF, '                        namedAccounts.add(account);\n                        if (Evidence.of(o).usable()) {\n',
-     '                        if (Evidence.of(o).usable()) {\n                            namedAccounts.add(account);\n'),
+    ('k8s-accounts-of-unknown-state-lost', KF, '                        namedAccounts.add(account);\n                        if (read.evidence(o).usable()) {\n',
+     '                        if (read.evidence(o).usable()) {\n                            namedAccounts.add(account);\n'),
     ('k8s-groups-lost', KS, 'facts.subjects().filter(s -> s.name() != null', 'facts.subjects().filter(s -> !"Group".equals(s.kind()) && s.name() != null'),
     ('k8s-named-accounts-lost', KS, 'facts.subjects().filter(s -> s.name() != null', 'facts.subjects().filter(s -> !"ServiceAccount".equals(s.kind()) && s.name() != null'),
     ('k8s-users-lost', KS, 'facts.subjects().filter(s -> s.name() != null', 'facts.subjects().filter(s -> !"User".equals(s.kind()) && s.name() != null'),
@@ -41,8 +41,8 @@ M = [(n, f, a, b, 'killed') for n, f, a, b in [
     # An UNKNOWN left out, or not told from a denial.
     ('unknown-omitted', E, UNKNOWN, 'List.of(),\n'),
     ('potential-omitted', E, 'lines.getOrDefault(Outcome.POTENTIAL, List.of())', 'List.of()'),
-    ('denied-not-counted', E, 'lines.getOrDefault(Outcome.DENIED, List.of()).size()', '0'),
-    ('reasons-of-denials-lost', E, '            if (r.outcome() == Outcome.DENIED) {\n', '            if (r.outcome() == null) {\n'),
+    ('denied-not-counted', E, '                denied++;\n', ''),
+    ('reasons-of-denials-lost', E, 'deniedReasons.merge(code, 1, Integer::sum)', 'deniedReasons.size()'),
     ('reason-counted-twice', E, '.map(Reason::code).distinct()', '.map(Reason::code)'),
     ('not-evaluable-is-asked', E, '        return c.notEvaluable().isPresent()\n', '        return c.notEvaluable().isPresent() && facts == null\n'),
     # A missing notice.
@@ -64,7 +64,7 @@ M = [(n, f, a, b, 'killed') for n, f, a, b in [
     ('truncated', E, REFUSE, '                break;\n'),
     ('bound-off-by-one', E, 'if (candidates.size() > maxCandidates) {', 'if (candidates.size() >= maxCandidates) {'),
     ('bound-too-high', E, 'if (candidates.size() > maxCandidates) {', 'if (candidates.size() > maxCandidates + 1) {'),
-    ('default-bound', E, 'MAX_CANDIDATES = 1_000;', 'MAX_CANDIDATES = 1_001;'),
+    ('default-bound', E, 'MAX_CANDIDATES = 25_000;', 'MAX_CANDIDATES = 25_001;'),
     ('refused-candidate-skipped', E, '                notEvaluated.add(c.subject());\n                notEnumerable.add(Reason.of(WORK_LIMIT));\n                continue;\n            }\n',
      '                notEvaluated.add(c.subject());\n                notEnumerable.add(Reason.of(WORK_LIMIT));\n                continue;\n            } catch (EvaluationRefusedException e) {\n                continue;\n            }\n'),
     # Order, one line for a subject, and what a line says.
@@ -119,20 +119,20 @@ M = [(n, f, a, b, 'killed') for n, f, a, b in [
     ('answer-that-hides-whom-it-left-out', I, 'if (!notEvaluated.isEmpty() && notEnumerable.isEmpty()) {', 'if (false) {'),
     ('left-out-and-answered', I, '.map(Line::subject), notEvaluated.stream())', '.map(Line::subject), notEvaluated.stream().map(x -> new EntityRef(x.source(), x.type(), x.nativeId() + " ")))'),
     ('left-out-not-in-the-total', I, 'unknown.size() + denied + notEvaluated.size();', 'unknown.size() + denied;'),
-    ('k8s-steps-are-free', KE, '            work.step();\n            if (++steps', '            if (++steps'),
+    ('k8s-steps-are-free', KW, '        work.step();\n        if (++steps', '        if (++steps'),
     ('ad-steps-are-free', AE, '                    work.step();\n', ''),
     ('pg-steps-are-free', PE, '            work.step();\n', ''),
     ('k8s-derivation-is-free', KE, '                    work.steps(WITNESS);\n', ''),
     ('pg-grant-is-free', PE, '                work.steps(GRANT);\n', ''),
     # What takes time without being a step of its own.
     ('k8s-reason-is-free', KE, '            work.steps(REASON);\n', ''),
-    ('k8s-role-is-free', KE, '                work.step();\n', ''),
+    ('k8s-role-is-free', KW, '            work.step();\n', ''),
     ('k8s-long-rule-is-free', KE, '                work.steps(rule.size(request));\n', ''),
     ('k8s-rule-read-at-every-binding', KE, '                covered.put(rule, known);\n', ''),
     ('k8s-evaluation-is-free', KE, '            work.steps(EVALUATION);\n', ''),
     ('k8s-coverage-is-free', KE, '            work.steps(facts.entries().size() / 2); // The coverage is looked for among all entries of the source.\n', ''),
-    ('k8s-known-role-does-not-contradict', KE, 'usable > (role.item().usable() ? 1 : 0);', 'usable > 1;'),
-    ('k8s-role-contradicts-itself', KE, 'usable > (role.item().usable() ? 1 : 0);', 'usable > 0;'),
+    ('k8s-known-role-does-not-contradict', KW, 'usable > (role.item().usable() ? 1 : 0);', 'usable > 1;'),
+    ('k8s-role-contradicts-itself', KW, 'usable > (role.item().usable() ? 1 : 0);', 'usable > 0;'),
     ('pg-derivation-is-free', RE, '                work.steps(DERIVATION);\n', ''),
     ('pg-path-is-free', PE, '            work.steps(path.length);\n', ''),
     ('pg-every-path-is-written', PE, 'if (before > 0 || before == 0 && h.length() + own > best.witness().steps().size()) {', 'if (false) {'),

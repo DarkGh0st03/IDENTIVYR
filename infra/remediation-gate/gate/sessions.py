@@ -51,7 +51,8 @@ def left_behind(pid: int, port: int, hosts: tuple, paths: tuple) -> list[str]:
                 for path in (*ANYWHERE, *paths):
                     for number in range(ROUNDS):
                         asked += 1
-                        if (status := ask(port, method, path, host, form, number % 2 == 1)) >= 500:
+                        # 429 would come before everything that could open a session, and prove nothing: the limits are raised for this case.
+                        if (status := ask(port, method, path, host, form, number % 2 == 1)) >= 500 or status == 429:
                             problems.append(f"{method} {path}: {status}")
                             break
             if (more := alive(pid) - count) > 0:

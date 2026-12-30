@@ -9,6 +9,8 @@ import io.identivyr.app.core.projection.ProjectionLab.Run;
 import io.identivyr.observation.ConsistencyClass;
 import io.identivyr.observation.CoverageStatus;
 import io.identivyr.observation.Uncertainty;
+import io.identivyr.observation.projection.Projection.CoverageEntryState;
+import io.identivyr.observation.projection.Projection.Reason;
 import io.identivyr.observation.projection.Projection.RelationshipState;
 import java.time.Duration;
 import java.time.Instant;
@@ -606,6 +608,40 @@ class CurrentStateProjectionIT {
         assertThat(tied.publish()).isEqualTo("PUBLISHED");
         lab.advance(Duration.ofMinutes(5));
         verify("S49", lab, s, runs);
+    }
+
+    @Test
+    @DisplayName("A later FUZZY coverage is no proof of absence, and does not hide the earlier one that is")
+    void laterFuzzyCoverageIsNoProofOfAbsence() {
+        String s = ProjectionLab.key("k8s");
+        ProjectionLab lab = kubernetes(s, "alpha");
+        Runs runs = new Runs();
+        Run proof = publish(lab, runs, k8sRun(lab, s).object("namespace:alpha", ROLE, "uid-r1"));
+        Run fuzzy = publish(lab, runs, k8sRun(lab, s).consistency("namespace:alpha", ROLE, ConsistencyClass.FUZZY));
+        var entry = lab.entry(s, "namespace:alpha", ROLE);
+        assertThat(entry.latestCoverage().run().runId()).isEqualTo(fuzzy.id.value());
+        assertThat(entry.latestEligibleForAbsence()).as("the proof of absence").isNotNull();
+        assertThat(entry.latestEligibleForAbsence().run().runId()).isEqualTo(proof.id.value());
+    }
+
+    @Test
+    @DisplayName("Coverage of before V3 has no partition: two runs of one instant make none of it ambiguous")
+    void coverageWithoutPartitionIsNotAmbiguous() {
+        String s = ProjectionLab.key("hr");
+        ProjectionLab lab = hr(s);
+        List<Run> tied = List.of(lab.run(s).object("source", EMP, "e1"), lab.run(s).object("source", EMP, "e1"));
+        for (Run run : tied) { // received and closed at the same instant
+            assertThat(run.publish()).isEqualTo("PUBLISHED");
+        }
+        assertThat(ambiguous(lab, s)).as("with their partition they are ambiguous").isNotEmpty();
+        tied.forEach(run -> lab.makePreV3(run.id));
+        lab.advance(Duration.ofMinutes(5));
+        assertThat(lab.coverage(s)).as("the coverage without partition is there").anyMatch(e -> e.entry().legacy() && e.latestCoverage() != null);
+        assertThat(ambiguous(lab, s)).isEmpty();
+    }
+
+    private static List<CoverageEntryState> ambiguous(ProjectionLab lab, String source) {
+        return lab.coverage(source).stream().filter(e -> e.findings().stream().anyMatch(f -> f.reason() == Reason.RUN_ORDER_AMBIGUOUS)).toList();
     }
 
     /** The items with a history bound of 2 equal those with the whole history listed (1000): the bound only lists. */

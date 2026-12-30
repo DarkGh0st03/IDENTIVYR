@@ -14,6 +14,7 @@
  * reported. Rules state structures that depend on a type field (Results.Association in the core).
  */
 import type { AccessCurrency, AccessLayer, AccessOutcome, StepKind } from '../app/access/access.models';
+import type { Direction } from '../app/graph/graph.models';
 import type { Change, FindingState, Rule, Severity } from '../app/governance/governance.models';
 import type { Conclusion, ConditionStatus, RemediationState } from '../app/remediation/remediation.models';
 import type {
@@ -212,6 +213,31 @@ const projectionSource = obj({
   unsuccessfulSinceLatestPublished: arr(run), unsuccessfulSinceLatestPublishedCount: int,
   runHistoryTruncated: bool, limitations: arr(str), epoch: str,
 });
+/* The neighbours of an object (UIR-005). */
+const itemEvidence = obj({
+  positiveFreshness: nul(freshness), positiveEntryStatus: nul(str), positiveConsistency: nul(str), negativeObservationRun: nul(str), negativeFreshness: nul(freshness),
+});
+const covering = obj({ latestResult: str, latestPositiveRun: nul(str), freshness: nul(freshness), consistency: nul(str), laterThanItemEvidence: bool });
+const relationEnd = obj({ type: str, nativeId: str, resolved: bool, applicability: nul(applicability), partition: nul(str), lastRunId: nul(str) });
+const graphObject = { type: str, nativeId: str, observed: bool, applicability: nul(applicability), identityId: nul(str) };
+const direction = values<Direction>()(['out', 'in']);
+const relation = obj({
+  source: str, type: str, from: relationEnd, to: relationEnd, partition: str, applicability, findings: arr(finding), presence: str, snapshot: str,
+  latestObservation: obj({ runId: str, observationId: str, runReceivedAt: str, uncertainties: arr(str), claims: obj({ observedAt: nul(str) }) }),
+  firstRunId: str, claims: obj({ firstObservedAt: nul(str) }), evidence: itemEvidence, coverage: covering, identityConfidence: str,
+});
+export const NEIGHBOURS = obj({
+  context: projectionContext, source: str, epoch: str,
+  node: obj({ ...graphObject, partition: nul(str), findings: arr(finding), evidence: nul(itemEvidence), coverage: nul(covering), identityConfidence: nul(str) }),
+  counts: arr(obj({ direction, relationshipType: str, total: int, notObserved: int })),
+  matching: int, before: int, returned: int, remaining: int,
+  neighbours: arr(obj({ direction, neighbour: obj(graphObject), relationship: relation })),
+  reading: obj({
+    complete: bool, reasons: arr(str),
+    types: arr(obj({ relationshipType: str, complete: bool, partitions: int, reasons: arr(obj({ code: str, detail: nul(str), partitions: int, examples: arr(str) })) })),
+  }),
+  limitations: arr(str), next: nul(str),
+});
 export const SOURCES = obj({ context: projectionContext, sources: arr(projectionSource) });
 export const SOURCE_DETAIL = obj({
   context: projectionContext,
@@ -248,6 +274,12 @@ const domainWith = (actions: Schema, subjects: Record<string, Schema> = {}) =>
 export const ACCESS_CAPABILITIES = obj({
   format: oneOf('access-capabilities/1'), questionFormat: str, evaluationFormat: str, concurrentEvaluations: int,
   maxQuestionBytes: int, inverseQuestionFormat: opt(str), inverseEvaluationFormat: opt(str), maxInverseCandidates: opt(int), maxInverseWork: opt(int), maxWork: opt(int),
+  reach: opt(obj({
+    questionFormat: str, evaluationFormat: str, domains: arr(str), maxLines: int, maxValues: int, maxNotEvaluated: int,
+  })),
+  roleReach: opt(obj({ questionFormat: str, evaluationFormat: str, domains: arr(str), maxLines: int, maxValues: int })),
+  membershipReach: opt(obj({ questionFormat: str, evaluationFormat: str, domains: arr(str), maxLines: int, maxValues: int })),
+  steps: opt(obj({ questionFormat: str, evaluationFormat: str, domains: arr(str), maxLength: int, maxLines: int })),
   domains: arr({
     kind: 'tagged', tag: 'domain',
     by: {
@@ -256,6 +288,14 @@ export const ACCESS_CAPABILITIES = obj({
         obj({ 'pg.role': arr(str), 'pg.database': arr(str), 'pg.schema': arr(str), 'pg.relation': arr(str), 'pg.column': arr(str) }),
       ),
       'active-directory-membership': domainWith(obj({ 'ad.group': arr(oneOf('member')) }), { accountTypes: arr(str) }),
+      'postgresql-rows': obj({
+        domain: str, evaluationFormat: oneOf('row-access-evaluation/1'), layers: arr(accessLayer),
+        evaluators: arr(obj({ layer: accessLayer, evaluator: str, evaluatorVersion: str })), questions: arr(oneOf('forward')),
+        outcomes: arr(oneOf('CONFIRMED', 'DENIED', 'UNKNOWN')), subjects: obj({ kinds: arr(str), person: str }),
+        actions: obj({ 'pg.relation': arr(oneOf('READ_ROWS', 'INSERT_ROWS', 'UPDATE_ROWS', 'DELETE_ROWS')) }),
+        hypotheses: arr(oneOf('login')), hypothesisValues: obj({ login: arr(oneOf('admitted-with-password', 'admitted-without-password')) }),
+        assumptions: map(str), unmodelledPaths: arr(str), limits: arr(str), sources: arr(str),
+      }),
     },
   }),
 });
@@ -290,11 +330,17 @@ const DIRECTORY_QUESTION = obj({
   request: DIRECTORY_REQUEST,
   hypotheses: obj({}),
 });
+const ROWS_QUESTION = obj({
+  format: oneOf('access-question/1'), domain: oneOf('postgresql-rows'), source: str, subject: obj({ kind: oneOf('role'), nativeId: str }),
+  request: obj({ command: oneOf('READ_ROWS', 'INSERT_ROWS', 'UPDATE_ROWS', 'DELETE_ROWS'), type: oneOf('pg.relation'), nativeId: str }),
+  hypotheses: obj({ login: nul(oneOf('admitted-with-password', 'admitted-without-password')) }),
+});
 /** A question as the console sends it, and as the core gives it back. */
 export const ACCESS_QUESTION: Schema = {
   kind: 'tagged', tag: 'domain',
   by: {
     'kubernetes-rbac': KUBERNETES_QUESTION, 'postgresql-privileges': POSTGRESQL_QUESTION, 'active-directory-membership': DIRECTORY_QUESTION,
+    'postgresql-rows': ROWS_QUESTION,
   },
 };
 /** The same request, without a subject and without hypotheses. */
@@ -332,6 +378,144 @@ export const INVERSE_EVALUATION = obj({
   if (set.enumerable !== (set.reasons.length === 0) || set.enumerable !== (set.notice === null)) issues.push('subjectSet disagrees with itself');
   return issues;
 });
+export const REACH_QUESTION = obj({
+  format: oneOf('access-reach-question/1'), domain: oneOf('kubernetes-rbac'), source: str, subject: obj({ kind: oneOf('user'), name: str }), within: nul(str),
+});
+const rulePart = obj(
+  { reason: str, verbs: arr(str), resources: arr(obj({ apiGroup: str, resource: str })), names: arr(str), urls: arr(str) },
+  (p) => ((p['verbs'] as unknown[]).length === 0 ? ['a part without verbs'] : []),
+);
+const reachLine = obj(
+  {
+    outcome: oneOf('CONFIRMED', 'UNKNOWN'), currency: nul(accessCurrency), reasons: arr(coded), namespace: nul(str), binding: ref,
+    ways: arr(obj({ kind: oneOf('ServiceAccount', 'User', 'Group'), name: str, subject: ref, usable: bool })), role: ref, roleName: str, rule: ref,
+    verbs: arr(str), apiGroups: arr(str), resources: arr(str), names: arr(str), urls: arr(str),
+    notGranted: arr(rulePart), undecided: arr(rulePart), uncertain: arr(rulePart),
+  },
+  (l) => {
+    const confirmed = l['outcome'] === 'CONFIRMED';
+    return [
+      ...((l['currency'] !== null) === confirmed ? [] : ['currency and outcome disagree']),
+      ...(confirmed && !(l['ways'] as { usable: boolean }[]).some((w) => w.usable) ? ['confirmed by no way'] : []),
+      ...(!confirmed && (l['reasons'] as unknown[]).length === 0 ? ['unknown without a reason'] : []),
+    ];
+  },
+);
+/** The same constraints as the core's schemas/access-reach-evaluation-1.schema.json. */
+export const REACH_EVALUATION = obj(
+  {
+    format: oneOf('access-reach-evaluation/1'), question: REACH_QUESTION, layer: oneOf('L1'), subjectObserved: bool, complete: bool, why: arr(coded),
+    counts: obj({ CONFIRMED: int, UNKNOWN: int, WITHOUT_EFFECT: int, NOT_EVALUATED: int }), withoutEffectReasons: map(int),
+    notEvaluated: obj({ onlyCounted: bool, bindings: arr(ref), count: arr(obj({ namespace: nul(str), bindings: int })) }), lines: arr(reachLine),
+    provenance: obj({
+      evaluatedAt: str, configurationDigest: str, epochs: map(str), evaluator: str, evaluatorVersion: str, domain: map(str), assumptions: map(str),
+    }),
+    digests: obj({ question: str }), limits: arr(str),
+  },
+  (e) => {
+    const left = e['notEvaluated'] as { onlyCounted: boolean; bindings: unknown[]; count: unknown[] };
+    const missing = (e['why'] as unknown[]).length > 0;
+    return [
+      ...(e['complete'] === missing || (e['complete'] === true && left.count.length > 0) ? ['complete and why disagree'] : []),
+      ...((left.bindings.length > 0) === (left.count.length > 0 && !left.onlyCounted) ? [] : ['bindings and count disagree']),
+      ...((e['limits'] as unknown[]).length === 0 ? ['no limits'] : []),
+    ];
+  },
+);
+
+const roleSubject = obj({ kind: oneOf('role'), nativeId: str });
+const listProvenance = obj({
+  evaluatedAt: str, configurationDigest: str, epochs: map(str), evaluator: str, evaluatorVersion: str, domain: map(str), assumptions: map(str),
+});
+const listEnd = { provenance: listProvenance, digests: obj({ question: str }), limits: arr(str) };
+const listRules = (e: Record<string, unknown>): string[] => [
+  ...(e['complete'] === (e['why'] as unknown[]).length > 0 ? ['complete and why disagree'] : []),
+  ...((e['limits'] as unknown[]).length === 0 ? ['no limits'] : []),
+];
+/** CONFIRMED has a currency, and UNKNOWN has none. */
+const certain = (l: Record<string, unknown>) => ((l['outcome'] === 'CONFIRMED') === (l['currency'] !== null) ? [] : ['currency and outcome disagree']);
+const DATABASE_PRIVILEGES = ['CREATE', 'CONNECT', 'TEMPORARY', 'USAGE', 'SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER', 'MAINTAIN'];
+const objectType = oneOf('pg.database', 'pg.schema', 'pg.relation');
+
+/** The same constraints as the core's schemas/role-reach-evaluation-1.schema.json. */
+export const ROLE_REACH = obj(
+  {
+    format: oneOf('role-reach-evaluation/1'),
+    question: obj({ format: oneOf('access-reach-question/1'), domain: oneOf('postgresql-privileges'), source: str, subject: roleSubject, within: nul(str) }),
+    layer: oneOf('L1'), subjectObserved: bool, superuser: nul(bool), complete: bool, why: arr(coded),
+    everywhere: arr(obj({
+      rule: oneOf('superuser', 'pg-read-all-data', 'pg-write-all-data', 'pg-maintain'), outcome: oneOf('CONFIRMED', 'UNKNOWN'), privilege: nul(oneOf(...DATABASE_PRIVILEGES)),
+      type: objectType, doubt: nul(coded), through: arr(ref), objects: arr(obj({ partition: str, objects: int, contemporary: int, uncertain: int, otherwise: int })),
+    }, (e) => ((e['outcome'] === 'CONFIRMED') === (e['doubt'] === null) ? [] : ['outcome and doubt disagree']))),
+    partitions: arr(obj({
+      partition: str, type: objectType, objects: int, listed: int, unreadable: int, notEvaluated: int,
+      why: arr(obj({ reason: coded, privileges: arr(oneOf(...DATABASE_PRIVILEGES)) })),
+    })),
+    lines: arr(obj({
+      object: ref, column: nul(int), partition: str, kind: nul(str), ownedAs: nul(obj({ role: ref, doubt: nul(coded) })),
+      privileges: arr(obj({
+        privilege: oneOf(...DATABASE_PRIVILEGES), outcome: oneOf('CONFIRMED', 'UNKNOWN'), currency: nul(accessCurrency), reasons: arr(coded),
+        by: nul(oneOf('granted', 'granted-to-public', 'owner-has-the-default-privileges', 'public-has-the-default-privileges')), through: arr(ref), grant: nul(ref),
+      }, certain)),
+    })),
+    otherRoles: arr(obj({ role: nul(ref), superuser: nul(bool), doubt: nul(coded) })), ...listEnd,
+  },
+  listRules,
+);
+
+/** The same constraints as the core's schemas/membership-reach-evaluation-1.schema.json. */
+export const MEMBERSHIP_REACH = obj(
+  {
+    format: oneOf('membership-reach-evaluation/1'),
+    question: obj({
+      format: oneOf('access-reach-question/1'), domain: oneOf('active-directory-membership'), source: str,
+      subject: obj({ kind: oneOf('account'), type: oneOf('ad.user', 'ad.computer', 'ad.group'), nativeId: str }), within: nul(oneOf()),
+    }),
+    elsewhere: oneOf('not-observed'), layer: oneOf('L1'), subjectObserved: bool, complete: bool, why: arr(coded),
+    groups: obj({ known: int, undecided: int, onlyCounted: bool, undecidedGroups: arr(ref), causes: arr(obj({ reason: coded, groups: int })) }),
+    lines: arr(obj({
+      group: ref, how: oneOf('direct', 'primary-group', 'nested'), outcome: oneOf('CONFIRMED', 'UNKNOWN'), currency: nul(accessCurrency), reasons: arr(coded), through: arr(ref),
+    }, (l) => [...certain(l), ...((l['how'] === 'nested') === (l['through'] as unknown[]).length > 0 ? [] : ['how and through disagree'])])),
+    ...listEnd,
+  },
+  (e) => [...listRules(e), ...(e['complete'] === false ? [] : ['never complete'])],
+);
+
+const chainStep = {
+  outcome: oneOf('POTENTIAL'), before: nul(int), length: int, residualConditions: arr(coded),
+  path: arr(obj({ kind: stepKind, name: str, from: ref, to: ref, applicability: nul(accessCurrency), findings: arr(str), run: nul(str), observation: nul(str) })),
+};
+const chainRules = (l: Record<string, unknown>) => [
+  ...((l['before'] === null) === (l['length'] === 1) ? [] : ['before and length disagree']),
+  ...((l['path'] as unknown[]).length > 0 && (l['residualConditions'] as unknown[]).length > 0 ? [] : ['a step on nothing, or that needs nothing']),
+];
+const stepsHead = { format: oneOf('access-steps-evaluation/1'), layer: oneOf('L1'), subjectObserved: bool, complete: bool, why: arr(coded), maxLength: int, notSought: arr(str), ...listEnd };
+const doubted = { by: int, reasons: arr(coded) };
+
+/** The same constraints as the two parts of the core's schemas/access-steps-evaluation-1.schema.json. */
+export const ACCOUNT_STEPS = obj(
+  {
+    ...stepsHead,
+    question: obj({ format: oneOf('access-steps-question/1'), domain: oneOf('kubernetes-rbac'), source: str, subject: obj({ kind: oneOf('user'), name: str }) }),
+    lines: arr(obj({
+      ...chainStep, step: oneOf('create-pod-as', 'impersonate-service-account'), by: str, as: oneOf('TOKEN', 'IMPERSONATION'), namespace: str, account: nul(str),
+      observed: int, onlyNamed: int, gaps: arr(coded),
+    }, (l) => [...chainRules(l), ...((l['step'] === 'create-pod-as') === (l['as'] === 'TOKEN') ? [] : ['step and as disagree'])])),
+    undecided: arr(obj({ step: oneOf('create-pod-as', 'impersonate-service-account'), namespace: str, account: nul(str), ...doubted })),
+  },
+  listRules,
+);
+export const ROLE_STEPS = obj(
+  {
+    ...stepsHead,
+    question: obj({ format: oneOf('access-steps-question/1'), domain: oneOf('postgresql-privileges'), source: str, subject: roleSubject }),
+    superuser: nul(bool), canLogin: nul(bool), reachesSuperuser: bool, ofTheSession: arr(str),
+    lines: arr(obj({ ...chainStep, step: oneOf('set-role', 'admin-self-grant'), by: ref, role: ref, superuser: nul(bool) }, chainRules)),
+    undecided: arr(obj({ step: oneOf('set-role', 'admin-self-grant'), role: nul(ref), ...doubted })),
+  },
+  listRules,
+);
+
 export const ACCESS_EVALUATION = obj(
   {
     format: oneOf('access-evaluation/1'), question: ACCESS_QUESTION, layer: accessLayer,
@@ -382,10 +566,37 @@ export const ACCESS_EVALUATION = obj(
     return issues;
   },
 );
+
+/* An answer about rows (FR-046): what a single answer says, once for each layer and once for each of the three privileges. */
+const pathStep = obj({
+  kind: stepKind, name: str, from: ref, to: ref, applicability: nul(accessCurrency), findings: arr(str), run: nul(str), observation: nul(str),
+});
+const coverageEntry = obj({ source: str, partition: str, kind: oneOf('OBJECT', 'RELATIONSHIP'), type: str, latestResult: str, freshness: str });
+const decided = oneOf('CONFIRMED', 'DENIED', 'UNKNOWN');
+const rowPart = (layer: string, more: Record<string, Schema> = {}) =>
+  obj({
+    layer: oneOf(layer), outcome: decided, currency: nul(accessCurrency), definitive: bool, conditionalOn: arr(oneOf('postgresql-login')), reasons: arr(coded),
+    path: opt(arr(pathStep)), coverage: opt(arr(coverageEntry)), residualConditions: opt(arr(coded)),
+    provenance: obj({
+      evaluatedAt: str, configurationDigest: str, epochs: map(str), evaluator: str, evaluatorVersion: str, domain: map(str), assumptions: map(str),
+    }),
+    digests: obj({ semantic: str, content: str, context: str }), ...more,
+  }, (p) => {
+    const parts: Record<string, string> = { CONFIRMED: 'path', DENIED: 'coverage', UNKNOWN: 'residualConditions' };
+    const issues = Object.entries(parts).filter(([outcome, part]) => part in p !== (outcome === p['outcome'])).map(([, part]) => `${part} disagrees with ${String(p['outcome'])}`);
+    if ((p['currency'] === null) !== (p['outcome'] === 'UNKNOWN')) issues.push('currency disagrees with outcome');
+    return issues;
+  });
+export const ROW_EVALUATION = obj({
+  format: oneOf('row-access-evaluation/1'), question: ROWS_QUESTION, outcome: decided, currency: nul(accessCurrency), definitive: bool,
+  conditionalOn: arr(oneOf('postgresql-login')), causes: arr(coded),
+  layers: obj({ privileges: rowPart('L1'), rowSecurity: rowPart('L2'), login: rowPart('L3') }), privileges: arr(rowPart('L1', { privilege: str, on: ref })),
+  digests: obj({ question: str }), limits: arr(str),
+});
 export const ACCESS_REFUSAL = obj({ format: oneOf('access-refusal/1'), code: str, why: str, meaning: str });
 
 /* The governance API (M3-C). Read-only documents of the history of M3-B. */
-const rule = values<Rule>()(['G01', 'G02', 'G03', 'G04', 'G05']);
+const rule = values<Rule>()(['G01', 'G02', 'G03', 'G04', 'G05', 'G06', 'G07', 'G08', 'G09', 'G10']);
 const severity = values<Severity>()(['HIGH', 'MEDIUM', 'LOW']);
 const findingState = values<FindingState>()(['OPEN', 'CLOSED']);
 const change = values<Change>()(['OPENED', 'UNCHANGED', 'CHANGED', 'NOT_VERIFIABLE', 'CLOSED_COMPLIANT', 'CLOSED_ABSENT']);
@@ -415,20 +626,71 @@ const proof = {
   coverage: arr(obj({ source: str, partition: str, type: str, runId: nul(str), blocking: arr(reason), qualifying: arr(reason) })),
 };
 const roleRef = obj({ kind: str, name: str });
+const approvedBinding = { roleRef, subjects: arr(obj({ kind: str, namespace: str, name: str })) };
+const observedBinding = {
+  source: str, uid: str, namespace: str, name: str, roleRef, runId: str, observationId: str,
+  subjects: arr(obj({ kind: str, namespace: str, name: str, occurrences: int })),
+};
+/** Only a binding of the whole cluster has no namespace: without this the page would show one for the other. */
+const placed = (wide: boolean) => (b: Record<string, unknown>): string[] => ((b['namespace'] === '') === wide ? [] : ['namespace disagrees with kind']);
+const roleOptions = obj({ admin: bool, inherit: bool, set: bool });
+const databasePrivileges = obj({ privileges: arr(str), grantable: arr(str) }, (p) =>
+  (p['grantable'] as string[]).every((g) => (p['privileges'] as string[]).includes(g)) ? [] : ['grantable is not among the privileges'],
+);
+/** The approved state is null only of something that nobody approved. */
+const unapproved = (d: Record<string, unknown>): string[] =>
+  (d['approved'] === null) === (d['problem'] === 'NOT_APPROVED') ? [] : ['approved disagrees with problem'];
+const tooMuch = oneOf('NOT_APPROVED', 'MORE_THAN_APPROVED');
+const tooLittle = oneOf('MISSING', 'PARTIAL');
+const databaseMembership = { kind: str, name: str, role: str, member: str, observed: roleOptions };
+const databaseGrant = {
+  kind: str, name: str, on: obj({ kind: oneOf('database', 'schema', 'relation'), database: str, schema: str, name: str }),
+  grantee: obj({ public: bool, role: nul(str) }, (g) => ((g['role'] === null) === g['public'] ? [] : ['role disagrees with public'])),
+  observed: databasePrivileges,
+};
 const detail: Schema = {
   kind: 'tagged', tag: 'kind',
   by: {
     'leaver-account': obj({ kind: str, person: ref }),
     'no-valid-owner': obj({ kind: str, problem: str, declaredOwner: nul(ref) }),
-    'binding-divergence': obj({
-      kind: str, problem: str,
-      observed: obj({
-        source: str, uid: str, namespace: str, name: str, roleRef, runId: str, observationId: str,
-        subjects: arr(obj({ kind: str, namespace: str, name: str, occurrences: int })),
-      }),
-      approved: nul(obj({ roleRef, subjects: arr(obj({ kind: str, namespace: str, name: str })) })),
+    'personal-role-without-person': obj({ kind: str, problem: oneOf('PERSON_TERMINATED', 'PERSON_NO_LONGER_IN_HR', 'UNKNOWN_PERSON'), declaredPerson: ref }),
+    'binding-divergence': obj({ kind: str, problem: str, observed: obj(observedBinding, placed(false)), approved: nul(obj(approvedBinding)) }),
+    'cluster-binding-divergence': obj({ kind: str, problem: str, observed: obj(observedBinding, placed(true)), approved: nul(obj(approvedBinding)) }),
+    'approved-binding-missing': obj({
+      kind: str, problem: oneOf('MISSING'), approved: obj(approvedBinding),
+      expected: obj({ type: oneOf('k8s.role-binding', 'k8s.cluster-role-binding'), namespace: str, name: str }, (e) =>
+        placed(e['type'] === 'k8s.cluster-role-binding')(e),
+      ),
     }),
     'member-not-admitted': obj({ kind: str, group: ref, outcome: str, answerDigest: str }),
+    'approved-member-missing': obj({ kind: str, problem: oneOf('MISSING'), group: ref, member: ref, answerDigest: str }),
+    'database-membership-divergence': obj({ ...databaseMembership, problem: tooMuch, approved: nul(roleOptions) }, unapproved),
+    'database-grant-divergence': obj({ ...databaseGrant, problem: tooMuch, approved: nul(databasePrivileges) }, unapproved),
+    'approved-database-membership-missing': obj({ ...databaseMembership, problem: tooLittle, approved: roleOptions }),
+    'approved-database-grant-missing': obj({ ...databaseGrant, problem: tooLittle, approved: databasePrivileges }),
+    'account-without-person': obj(
+      { kind: str, problem: oneOf('NO_IDENTIFIER', 'UNKNOWN_PERSON', 'PERSON_NO_LONGER_IN_HR', 'OWNER_TERMINATED'), declaredOwner: nul(ref) },
+      (d) => ((d['declaredOwner'] !== null) === (d['problem'] === 'OWNER_TERMINATED') ? [] : ['declaredOwner disagrees with problem']),
+    ),
+    'incompatible-membership': obj(
+      { kind: str, policy: str, memberships: arr(obj({ group: ref, account: ref, outcome: oneOf('CONFIRMED'), answerDigest: str })) },
+      (d) => ((d['memberships'] as unknown[]).length === 2 ? [] : ['not two memberships']),
+    ),
+    'entrusted-membership': obj(
+      {
+        kind: str, problem: oneOf('NOT_GIVEN_BY_MIDPOINT', 'COPIED_FROM_DIRECTORY', 'GIVEN_BUT_MISSING'), group: ref, role: ref, account: nul(ref), person: nul(ref),
+        answerDigest: nul(str),
+      },
+      (d) => ((d['account'] === null) === (d['answerDigest'] === null) ? [] : ['answerDigest disagrees with account']),
+    ),
+    'entrusted-account': obj({ kind: str, problem: oneOf('ENABLED_AGAINST_MIDPOINT', 'DISABLED_AGAINST_MIDPOINT'), midpointAccount: ref, person: ref }),
+    'credential-out-of-policy': obj(
+      {
+        kind: str, axis: oneOf('ACCOUNT_EXPIRY', 'PASSWORD_EXPIRY', 'PASSWORD_AGE'), state: oneOf('EXPIRED', 'EXPIRING', 'EXPIRY_REQUIRED_BUT_NONE', 'OLDER_THAN_MAX_AGE'),
+        maxAgeDays: nul(int), expiryRequired: bool, warnBeforeDays: nul(int),
+      },
+      (d) => ((d['axis'] === 'PASSWORD_AGE') === (d['state'] === 'OLDER_THAN_MAX_AGE') ? [] : ['state disagrees with axis']),
+    ),
     'control-not-evaluable': obj({ kind: str, control: str, coverageProblems: arr(reason), objects: map(int) }),
   },
 };
@@ -447,16 +709,103 @@ export const FINDING_DOCUMENT = obj({
   history: arr(obj({ change, severity, exception: nul(obj(recordedException)), evaluations: int, from: obj(moment), to: obj(moment) })),
   historyComplete: bool,
 });
-export const EVALUATION_DOCUMENT = obj({
-  evaluation: nul(
+const declarations = obj({ id: str, version: int, digest: str });
+const evaluationHeader = {
+  ...evaluationFields, id: str, recordedAt: str, rulesVersion: str, declarations, epochs: map(str), ledgerEventId: str,
+  runsInProgress: arr(obj({ source: str, runId: str, status: str })), changes: map(int),
+};
+/** Only an entry of G08, G09 or G10 stands for more than one object, and only then it says so. */
+const folded = (n: Record<string, unknown>): string[] =>
+  n['count'] === undefined || (['G08', 'G09', 'G10'].includes(n['rule'] as string) && (n['count'] as number) > 1) ? [] : ['count out of place'];
+const evaluationBody = {
+  controls: arr(obj({ rule, source: str, evaluable: bool, enabled: opt(bool), finding: nul(str), outcomes: map(int) })),
+  notEvaluable: arr(obj({ rule, object: ref, related: nul(ref), reasons: arr(reason), count: opt(int) }, folded)),
+  notEvaluableComplete: bool,
+};
+export const EVALUATION_DOCUMENT = obj({ evaluation: nul(obj(evaluationHeader)), ...evaluationBody });
+
+/* The history of the evaluations (FR-103). */
+export const ATTEMPT_PAGE = obj({
+  attempts: arr(
     obj({
-      ...evaluationFields, id: str, recordedAt: str, rulesVersion: str, declarations: obj({ id: str, version: int, digest: str }),
-      epochs: map(str), ledgerEventId: str, runsInProgress: arr(obj({ source: str, runId: str, status: str })), changes: map(int),
+      id: str, startedAt: str, state: oneOf('RECORDED', 'REFUSED', 'FAILED', 'OUTCOME_NOT_RECORDED'), endedAt: nul(str), reason: nul(str),
+      declarations: nul(obj({ version: int, digest: str })), evaluation: nul(int),
     }),
   ),
-  controls: arr(obj({ rule, source: str, evaluable: bool, enabled: opt(bool), finding: nul(str), outcomes: map(int) })),
-  notEvaluable: arr(obj({ rule, object: ref, related: nul(ref), reasons: arr(reason) })),
-  notEvaluableComplete: bool,
+  next: nul(str),
+});
+
+/* The credentials, and the declared owners of the non-human identities (UIR-003, UIR-004, ADR-066). */
+const notReadObject = obj({ source: opt(str), about: opt(str), reason: str, detail: str });
+const system = oneOf('kubernetes', 'postgresql', 'directory');
+const credential = obj({
+  source: str, system, type: oneOf('password', 'referenced-secret'), subject: obj({ kind: str, name: str, id: str, namespace: opt(str) }), observedAt: str,
+  secret: opt(obj({ name: str, field: oneOf('secrets', 'imagePullSecrets'), type: oneOf('not-observed') })), changedAt: str, passwordExpiry: str, accountExpiry: str,
+  persistent: oneOf('yes', 'no', 'rotation-delegated', 'not-observed'), existence: oneOf('yes', 'not-observed'),
+  context: opt(obj({ canEnter: opt(bool), tokenAutomounted: opt(bool), accountDisabled: opt(bool), note: opt(str), lastSignIn: opt(str) })),
+});
+export const CREDENTIAL_PAGE: Schema = {
+  kind: 'tagged', tag: 'list',
+  by: Object.fromEntries(
+    [['credentials', credential], ['missing', notReadObject]].map(([list, entry]) => [list as string, obj({
+      format: oneOf('credentials/1'), evaluatedAt: str, limits: arr(str),
+      sources: arr(obj({
+        source: str, system, reading: oneOf('complete', 'not-complete', 'never-read'), age: oneOf('fresh', 'stale', 'never-observed', 'undetermined'), runInProgress: opt(bool),
+      })),
+      missing: obj({ sources: arr(notReadObject), objects: arr(obj({ source: str, reason: str, count: int })) }),
+      counts: obj({ credentials: int, matching: int }), whyNone: nul(str), list: str, entries: arr(entry as Schema), next: nul(str),
+    })]),
+  ),
+};
+export const OWNERS_PAGE = obj({
+  evaluation: nul(obj(evaluationFields)), limits: arr(str),
+  register: nul(obj({
+    evaluation: int, evaluatedAt: str, declarations,
+    standing: arr(oneOf('current', 'not-of-the-last-evaluation', 'sources-changed-since', 'later-attempt-not-recorded', 'later-attempts-not-known')),
+    sourcesChangedSince: arr(str),
+    laterAttempt: nul(obj({
+      id: str, startedAt: str, state: oneOf('REFUSED', 'FAILED', 'OUTCOME_NOT_RECORDED'), endedAt: nul(str), reason: nul(str),
+      declarations: nul(obj({ version: int, digest: str })), evaluation: nul(int),
+    })),
+    sources: arr(obj({
+      source: str, types: arr(str), reading: oneOf('complete', 'not-complete', 'never-read'), reasons: arr(str), notEvaluable: map(int),
+      runNotPublishedYet: nul(oneOf('open', 'completing')),
+    })),
+    sourcesNotDeclared: arr(obj({ source: str, connectorType: str })), counts: map(map(int)),
+    declarationsWithoutIdentity: arr(obj({ source: str, reason: str, count: int })),
+  })),
+  matching: nul(int),
+  identities: nul(arr(obj({
+    source: str, type: str, id: str, namespace: str, name: str, nature: oneOf('non-human', 'service-indicated', 'service-not-known', 'not-known'),
+    outcome: nul(oneOf('violation', 'compliant', 'absent', 'not-applicable', 'not-evaluable')), reasons: arr(str), problem: nul(str), acceptedUntil: nul(str),
+    declaredOwner: nul(str), declaredPerson: nul(str), observation: oneOf('current', 'qualified', 'unknown', 'not-observed', 'out-of-scope'), lastObserved: str,
+    age: oneOf('fresh', 'stale', 'undetermined'),
+  }))),
+  next: nul(str),
+});
+export const EVALUATION_PAGE = obj({
+  latestSequence: nul(int),
+  evaluations: arr(
+    obj({
+      sequence: int, latest: bool, id: str, evaluatedAt: str, recordedAt: str, rulesVersion: str, declarations, openFindings: int, events: int,
+      readable: bool, controls: nul(int), controlsNotEvaluable: nul(int), controlsDisabled: nul(int), objectsNotEvaluable: nul(int),
+    }),
+  ),
+  next: nul(str),
+});
+export const PAST_EVALUATION = obj({
+  evaluation: obj({ ...evaluationHeader, latest: bool, latestSequence: int, events: int }),
+  ...evaluationBody,
+  events: arr(
+    obj(
+      {
+        finding: str, rule, severity, change, openedSequence: int, object: ref, condition: str, ...proof,
+        detail: opt(detail), qualifications: opt(arr(reason)), reasons: opt(arr(reason)), exception: opt(nul(obj(recordedException))),
+      },
+      (e) => (('detail' in e) !== ('reasons' in e) && ('detail' in e) === ('qualifications' in e) ? [] : ['either what was wrong with its reservations, or why it is not said']),
+    ),
+  ),
+  next: nul(str),
 });
 
 /* The remediation API (M4-C). */
@@ -491,15 +840,14 @@ export const REMEDIATION_DETAIL = obj({
 });
 
 /* The ledger API (M0.3), as the audit page reads it (UIR-013). */
-export const AUDIT_PAGE = obj({
-  events: arr(
-    obj({
-      sequence: int, eventId: str, recordClass: str, eventType: str, schemaVersion: int, occurredAt: str, actorType: str, actorId: str,
-      correlationId: str, sourceComponent: str, sourceChannel: str, targetType: nul(str), targetId: nul(str), outcome: str, payload: str,
-      relatedEventIds: arr(str), hashVersion: int, prevHash: str, hash: str,
-    }),
-  ),
-  nextAfter: int,
+const AUDIT_EVENT = obj({
+  sequence: int, eventId: str, recordClass: str, eventType: str, schemaVersion: int, occurredAt: str, actorType: str, actorId: str,
+  correlationId: str, sourceComponent: str, sourceChannel: str, targetType: nul(str), targetId: nul(str), outcome: str, payload: str,
+  relatedEventIds: arr(str), hashVersion: int, prevHash: str, hash: str,
+});
+export const AUDIT_PAGE = obj({ events: arr(AUDIT_EVENT), nextAfter: int });
+export const AUDIT_SEARCH_PAGE = obj({
+  events: arr(AUDIT_EVENT), nextAfter: int, search: obj({ filters: arr(str), recordClass: oneOf('AUDIT', 'EVIDENCE'), through: int, lastSequence: int, complete: bool, otherKeys: opt(int), unnamed: opt(int) }),
 });
 export const LEDGER_VERIFICATION = obj({
   status: oneOf('VERIFIED', 'FAILED'), hashVersion: int, verifiedAt: str, eventCount: int, lastSequence: int, lastHash: nul(str), headSequence: int,

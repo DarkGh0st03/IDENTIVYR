@@ -248,6 +248,19 @@ class ExecutionLedgerIT {
         }
     }
 
+    @Test
+    @DisplayName("A database of a later version stops the executor")
+    void laterSchema() {
+        database.superuser("INSERT INTO executor.flyway_schema_history SELECT 1000, '99', description, type, script, checksum, installed_by, installed_on, "
+                + "execution_time, success FROM executor.flyway_schema_history WHERE version = '1'");
+        try {
+            assertThatThrownBy(() -> JdbcExecutionLedger.open(database.url(), database.password, ExecutorTestDatabase.CERTIFICATE.file(), Clock.systemUTC()))
+                    .isInstanceOf(LedgerUnavailableException.class).hasMessageContaining("expected version");
+        } finally {
+            database.superuser("DELETE FROM executor.flyway_schema_history WHERE version = '99'");
+        }
+    }
+
     private static void execute(Connection connection, String sql) throws SQLException {
         try (var s = connection.createStatement()) {
             s.execute(sql);

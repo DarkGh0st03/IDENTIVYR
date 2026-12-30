@@ -18,19 +18,22 @@ import json
 import re
 import secrets
 import signal
+import socket
+import ssl
 import struct
 import subprocess
 import sys
+import threading
 import time
 import uuid
 from pathlib import Path
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import parse_qs, urlencode, urljoin, urlsplit
 
 from . import hostile, pki
 from .authority import SOURCE, Cases, Product, clients, free_port
 from .cluster import EXECUTOR, Cluster, wait, work
-from .people import APPROVER, CLIENT, REQUESTER, Page, Person
-from .product import IMAGE
+from .people import APPROVER, CLIENT, REQUESTER, Page, Person, connect, trust
+from .product import IMAGE, database_certificate
 
 REALM = "identivyr-admin"
 CONTAINER, DATABASE, NETWORK = "identivyr-gate-keycloak", "identivyr-gate-keycloak-db", "identivyr-gate-keycloak"
@@ -69,7 +72,7 @@ class Keycloak:
         self.accounts: dict[str, dict] = {}
         self.coming = [str(uuid.uuid4()) for _ in range(60)]        # of the accounts to be made: the authority must know them when it starts
         self.issued: list[str] = []         # not seen from here: they pass between authority and Keycloak
-        self.issuer = f"http://localhost:{self.port}/realms/{REALM}"
+        self.issuer = f"https://localhost:{self.port}/realms/{REALM}"
         self._create()
         self.start()
         for name, password in self.initial.items():
@@ -81,29 +84,40 @@ class Keycloak:
         self.directory.mkdir(mode=0o700, exist_ok=True)
         values = {"postgres_superuser_password": secrets.token_hex(16), "keycloak_db_password": secrets.token_hex(16),
                   "initial_admin_password": self.initial["idv-admin"], "initial_approver_password": self.initial["idv-approver"],
+                  "initial_auditor_password": secrets.token_urlsafe(18), "idp_events_client_secret": secrets.token_hex(24),
                   "approval_oidc_client_secret": self.secret}
         for name, value in values.items():
             (self.directory / name).touch(mode=0o600)
             (self.directory / name).write_text(value)
             (self.directory / name).chmod(0o644)      # read by the container's own user; the directory is closed
 
+        plane = SOURCE / "infra/admin-plane"
+        subprocess.run(["bash", str(plane / "identity-tls.sh"), str(self.directory / "identity")], check=True, stdout=subprocess.DEVNULL)
+        self.ca = self.directory / "identity/ca.pem"
+        trust(self.ca)
+        database_certificate(self.directory, "DNS:postgres")
+
         def secret(*names: str) -> list[str]:
             return [m for n in names for m in ("-v", f"{self.directory / n}:/run/secrets/{n}:ro")]
-        plane = SOURCE / "infra/admin-plane"
         docker("network", "create", NETWORK)
         docker("run", "-d", "--name", DATABASE, "--network", NETWORK, "--network-alias", "postgres", "--tmpfs", "/var/lib/postgresql",
                "-e", "POSTGRES_PASSWORD_FILE=/run/secrets/postgres_superuser_password", "-e", "POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256",
-               *secret("postgres_superuser_password", "keycloak_db_password"), "-v", f"{plane / 'postgres/initdb'}:/docker-entrypoint-initdb.d:ro", IMAGE)
+               *secret("postgres_superuser_password", "keycloak_db_password", "database_server_key", "database_server_certificate"), "-v", f"{plane / 'postgres/initdb'}:/docker-entrypoint-initdb.d:ro", IMAGE)
         wait(lambda: subprocess.run(["docker", "exec", DATABASE, "pg_isready", "-h", "127.0.0.1", "-d", "keycloak"], capture_output=True).returncode == 0,
              60, "Keycloak's database did not start", 0.3)
         # As in compose.yaml. The last two are of the lab.
-        options = {"KC_DB": "postgres", "KC_DB_URL": "jdbc:postgresql://postgres:5432/keycloak", "KC_DB_USERNAME": "keycloak",
-                   "KC_HOSTNAME": f"http://localhost:{self.port}", "KC_HOSTNAME_STRICT": "true", "KC_HTTP_ENABLED": "true", "KC_HTTP_PORT": "8080",
+        options = {"KC_DB": "postgres", "KC_DB_URL": "jdbc:postgresql://postgres:5432/keycloak?requireAuth=scram-sha-256&sslmode=verify-full"
+                   "&sslrootcert=/run/secrets/database_certificate.pem", "KC_DB_USERNAME": "keycloak",
+                   "KC_HOSTNAME": f"https://localhost:{self.port}", "KC_HOSTNAME_STRICT": "true", "KC_HTTP_ENABLED": "false", "KC_HTTPS_PORT": "8443",
+                   "KC_HTTPS_PROTOCOLS": "TLSv1.3", "KC_HTTPS_CERTIFICATE_FILE": "/opt/identivyr/tls/tls.pem",
+                   "KC_HTTPS_CERTIFICATE_KEY_FILE": "/opt/identivyr/tls/tls.key", "KC_HTTPS_CERTIFICATES_RELOAD_PERIOD": "1m", "KC_HTTP_MANAGEMENT_SCHEME": "http",
                    "KC_HEALTH_ENABLED": "true", "KC_METRICS_ENABLED": "false", "KC_FEATURES_DISABLED": "impersonation,kerberos,device-flow,ciba",
                    "KC_LOG_LEVEL": "info", "KC_BOOTSTRAP_ADMIN_USERNAME": "gate", "KC_BOOTSTRAP_ADMIN_PASSWORD": self.admin_password}
-        docker("create", "--name", CONTAINER, "--network", NETWORK, "-p", f"127.0.0.1:{self.port}:8080", "--cap-drop", "ALL",
+        docker("create", "--name", CONTAINER, "--network", NETWORK, "-p", f"127.0.0.1:{self.port}:8443", "--cap-drop", "ALL",
                "--security-opt", "no-new-privileges:true", "--memory", "1536m", *(a for k, v in options.items() for a in ("-e", f"{k}={v}")),
-               *secret("keycloak_db_password", "initial_admin_password", "initial_approver_password", "approval_oidc_client_secret"),
+               *secret("keycloak_db_password", "initial_admin_password", "initial_approver_password", "initial_auditor_password", "approval_oidc_client_secret",
+                       "idp_events_client_secret", "database_certificate.pem"),
+               "-v", f"{self.directory / 'identity/server'}:/opt/identivyr/tls:ro",
                "-v", f"{plane / 'keycloak/start-keycloak.sh'}:/opt/identivyr/start-keycloak.sh:ro",
                "-v", f"{plane / 'keycloak/import'}:/opt/keycloak/data/import:ro", "--entrypoint", "/bin/bash", image(), "/opt/identivyr/start-keycloak.sh")
 
@@ -129,7 +143,7 @@ class Keycloak:
     # Its administrator.
 
     def _send(self, method: str, path: str, body: bytes | None = None, headers: dict | None = None) -> tuple[int, bytes]:
-        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=20)
+        connection = connect(urlsplit(self.issuer).scheme, self.port)
         try:
             connection.request(method, path, body, {"Host": f"localhost:{self.port}", **(headers or {})})
             answer = connection.getresponse()
@@ -180,6 +194,36 @@ class Keycloak:
                 account["used"].add(free[0])
                 return totp(account["secret"], free[0])
             time.sleep(1)
+
+
+class Impostor:
+    """Another program on Keycloak's address, with a certificate for the right name from another authority."""
+
+    def __init__(self, port: int, certificate: Path):
+        self.asked, self.heard = 0, []
+        self._context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        self._context.load_cert_chain(certificate)
+        self._listener = socket.create_server(("127.0.0.1", port))
+        threading.Thread(target=self._serve, daemon=True).start()
+
+    def _serve(self) -> None:
+        while True:
+            try:
+                connection, _ = self._listener.accept()
+            except OSError:
+                return
+            self.asked += 1
+            try:
+                connection.settimeout(5)
+                with self._context.wrap_socket(connection, server_side=True) as secured:
+                    if said := secured.recv(65536):
+                        self.heard.append(said)
+            except OSError:
+                pass            # who asked did not go on
+
+    def close(self) -> None:
+        self._listener.shutdown(socket.SHUT_RDWR)
+        self._listener.close()
 
 
 class KeycloakPerson(Person):
@@ -379,6 +423,39 @@ class KeycloakCases(Cases):
         self.keycloak.admin("GET", "/users?max=1")      # control: with an administrator's token the same address answers
         return problems
 
+    def I10(self):
+        """Whoever stands in for Keycloak would say who a person is. What the authority sends it, its secret included, would be theirs."""
+        waiting, approved, (_, person) = self.confirmed(), self.confirmed(), self.signed_in(APPROVER)
+        problems, log = self.approve_by(approved, person), self.p.directory / "authority.log"
+        written = log.stat().st_size
+        self.keycloak.stop()
+        false = Impostor(self.keycloak.port, pki.Authority(self.p.directory / "impostor", "impostor").issue("keycloak", "DNS:localhost", "IP:127.0.0.1"))
+        try:
+            problems += self.refused(waiting, person, status=(503,))
+            # Somebody comes back from the false one, with the state of a sign-in that was begun and a code that it gave.
+            visitor = self.p._person(person.subject).browser
+            page = visitor.request(f"{self.p.origin}/approval/sign-in/authority?to=/approval")
+            while (address := urlsplit(urljoin(page.url, page.headers.get("Location") or ""))).port != self.keycloak.port:
+                if not page.headers.get("Location"):
+                    return [*problems, f"NOT RUN: the sign-in does not lead to Keycloak: {page.status}"]
+                page = visitor.request(address.geturl())
+            state, before = parse_qs(address.query)["state"][0], false.asked
+            visitor.request(f"{self.p.origin}/approval/callback?{urlencode({'state': state, 'code': 'given-by-the-false-one'})}")
+            if (status := visitor.request(f"{self.p.origin}/approval").status) == 200:
+                problems.append("somebody gets in")
+            if false.asked == before or before == 0:
+                problems.append(f"NOT RUN: the false Keycloak was not asked, {before} and {false.asked} times ({status})")
+            if "its certificate is not from the configured certificate authority" not in log.read_bytes()[written:].decode(errors="replace"):
+                problems.append("the authority does not say that it refused the certificate, and for this reason")
+            if false.heard:
+                problems.append(f"the false Keycloak was told something, {len(false.heard)} times, {sum(map(len, false.heard))} bytes")
+            person.decide(approved, "revoke")
+            problems += self.expect(self.p.grant(approved), 409, "wrong_state")
+        finally:
+            false.close()
+            self.keycloak.start()
+        return problems + self.approve_by(waiting, self.signed_in(APPROVER)[1])
+
     def I09(self):
         """Last, because it stops Keycloak for everyone."""
         waiting, approved, (_, person) = self.confirmed(), self.confirmed(), self.signed_in(APPROVER)
@@ -391,7 +468,7 @@ class KeycloakCases(Cases):
         return problems + self.approve_by(waiting, self.signed_in(APPROVER)[1])
 
 
-ORDER = [*(f"I{n:02d}" for n in range(1, 9)), "B05", "I09"]
+ORDER = [*(f"I{n:02d}" for n in range(1, 9)), "B05", "I10", "I09"]
 
 
 def main() -> int:

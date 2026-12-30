@@ -39,6 +39,11 @@ export IDV_INITIAL_ADMIN_PASSWORD
 # Same use: the first approver (a different person, ADR-052) and the Approval Authority's client secret.
 IDV_INITIAL_APPROVER_PASSWORD="$(read_secret initial_approver_password)"
 export IDV_INITIAL_APPROVER_PASSWORD
+# And for the first auditor, a third person, and for the client that reads the realm's events (ADR-062).
+IDV_INITIAL_AUDITOR_PASSWORD="$(read_secret initial_auditor_password)"
+export IDV_INITIAL_AUDITOR_PASSWORD
+IDV_EVENTS_CLIENT_SECRET="$(read_secret idp_events_client_secret)"
+export IDV_EVENTS_CLIENT_SECRET
 IDV_APPROVAL_CLIENT_SECRET="$(read_secret approval_oidc_client_secret)"
 export IDV_APPROVAL_CLIENT_SECRET
 

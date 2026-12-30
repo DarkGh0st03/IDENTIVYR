@@ -3,7 +3,8 @@
   JAVA_HOME=JDK25 python3 tools/mutation/mutate.py . tools/mutation/api_contract.py 3 -pl apps/core-app,apps/approval-authority-app -am verify \
       -Dtest=AnswerShapeTest '-Dit.test=ApiRoutesIT,ApprovalRoutesIT,AdminApiCompatibilityIT'
 
-Needs Docker. What the rule allows is expected to survive.
+Needs Docker. The rule of compatibility allows an addition, but every answer is also compared with the OpenAPI description:
+an addition that is not described there is detected by that comparison alone.
 """
 C = 'apps/core-app/src/main/java/io/identivyr/app/core/'
 SESSION, LEDGER, IDENTITY = C + 'api/AdminSessionController.java', C + 'api/LedgerController.java', C + 'api/IdentityController.java'
@@ -46,10 +47,9 @@ M = [(n, f, a, b, 'killed') for n, f, a, b in [
     ('new-mandatory-parameter-read-by-hand', SESSION, READ, NEEDED + READ),
     ('parameter-made-mandatory', LEDGER, '@RequestParam(required = false) String after', '@RequestParam String after'),
     ('parameter-renamed', LEDGER, '@RequestParam(required = false) String after', '@RequestParam(name = "from", required = false) String after'),
-]] + [(n, f, a, b, 'survives') for n, f, a, b in [
-    # Allowed
+    # Allowed by the rule of compatibility, but not in the OpenAPI description
     ('a-new-field', IDENTITIES, 'm.put("employment", i.employment());', 'm.put("employment", i.employment());\n        m.put("more", 1);'),
-    ('a-new-field-of-a-record', LEDGER, 'public record AuditEventPage(List<AuditEventView> events, long nextAfter) {\n',
-     'public record AuditEventPage(List<AuditEventView> events, long nextAfter) {\n        @com.fasterxml.jackson.annotation.JsonProperty\n        public int count() {\n            return events.size();\n        }\n'),
+    ('a-new-field-of-a-record', LEDGER, 'long nextAfter, @JsonInclude(JsonInclude.Include.NON_NULL) SearchView search) {\n',
+     'long nextAfter, @JsonInclude(JsonInclude.Include.NON_NULL) SearchView search) {\n        @com.fasterxml.jackson.annotation.JsonProperty\n        public int count() {\n            return events.size();\n        }\n'),
     ('a-new-optional-parameter', SESSION, READ, 'if ("x".equals(request.getParameter("reason"))) {\n            throw new InvalidRequestException("reason");\n        }\n        ' + READ),
 ]]

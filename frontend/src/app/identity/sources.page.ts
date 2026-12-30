@@ -25,17 +25,17 @@ function findingText(findings: readonly ProjectionFinding[]): string[] {
   imports: [ApiError, Codes, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <h2>Sources</h2>
+    <h2 #heading tabindex="-1">Sources</h2>
     <p class="hint">
       The state of each configured source in the projection. A source that is stale, degraded or incomplete
       limits what the evaluation can conclude about it.
     </p>
     @if (page.error(); as error) {
-      <idv-api-error [error]="error" (retry)="page.retry()" />
+      <idv-api-error [error]="error" (retry)="heading.focus(); page.retry()" />
     } @else if (sources.hasValue()) {
       @let d = sources.value();
       <p class="evaluation-line">State at {{ d.context.evaluatedAt }} ·
-        <button type="button" class="link" (click)="sources.reload()">Read again</button>
+        <button type="button" class="link" data-testid="read-again" (click)="heading.focus(); sources.reload()">Read again</button>
       </p>
       <div class="table-scroll" tabindex="0" role="region" aria-label="Sources, scrollable">
         <table data-testid="sources">
@@ -91,14 +91,14 @@ export class SourcesPage {
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <p><a [routerLink]="['/sources']">← Sources</a></p>
-    <h2>Source {{ valid() ? source() : '' }}</h2>
+    <h2 #heading tabindex="-1">Source {{ valid() ? source() : '' }}</h2>
     @if (!valid()) {
       <div class="alert" role="alert" data-testid="invalid-source">
         <strong>Invalid source name</strong>
         <p>No request was sent.</p>
       </div>
     } @else if (page.error(); as error) {
-      <idv-api-error [error]="error" (retry)="page.retry()" />
+      <idv-api-error [error]="error" (retry)="heading.focus(); page.retry()" />
     } @else if (detail.hasValue()) {
       @let d = detail.value();
       @let s = d.source;

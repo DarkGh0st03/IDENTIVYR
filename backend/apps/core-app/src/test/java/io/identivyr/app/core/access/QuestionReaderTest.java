@@ -7,6 +7,7 @@ import io.identivyr.access.kubernetes.KubernetesRequest;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -18,7 +19,8 @@ class QuestionReaderTest {
     static final String GET_PODS = """
             {"format":"access-question/1","domain":"kubernetes-rbac","source":"k8s-a","subject":{"kind":"user","name":"alice"},
              "request":{"verb":"get","apiGroup":"","resource":"pods","namespace":"a"}}""";
-    private static final QuestionReader READER = new QuestionReader(List.of(new KubernetesDomain(), new PostgresqlDomain(), new DirectoryDomain()));
+    private static final QuestionReader READER = new QuestionReader(List.of(new KubernetesDomain(), new PostgresqlDomain(), new DirectoryDomain(),
+            new PostgresqlRowsDomain()));
 
     static AccessQuestion read(String json) {
         return READER.read(json.getBytes(StandardCharsets.UTF_8));
@@ -104,6 +106,82 @@ class QuestionReaderTest {
         String changed = SELECT.replace(from, to);
         assertThat(changed).isNotEqualTo(SELECT);
         assertThat(refused(changed)).isEqualTo("QUESTION " + code);
+    }
+
+    static final String READ_ROWS = """
+            {"format":"access-question/1","domain":"postgresql-rows","source":"pg-a","subject":{"kind":"role","nativeId":"16390"},
+             "request":{"command":"READ_ROWS","type":"pg.relation","nativeId":"schema:app.s/5.17000"},"hypotheses":{"login":"admitted-with-password"}}""";
+
+    @Test
+    @DisplayName("PostgreSQL rows: four commands on a relation, and what is supposed about the login is a part of the question")
+    void postgresqlRows() {
+        AccessQuestion q = read(READ_ROWS);
+        assertThat(q.domainName() + " " + q.connectorType()).isEqualTo("postgresql-rows postgresql");
+        assertThat(q.normalised().keySet()).containsExactly("format", "domain", "source", "subject", "request", "hypotheses");
+        assertThat(q.normalised().get("subject").toString() + q.normalised().get("request") + q.normalised().get("hypotheses")).isEqualTo("{kind=role, nativeId=16390}"
+                + "{command=READ_ROWS, type=pg.relation, nativeId=schema:app.s/5.17000}{login=admitted-with-password}");
+        String with = ",\"hypotheses\":{\"login\":\"admitted-with-password\"}";
+        AccessQuestion none = read(READ_ROWS.replace(with, ""));
+        assertThat(none.normalised().get("hypotheses").toString()).isEqualTo("{login=null}");
+        for (String same : List.of("null", "{}", "{\"login\":null}")) {
+            assertThat(read(READ_ROWS.replace(with, ",\"hypotheses\":" + same)).digest()).as(same).isEqualTo(none.digest());
+        }
+        assertThat(PostgresqlRowsDomain.COMMANDS).containsExactly("READ_ROWS", "INSERT_ROWS", "UPDATE_ROWS", "DELETE_ROWS");
+        assertThat(PostgresqlRowsDomain.LOGINS).containsExactly("admitted-with-password", "admitted-without-password");
+        List<String> digests = new java.util.ArrayList<>(List.of(none.digest()));
+        PostgresqlRowsDomain.LOGINS.forEach(l -> PostgresqlRowsDomain.COMMANDS.forEach(c -> digests.add(read(READ_ROWS.replace("admitted-with-password", l).replace("READ_ROWS", c)).digest())));
+        assertThat(digests).doesNotHaveDuplicates().hasSize(9);
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', quoteCharacter = '`', value = {
+        "\"role\"      | \"person\"          | person-not-supported",
+        "\"role\"      | \"canary\"          | invalid-question",
+        "\"16390\"     | \"canary\"          | invalid-question",
+        "\"16390\"     | \"PUBLIC\"          | invalid-question",
+        "\"16390\"     | null                | invalid-question",
+        "READ_ROWS     | read_rows           | invalid-question",
+        "READ_ROWS     | SELECT              | invalid-question",
+        "\"READ_ROWS\" | \"canary\"          | invalid-question",
+        "\"READ_ROWS\" | null                | invalid-question",
+        "\"READ_ROWS\" | [\"READ_ROWS\"]     | invalid-question",
+        "pg.relation   | pg.column           | invalid-question",
+        "pg.relation   | canary              | invalid-question",
+        "schema:app.s/5.17000 | canary       | invalid-question",
+        "schema:app.s/ | ``                  | invalid-question",
+        "5.17000       | 5.17000/2           | invalid-question",
+        "admitted-with-password | canary     | invalid-question",
+        "admitted-with-password | ``         | invalid-question",
+        "\"admitted-with-password\" | true   | invalid-question",
+        "\"command\"   | \"privilege\"       | unknown-field",
+        "\"command\"   | \"canary\":1,\"command\" | unknown-field",
+        "\"login\"     | \"declaredGroups\"  | unknown-field",
+        "\"login\"     | \"canary\":1,\"login\"   | unknown-field",
+        "\"kind\"      | \"name\":\"canary\",\"kind\" | unknown-field"})
+    @DisplayName("PostgreSQL rows: what is not such a question is refused, and the refusal does not repeat it")
+    void notAPossibleQuestionAboutRows(String from, String to, String code) {
+        String changed = READ_ROWS.replace(from, to);
+        assertThat(changed).isNotEqualTo(READ_ROWS);
+        AccessRefusal e = catchThrowableOfType(AccessRefusal.class, () -> read(changed));
+        assertThat(e).as(changed).isNotNull();
+        assertThat(e.kind() + " " + e.code()).isEqualTo("QUESTION " + code);
+        assertThat(e.getMessage()).doesNotContain("canary");
+    }
+
+    @Test
+    @DisplayName("PostgreSQL rows: the refusal of another command names the four that can be asked about")
+    void refusalNamesTheCommands() {
+        AccessRefusal e = catchThrowableOfType(AccessRefusal.class, () -> read(READ_ROWS.replace("READ_ROWS", "SELECT")));
+        assertThat(e.getMessage()).contains("READ_ROWS", "INSERT_ROWS", "UPDATE_ROWS", "DELETE_ROWS");
+    }
+
+    @Test
+    @DisplayName("PostgreSQL rows: who can reach them is not evaluated, and the refusal says so")
+    void noInverseQuestionAboutRows() {
+        String inverse = READ_ROWS.replace("access-question/1", "inverse-access-question/1").replaceAll("\"subject\":\\{[^}]*},", "")
+                .replaceAll(",\"hypotheses\":\\{[^}]*}", "");
+        AccessRefusal e = catchThrowableOfType(AccessRefusal.class, () -> READER.readInverse(inverse.getBytes(StandardCharsets.UTF_8)));
+        assertThat(e.kind() + " " + e.code()).isEqualTo("QUESTION inverse-not-supported");
     }
 
     private static final String ANN = "11111111-aaaa-4aaa-8aaa-000000000001";
@@ -246,5 +324,142 @@ class QuestionReaderTest {
             assertThat(e.getMessage()).doesNotContainIgnoringCase("zz-secret");
             assertThat(e.getCause()).isNull();
         }
+    }
+
+    static final String REACH = """
+            {"format":"access-reach-question/1","domain":"kubernetes-rbac","source":"k8s-a",
+             "subject":{"kind":"user","name":"system:serviceaccount:a:builder"},"within":null}""";
+
+    @Test
+    @DisplayName("What an account reaches: the question is normalised, and an absent boundary is the same as none")
+    void reach() {
+        ReachQuestion q = READER.readReach(REACH.getBytes(StandardCharsets.UTF_8));
+        assertThat(q.normalised()).containsEntry("source", "k8s-a").containsEntry("within", null).containsOnlyKeys("format", "domain", "source", "subject", "within");
+        assertThat(READER.readReach(REACH.replace(",\"within\":null", "").getBytes(StandardCharsets.UTF_8)).digest()).isEqualTo(q.digest());
+        assertThat(READER.readReach(REACH.replace("null", "\"a\"").getBytes(StandardCharsets.UTF_8)).digest()).isNotEqualTo(q.digest());
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', quoteCharacter = '`', value = {
+        "access-reach-question/1 | access-question/1           | unknown-format",
+        "kubernetes-rbac         | postgresql-rows             | reach-not-supported",
+        "kubernetes-rbac         | postgresql-privileges       | invalid-question",
+        "kubernetes-rbac         | active-directory-membership | invalid-question",
+        "kubernetes-rbac         | postgresql                  | unknown-domain",
+        "\"within\":null       | \"request\":{}            | unknown-field",
+        "\"within\":null       | \"hypotheses\":{}         | unknown-field",
+        "\"within\":null       | \"evaluatedAt\":\"x\"   | unknown-field",
+        "\"kind\"              | \"canary\":1,\"kind\"   | unknown-field",
+        "null                    | \"\"                      | invalid-question",
+        "null                    | \"CANARY\"                | invalid-question",
+        "null                    | \"a/canary\"              | invalid-question",
+        "null                    | 7                           | invalid-question",
+        "\"user\"              | \"group\"                 | invalid-question",
+        "\"user\"              | \"person\"                | person-not-supported",
+        "a:builder               | canary                      | invalid-question",
+        "\"system:serviceaccount:a:builder\" | null          | invalid-question",
+        "system:serviceaccount:a:builder | canary              | subject-not-supported",
+        "system:serviceaccount:a:builder | system:canary       | subject-not-supported"})
+    @DisplayName("What an account reaches: in Kubernetes only of a ServiceAccount, and no refusal repeats what was sent")
+    void notAReachQuestion(String from, String to, String code) {
+        String changed = REACH.replace(from, to);
+        assertThat(changed).isNotEqualTo(REACH);
+        AccessRefusal e = catchThrowableOfType(AccessRefusal.class, () -> READER.readReach(changed.getBytes(StandardCharsets.UTF_8)));
+        assertThat(e).as(changed).isNotNull();
+        assertThat(e.code()).isEqualTo(code);
+        assertThat(e.getMessage()).doesNotContainIgnoringCase("canary");
+    }
+
+    private static final String ROLE = """
+            {"format":"access-reach-question/1","domain":"postgresql-privileges","source":"pg-a",
+             "subject":{"kind":"role","nativeId":"16390"},"within":null}""";
+    private static final String ACCOUNT = """
+            {"format":"access-reach-question/1","domain":"active-directory-membership","source":"ad-a",
+             "subject":{"kind":"account","type":"ad.user","nativeId":"0a0a0a0a-0000-4000-8000-000000000001"},"within":null}""";
+    private static final String STEPS = """
+            {"format":"access-steps-question/1","domain":"kubernetes-rbac","source":"k8s-a",
+             "subject":{"kind":"user","name":"system:serviceaccount:a:builder"}}""";
+    private static final String ROLE_STEPS = """
+            {"format":"access-steps-question/1","domain":"postgresql-privileges","source":"pg-a",
+             "subject":{"kind":"role","nativeId":"16390"}}""";
+
+    private static AskedQuestion list(String json) {
+        byte[] body = json.getBytes(StandardCharsets.UTF_8);
+        return json.contains("steps-question") ? READER.readSteps(body) : READER.readReach(body);
+    }
+
+    @Test
+    @DisplayName("What a role or an account reaches, and chains of steps: the question is normalised, and each has its own digest")
+    void lists() {
+        assertThat(list(ROLE).normalised()).containsOnlyKeys("format", "domain", "source", "subject", "within").containsEntry("within", null);
+        assertThat(list(ROLE.replace(",\"within\":null", "")).digest()).isEqualTo(list(ROLE).digest());
+        assertThat(list(ACCOUNT.replace(",\"within\":null", "")).digest()).isEqualTo(list(ACCOUNT).digest());
+        assertThat(list(STEPS).normalised()).containsOnlyKeys("format", "domain", "source", "subject");
+        assertThat(Set.of(list(ROLE).digest(), list(ROLE.replace("null", "\"schema:app.s\"")).digest(), list(ROLE.replace("null", "\"database:app\"")).digest(),
+                list(ROLE.replace("16390", "16391")).digest(), list(ACCOUNT).digest(), list(ACCOUNT.replace("ad.user", "ad.group")).digest(),
+                list(ACCOUNT.replace("ad.user", "ad.computer")).digest(), list(STEPS).digest(), list(ROLE_STEPS).digest(), list(REACH).digest())).hasSize(10);
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', quoteCharacter = '`', value = {
+        "null            | \"canary\"                 | invalid-question",
+        "null            | \"schema:\"                | invalid-question",
+        "null            | \"cluster\"                | invalid-question",
+        "null            | 7                          | invalid-question",
+        "\"role\"        | \"canary\"                 | invalid-question",
+        "\"role\"        | \"person\"                 | person-not-supported",
+        "\"kind\"        | \"canary\":1,\"kind\"      | unknown-field",
+        "\"within\":null | \"canary\":null            | unknown-field",
+        "16390           | canary                     | invalid-question",
+        "16390           | 0                          | invalid-question",
+        "\"16390\"       | null                       | invalid-question",
+        "\"16390\"       | \"\"                       | invalid-question"})
+    @DisplayName("What a role reaches: one role by its OID, within a database or a schema, and no refusal repeats what was sent")
+    void notARoleQuestion(String from, String to, String code) {
+        refuses(ROLE, from, to, code);
+        if (ROLE_STEPS.contains(from)) {
+            refuses(ROLE_STEPS, from, to, code);
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', quoteCharacter = '`', value = {
+        "\"within\":null | \"within\":\"subtree:ou=canary\" | invalid-question",
+        "\"account\"     | \"canary\"                       | invalid-question",
+        "\"account\"     | \"person\"                       | person-not-supported",
+        "ad.user         | ad.contact                       | subject-not-supported",
+        "ad.user         | ad.foreign-security-principal    | subject-not-supported",
+        "ad.user         | ad.canary                        | invalid-question",
+        "\"ad.user\"     | null                             | invalid-question",
+        "\"kind\"        | \"canary\":1,\"kind\"            | unknown-field",
+        "0a0a            | CANARY                           | invalid-question"})
+    @DisplayName("Which groups: of one account, computer or group, in the whole directory, and no refusal repeats what was sent")
+    void notAMembershipQuestion(String from, String to, String code) {
+        refuses(ACCOUNT, from, to, code);
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', quoteCharacter = '`', value = {
+        "access-steps-question/1         | access-steps-question/2 | unknown-format",
+        "kubernetes-rbac                 | postgresql-rows         | steps-not-supported",
+        "kubernetes-rbac                 | active-directory-membership | steps-not-supported",
+        "kubernetes-rbac                 | canary                  | unknown-domain",
+        "\"subject\"                     | \"within\":null,\"subject\" | unknown-field",
+        "\"subject\"                     | \"maxLength\":9,\"subject\" | unknown-field",
+        "\"user\"                        | \"person\"              | person-not-supported",
+        "system:serviceaccount:a:builder | canary                  | subject-not-supported",
+        "a:builder                       | canary                  | invalid-question"})
+    @DisplayName("Chains of steps: of a ServiceAccount or a role, nothing else is asked, and no refusal repeats what was sent")
+    void notAStepsQuestion(String from, String to, String code) {
+        refuses(STEPS, from, to, code);
+    }
+
+    private static void refuses(String question, String from, String to, String code) {
+        String changed = question.replace(from, to);
+        assertThat(changed).isNotEqualTo(question);
+        AccessRefusal e = catchThrowableOfType(AccessRefusal.class, () -> list(changed));
+        assertThat(e).as(changed).isNotNull();
+        assertThat(e.code()).as(changed).isEqualTo(code);
+        assertThat(e.getMessage()).doesNotContainIgnoringCase("canary");
     }
 }

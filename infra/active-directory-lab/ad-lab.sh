@@ -19,15 +19,18 @@
 #   ad-lab.sh denials       check, from a probe container on the lab network bound as the discovery identity,
 #                           that the DC refuses every write, credential read and deleted-object read it must
 #   ad-lab.sh delete-user SAM       delete one fixture user (provisioning identity)
+#   ad-lab.sh move-user SAM         move one fixture user to the top of the covered subtree
 #   ad-lab.sh reader-changes USN    as the discovery identity: what an incremental query from USN would
 #                                   see (uSNChanged >= USN in the covered subtree, and deleted objects)
 #   ad-lab.sh churn SECONDS         as the provisioning identity, change one group's description many
 #                                   times a second for SECONDS of wall time (in the background): concurrent
 #                                   change during a scan
 #   ad-lab.sh churn-wait    wait until the last churn has stopped writing (at most 120 s)
+#   ad-lab.sh relay MODE    answer "busy" in the DC's place on port 1636 of its container (once, binds or none:
+#                           see busy_relay.py); relay-stop ends it and prints what was asked and answered
 #   ad-lab.sh membership STEP       as the provisioning identity: the groups of M2-8 (fixtures, outside, foreign,
 #                                   no-foreign, hidden, shown, closed), generated SEED ACCOUNTS GROUPS (M2-13), hide or show the
-#                                   member list of any GROUP, remove GROUP SAM, or dump: stored memberships and tokenGroups as
+#                                   member list of any GROUP, remove GROUP SAM, number SAM NUMBER, or dump: stored memberships and tokenGroups as
 #                                   JSON; see membership_target.py
 #   ad-lab.sh usn           print the DC's highestCommittedUSN
 #   ad-lab.sh reprovision   delete the domain and provision a new one (another domain SID)
@@ -503,6 +506,16 @@ cmd_delete_user() { # sam
   echo "$dn"
 }
 
+cmd_move_user() { # sam
+  require_target
+  [[ "${1:-}" =~ ^[a-z0-9.-]{1,40}$ ]] || fail "usage: $0 move-user SAM"
+  local dn
+  dn="$(dc_ldb ldbsearch -b "$ROOT_DN" -s sub "(&(objectClass=user)(sAMAccountName=$1))" dn 2>/dev/null | sed -n 's/^dn: //p' | head -n 1)"
+  [[ -n "$dn" ]] || fail "no user $1 under $ROOT_DN"
+  dc_ldb ldbrename "$dn" "${dn%%,*},$ROOT_DN" >/dev/null
+  echo "${dn%%,*},$ROOT_DN"
+}
+
 cmd_reader_changes() { # usn: what an incremental query of the discovery identity from that USN sees
   require_target
   [[ "${1:-}" =~ ^[0-9]+$ ]] || fail "usage: $0 reader-changes USN"
@@ -553,6 +566,23 @@ cmd_membership() { # step [group [member]]
   MSYS_NO_PATHCONV=1 docker exec -i "$(dc)" python3 - "$@" < "$HERE/membership_target.py"
 }
 
+cmd_relay() { # once|binds|none
+  require_target
+  [[ "${1:-}" =~ ^(once|binds|none)$ ]] || fail "usage: $0 relay once|binds|none"
+  local waited=0
+  MSYS_NO_PATHCONV=1 docker exec "$(dc)" sh -c 'test ! -f /run/idv-relay.log' || fail "a relay is already there: run '$0 relay-stop'"
+  MSYS_NO_PATHCONV=1 docker exec -d "$(dc)" sh -c 'echo $$ > /run/idv-relay.pid; exec python3 -c "$1" 1636 "$2"' relay "$(cat "$HERE/busy_relay.py")" "$1"
+  until MSYS_NO_PATHCONV=1 docker exec "$(dc)" test -f /run/idv-relay.log; do
+    (( waited < 20 )) || fail "the relay did not start"
+    sleep 1; waited=$((waited + 1))
+  done
+}
+
+cmd_relay_stop() {
+  require_target
+  MSYS_NO_PATHCONV=1 docker exec "$(dc)" sh -c 'kill "$(cat /run/idv-relay.pid)" && cat /run/idv-relay.log && rm -f /run/idv-relay.log /run/idv-relay.pid'
+}
+
 cmd_facts() {
   require_target
   echo "network=$NETWORK"
@@ -592,15 +622,18 @@ case "${1:-}" in
   accepts) cmd_accepts "${2:-}" ;;
   denials) cmd_denials ;;
   delete-user) cmd_delete_user "${2:-}" ;;
+  move-user) cmd_move_user "${2:-}" ;;
   reader-changes) cmd_reader_changes "${2:-}" ;;
   churn) cmd_churn "${2:-}" ;;
   churn-wait) cmd_churn_wait ;;
   membership) cmd_membership "${@:2}" ;;
+  relay) cmd_relay "${2:-}" ;;
+  relay-stop) cmd_relay_stop ;;
   usn) require_target; cmd_usn ;;
   reprovision) cmd_reprovision ;;
   exposure) require_target; cmd_exposure ;;
   facts) cmd_facts ;;
   status) cmd_status ;;
   teardown) cmd_teardown ;;
-  *) sed -n '2,41p' "$0" >&2; exit 2 ;;
+  *) sed -n '2,44p' "$0" >&2; exit 2 ;;
 esac

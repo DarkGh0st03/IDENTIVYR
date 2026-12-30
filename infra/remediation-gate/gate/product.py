@@ -65,11 +65,11 @@ def port() -> str:
     return subprocess.run(["docker", "port", CONTAINER, "5432/tcp"], check=True, capture_output=True, text=True).stdout.split(":")[-1].strip()
 
 
-def database_certificate(where: Path) -> tuple[str, str]:
+def database_certificate(where: Path, names: str = "IP:127.0.0.1") -> tuple[str, str]:
     """The certificate that the product's databases need, here and as database_certificate.pem for their clients; the names of its secrets."""
     key, certificate = where / "database_server_key", where / "database_server_certificate"
     subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "2",
-                    "-subj", "/CN=gate", "-addext", "basicConstraints=critical,CA:FALSE", "-addext", "subjectAltName=IP:127.0.0.1",
+                    "-subj", "/CN=gate", "-addext", "basicConstraints=critical,CA:FALSE", "-addext", f"subjectAltName={names}",
                     "-keyout", str(key), "-out", str(certificate)], check=True, capture_output=True)
     for file in (key, certificate):
         file.chmod(0o644)

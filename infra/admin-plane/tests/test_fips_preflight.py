@@ -133,8 +133,13 @@ class FipsPreflightTest(unittest.TestCase):
     def test_every_start_goes_through_the_preflight(self):
         up = function("cmd_up")
         self.assertLess(up.index("build_postgresql_image"), up.index("require_non_fips_host"), "the preflight needs the image")
-        self.assertLess(up.index("require_non_fips_host"), up.index("compose up"))
-        self.assertEqual(1, len(re.findall(r"^\s*compose (?:up|start|run|create)\b", SCRIPT, re.M)))
+        roles = function("cmd_roles")
+        self.assertLess(roles.index("require_non_fips_host"), roles.index("compose stop"), "a refusal leaves Keycloak running")
+        # Wherever it is in the line, after a pipe too.
+        start = re.compile(r"^(?!\s*#).*?\bcompose (?:up|start|restart|run|create)\b", re.M)
+        for command in (up, roles):
+            self.assertLess(command.index("require_non_fips_host"), start.search(command).start())
+        self.assertEqual(len(start.findall(up)) + len(start.findall(roles)), len(start.findall(SCRIPT)), "a start in another command")
 
     def test_the_start_script_refuses_fips_from_the_environment_before_reading_a_secret(self):
         code, out = self.bash("export NSS_FIPS=1\n" + START)

@@ -57,6 +57,10 @@ class ConnectorAuthorizationTest {
             assertThat(rules.exceeds(type, ConsistencyClass.BRACKETED)).as(join).isTrue();
             assertThat(rules.exceeds(type, ConsistencyClass.FUZZY)).as(join).isFalse();
         }
+        for (var workloads : List.of(new ObjectType("k8s.workload"), new ObjectType("k8s.workload-reference"),
+                new RelationshipType("k8s.runs-as"), new RelationshipType("k8s.cites"))) {
+            assertThat(rules.ceiling(workloads)).as(workloads.value()).contains(ConsistencyClass.FUZZY);
+        }
         for (var single : List.of(new RelationshipType("k8s.has-rule"), new RelationshipType("k8s.has-subject"),
                 new ObjectType("k8s.role"), new ObjectType("k8s.service-account"))) {
             assertThat(rules.exceeds(single, ConsistencyClass.POINT_IN_TIME)).as(single.value()).isFalse();
@@ -75,6 +79,24 @@ class ConnectorAuthorizationTest {
             assertThat(directory.exceeds(type, ConsistencyClass.POINT_IN_TIME)).as(type.value()).isTrue();
             assertThat(directory.exceeds(type, ConsistencyClass.BRACKETED)).as(type.value()).isFalse();
         }
+        // ADR-061: a Keycloak realm is pinned and never point-in-time, for any type the connector reports.
+        var keycloak = ConnectorTypeRules.of("keycloak");
+        assertThat(keycloak.sourceIdentityRequired()).isTrue();
+        assertThat(keycloak.ceilings()).hasSize(19).allSatisfy((type, limit) -> {
+            assertThat(limit).as(type.value()).isEqualTo(ConsistencyClass.BRACKETED);
+            assertThat(keycloak.exceeds(type, ConsistencyClass.POINT_IN_TIME)).as(type.value()).isTrue();
+            assertThat(keycloak.exceeds(type, ConsistencyClass.BRACKETED)).as(type.value()).isFalse();
+        });
+        assertThat(keycloak.ceilings()).containsKeys(new ObjectType("keycloak.user"), new RelationshipType("keycloak.trusts-directory"));
+        assertThat(keycloak.limitations()).contains("two-readings-miss-a-change-undone-between-them");
+        // ADR-063: a midPoint is pinned and never point-in-time, for any type the connector reports.
+        var midpoint = ConnectorTypeRules.of("midpoint");
+        assertThat(midpoint.sourceIdentityRequired()).isTrue();
+        assertThat(midpoint.ceilings()).containsOnlyKeys(new ObjectType("midpoint.person"), new ObjectType("midpoint.role"),
+                new ObjectType("midpoint.assignment"), new ObjectType("midpoint.account"), new ObjectType("midpoint.directory-group"),
+                new RelationshipType("midpoint.has-assignment"), new RelationshipType("midpoint.gives"), new RelationshipType("midpoint.has-role"),
+                new RelationshipType("midpoint.has-account"), new RelationshipType("midpoint.projects-to"))
+                .allSatisfy((type, limit) -> assertThat(limit).as(type.value()).isEqualTo(ConsistencyClass.BRACKETED));
         var none = ConnectorTypeRules.of("hr-csv");
         assertThat(none.sourceIdentityRequired()).isFalse();
         assertThat(none.exceeds(new RelationshipType("k8s.binds-role"), ConsistencyClass.POINT_IN_TIME)).isFalse();
@@ -116,6 +138,11 @@ class ConnectorAuthorizationTest {
                 new Case("source-identity is required", instance("kubernetes", List.of("FULL"), grants, List.of(), caps, "")),
                 new Case("source-identity is required", instance("postgresql", List.of("FULL"), grants, List.of(), caps, null)),
                 new Case("source-identity is required", instance("active-directory", List.of("FULL"), grants, List.of(), caps, null)),
+                new Case("source-identity is required", instance("keycloak", List.of("FULL"), List.of(new Grant(List.of("source"),
+                        List.of("keycloak.user"), List.of())), List.of(), caps, null)),
+                new Case("CHANGE_BRACKETING", instance("keycloak", List.of("FULL"), List.of(new Grant(List.of("source"),
+                        List.of("keycloak.user"), List.of())), List.of("BRACKETED"), caps, "realm:0123")),
+                new Case("source-identity is required", instance("midpoint", List.of("FULL"), grants, List.of(), caps, null)),
                 new Case("partition", instance("active-directory", List.of("FULL"), List.of(new Grant(List.of("subtree:OU=Staff,DC=lab"),
                         List.of("ad.user"), List.of())), List.of(), caps, "S-1-5-21-1-2-3")));
         for (Case c : cases) {

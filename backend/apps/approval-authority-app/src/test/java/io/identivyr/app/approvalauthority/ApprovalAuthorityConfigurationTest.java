@@ -54,6 +54,7 @@ class ApprovalAuthorityConfigurationTest {
         "identivyr.authority.persons[0][0]", "identivyr.authority.target[0].source", "identivyr.authority.targets[0].protected-namespaces[0]",
         "identivyr.authority.targets.protected-namespaces", "identivyr.authority.web.protected-namespaces[0]", "identivyr.authority.web.required-acl",
         "identivyr.authority.channel.cores", "identivyr.authority.web", "identivyr.authority.channel", "identivyr.authority.identity.protected-namespaces", "identivyr.protected-namespaces[0]",
+        "identivyr.identity-provider.ca", "identivyr.identity-provider.plain-http.loopback",
         "identivyr.authority[0].protected-namespaces", "identivyr.authority.protected-namespaces[0][0]",
         "identivyr.autority.protected-namespaces[0]", "identivyr.approval.protected-namespaces[0]"})
     void anUnknownNameStopsTheStart(String name) {
@@ -140,7 +141,8 @@ class ApprovalAuthorityConfigurationTest {
     void theDocumentedSettingsDoNot() throws Exception {
         StandardEnvironment environment = with(new MapPropertySource("guide", Map.of("identivyr.authority.targets[0].source", "a",
                 "identivyr.authority.targets[0].cluster-uid", "a", "identivyr.authority.targets[0].executor", "a", "identivyr.authority.people[0][1]", "a",
-                "identivyr.authority.protected-namespaces[1]", "a", "identivyr.authority.max-open-operations", "1", "identivyr.metrics.port", "1")));
+                "identivyr.authority.protected-namespaces[1]", "a", "identivyr.authority.max-open-operations", "1", "identivyr.metrics.port", "1",
+                "identivyr.identity-provider.ca-file", "a", "identivyr.identity-provider.plain-http", "loopback")));
         new YamlPropertySourceLoader().load("product", new ClassPathResource("application.yml")).forEach(environment.getPropertySources()::addLast);
         assertThatCode(() -> new ApprovalAuthorityConfiguration(environment)).doesNotThrowAnyException();
     }

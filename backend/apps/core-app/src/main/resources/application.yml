@@ -5,13 +5,21 @@
 spring:
   application:
     name: identivyr-core
+  mvc:
+    formcontent:
+      # It would read the body of a PUT before anybody has been asked who they are.
+      filter:
+        enabled: false
   main:
     banner-mode: "off"
   config:
     # Credentials are files, one per property, in a directory readable by the core only
     # (Spring config tree). The runtime directory holds identivyr_app_db_password; the lab
     # script points IDENTIVYR_CORE_SECRETS_DIR at infra/admin-plane/.secrets/core-runtime.
-    import: "optional:configtree:${IDENTIVYR_CORE_SECRETS_DIR:/run/secrets/identivyr-core}/"
+    # The credential of idp-events-collect is in a directory of its own, which only that command is given.
+    import:
+      - "optional:configtree:${IDENTIVYR_CORE_SECRETS_DIR:/run/secrets/identivyr-core}/"
+      - "optional:configtree:${IDENTIVYR_IDP_EVENTS_SECRETS_DIR:/run/secrets/identivyr-idp-events}/"
   # Platform database (ADR-035). The core connects as identivyr_app, which can read and append to
   # the ledger and nothing else. Without a reachable, migrated database the core does not start.
   datasource:
@@ -38,12 +46,16 @@ spring:
     create-schemas: false
     clean-disabled: true
     baseline-on-migrate: false
+    # None: by itself Flyway accepts the migrations of a later version, which this program does not know.
+    ignore-migration-patterns: ""
     locations: classpath:db/migration
 
 server:
-  # Loopback by default; container and lab profiles must opt in to wider exposure explicitly.
+  # This computer only: the port has no TLS, and the program refuses any other address (ADR-064).
   address: ${IDENTIVYR_BIND_ADDRESS:127.0.0.1}
   port: ${IDENTIVYR_CORE_PORT:8080}
+  # The address of a request is the one it comes from (identivyr.requests.trusted-intermediary).
+  forward-headers-strategy: none
   error:
     include-message: never
     include-stacktrace: never
@@ -78,15 +90,38 @@ identivyr:
   # Operational measures, GET /metrics on 127.0.0.1 and this port. Not served unless set.
   metrics:
     port: ${IDENTIVYR_METRICS_PORT:}
+  # The keys with which the ledger names the account that somebody looked at (ADR-065). Not in the directory of the credentials:
+  # Spring reads that one, and the reports use it too. Without this file the core does not start.
+  viewed-objects:
+    keys-file: ${IDENTIVYR_VIEWED_OBJECT_KEYS_FILE:/run/secrets/identivyr-viewed-objects/viewed_object_keys}
   # The production build of the console (ConsoleConfiguration), served at this address: "frontend/dist/identivyr-web/browser".
   # Not served unless set.
   console:
     directory: ${IDENTIVYR_CONSOLE_DIRECTORY:}
+  # How often, and how many at the same time (ADR-064). An address counts for whoever has not signed in.
+  requests:
+    # The address of the program that speaks TLS in front of this one, if there is one. Only its X-Forwarded-For is read.
+    trusted-intermediary: ${IDENTIVYR_TRUSTED_INTERMEDIARY:}
+    limits:
+      stranger: {per-minute: 1200, at-once: 200}
+      probe: {per-minute: 600, at-once: 50}
+      person: {per-minute: 3000, at-once: 500}
+      # Requests refused because the person may not do that: each is a row in the ledger.
+      not-allowed: {per-minute: 1, at-once: 10}
+      strangers-at-once: 50
+      person-at-once: 50
+      returns-at-once: 8
+      connections: 1000
+  # How this program reaches Keycloak (ADR-064): https, with the one certificate authority in this file. "loopback" in
+  # plain-http accepts plain http to this computer instead, for tests.
+  identity-provider:
+    ca-file: ${IDENTIVYR_IDENTITY_PROVIDER_CA_FILE:${IDENTIVYR_CORE_SECRETS_DIR:/run/secrets/identivyr-core}/identity_provider_ca.pem}
+    plain-http: ${IDENTIVYR_IDENTITY_PROVIDER_PLAIN_HTTP:}
   security:
     # Administrative access tokens (ADR-034). Defaults match the local admin plane in
-    # infra/admin-plane (Keycloak on 127.0.0.1:8180). Non-loopback endpoints must use https.
+    # infra/admin-plane (Keycloak on 127.0.0.1:8180).
     admin-oidc:
-      issuer-uri: ${IDENTIVYR_ADMIN_OIDC_ISSUER_URI:http://localhost:8180/realms/identivyr-admin}
+      issuer-uri: ${IDENTIVYR_ADMIN_OIDC_ISSUER_URI:https://localhost:8180/realms/identivyr-admin}
       jwk-set-uri: ${IDENTIVYR_ADMIN_OIDC_JWK_SET_URI:${identivyr.security.admin-oidc.issuer-uri}/protocol/openid-connect/certs}
       audience: identivyr-core-api
       authorized-parties:
@@ -103,6 +138,13 @@ identivyr:
       # How long the mutation may rely on that decision, from just before the IdP is asked (M1.4a
       # review, R02); also bounded by the step-up window and the token. Past it, it rolls back (503).
       decision-lifetime: 10s
+  # Collection of the administrative realm's own events (idp-events-collect, ADR-062), with a client that only reads them.
+  # The secret is a file in IDENTIVYR_IDP_EVENTS_SECRETS_DIR. The lifetime is adminEventsExpiration of the realm; 0 if it has none.
+  idp-events:
+    client-id: ${IDENTIVYR_IDP_EVENTS_CLIENT_ID:identivyr-event-reader}
+    client-secret: ${idp_events_client_secret:}
+    admin-events-lifetime: ${IDENTIVYR_IDP_EVENTS_ADMIN_LIFETIME:30d}
+    timeout: 10s
   # Observation-ingest listener (M1.1, ADR-038): a separate mutual-TLS port on which read planes
   # deliver observation runs. Disabled by default. The store passwords are files in the core's
   # secrets directory; the allowed clients (exact service identities and the connector instances

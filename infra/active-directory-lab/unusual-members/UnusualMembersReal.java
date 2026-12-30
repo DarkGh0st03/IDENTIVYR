@@ -1,5 +1,6 @@
 package io.identivyr.app.readplane.connector.activedirectory;
 
+import io.identivyr.app.readplane.connector.Attempts;
 import io.identivyr.connector.spi.ConnectorConfiguration;
 import io.identivyr.connector.spi.Delivery;
 import io.identivyr.connector.spi.DiscoveryRunner;
@@ -13,6 +14,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
@@ -65,7 +67,7 @@ public final class UnusualMembersReal {
         List<String> problems = run.problems().stream().map(p -> p.code() + " " + p.locator().map(Object::toString).orElse("")).toList();
         System.out.println("outcome " + run.outcome() + ", stored " + stored.size() + ", in itself " + inItself.size() + ", read " + seen.size() + ", problems " + problems);
         String elsewhere;
-        try (Directory directory = directories.open()) {
+        try (Directory directory = directories.open(new Attempts(Clock.systemUTC(), Instant.MAX, List.of()))) {
             elsewhere = directory.read("CN=x,DC=other,DC=example", List.of("objectGUID")).isPresent() ? "an entry" : "nothing";
         } catch (Directory.DirectoryException e) {
             elsewhere = e.errorClass() + " " + e.code();

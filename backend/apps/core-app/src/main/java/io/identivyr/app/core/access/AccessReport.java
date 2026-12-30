@@ -15,14 +15,15 @@ import io.identivyr.access.kubernetes.KubernetesRequest;
 import io.identivyr.app.core.access.SourceLoader.Loaded;
 import io.identivyr.app.core.access.SourceLoader.Refused;
 import io.identivyr.app.core.access.SourceLoader.SourceFacts;
+import io.identivyr.app.core.command.ReportOutput;
 import io.identivyr.app.core.observation.ConnectorAuthorization;
 import io.identivyr.app.core.observation.ObservationIngestProperties;
 import io.identivyr.app.core.persistence.CommandDataSource;
 import io.identivyr.app.core.projection.JdbcCurrentStateProjection;
 import io.identivyr.app.core.projection.ProjectionProperties;
+import io.identivyr.platform.security.commands.CommandEvent;
+import io.identivyr.platform.security.commands.CommandEvent.WhenStopped;
 import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.time.Clock;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -80,23 +81,25 @@ public final class AccessReport {
     }
 
     public static int run(String[] args) {
+        return CommandEvent.record(AccessReport.class, "identivyr-core", "access-report", WhenStopped.SAY_SO, System.err, event -> run(args, event));
+    }
+
+    private static int run(String[] args, CommandEvent event) {
         try (ConfigurableApplicationContext context = new SpringApplicationBuilder(ReportConfiguration.class)
                 .web(WebApplicationType.NONE)
                 .properties("spring.main.banner-mode=off", "logging.level.root=WARN")
                 .run(args)) {
             Map<String, Object> report = report(context.getBean(SourceLoader.class), context.getBean(AccessReportProperties.class));
             byte[] json = JsonMapper.builder().enable(SerializationFeature.INDENT_OUTPUT).build().writeValueAsBytes(report);
-            String target = System.getenv("IDENTIVYR_ACCESS_REPORT");
-            if (target == null || target.isBlank()) {
-                System.out.write(json);
-                System.out.write('\n');
-                System.out.flush();
-            } else {
-                Files.write(Path.of(target), json);
+            ReportOutput.write(json, System.getenv("IDENTIVYR_ACCESS_REPORT"));
+            if (report.containsKey("refused")) {
+                event.reason("refused");
+                return 3;
             }
-            return report.containsKey("refused") ? 3 : 0;
+            return 0;
         } catch (IOException | RuntimeException e) {
             System.err.println("access-report failed: " + e.getClass().getSimpleName());
+            event.failed(e).reason("command-failed");
             return 1;
         }
     }
@@ -115,7 +118,7 @@ public final class AccessReport {
             return refused(out, "invalid-query", e.getMessage());
         }
         out.put("query", query(p, groups));
-        switch (loader.load(List.of(p.source()))) {
+        switch (loader.loadOnly(List.of(p.source()), KubernetesDomain::reads)) {
             case Refused r -> {
                 return refused(out, r.reason().name().toLowerCase(java.util.Locale.ROOT).replace('_', '-'), "nothing was loaded");
             }
@@ -124,7 +127,7 @@ public final class AccessReport {
                 if (s.state().connectorType() != null && !s.state().connectorType().equals("kubernetes")) {
                     return refused(out, "not-a-kubernetes-source", "the source is read by another kind of connector");
                 }
-                KubernetesFacts facts = new KubernetesFacts(s.state(), s.objects(), s.relationships(), s.coverage());
+                KubernetesFacts facts = KubernetesDomain.facts(s);
                 AccessResult result;
                 try {
                     result = new KubernetesRbacEvaluator().evaluate(query, facts,

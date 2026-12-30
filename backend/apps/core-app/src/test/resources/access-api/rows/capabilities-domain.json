@@ -1,0 +1,43 @@
+{
+  "domain" : "postgresql-rows",
+  "evaluationFormat" : "row-access-evaluation/1",
+  "layers" : [ "L1", "L2", "L3" ],
+  "evaluators" : [ {
+    "layer" : "L1",
+    "evaluator" : "postgresql-row-privileges",
+    "evaluatorVersion" : "2"
+  }, {
+    "layer" : "L2",
+    "evaluator" : "postgresql-row-security",
+    "evaluatorVersion" : "2"
+  }, {
+    "layer" : "L3",
+    "evaluator" : "postgresql-login",
+    "evaluatorVersion" : "2"
+  } ],
+  "questions" : [ "forward" ],
+  "outcomes" : [ "CONFIRMED", "DENIED", "UNKNOWN" ],
+  "subjects" : {
+    "kinds" : [ "role" ],
+    "person" : "not-supported"
+  },
+  "actions" : {
+    "pg.relation" : [ "READ_ROWS", "INSERT_ROWS", "UPDATE_ROWS", "DELETE_ROWS" ]
+  },
+  "hypotheses" : [ "login" ],
+  "hypothesisValues" : {
+    "login" : [ "admitted-with-password", "admitted-without-password" ]
+  },
+  "assumptions" : {
+    "access-hooks" : "none",
+    "constraints-triggers-and-rules" : "not considered",
+    "login-event-triggers" : "none",
+    "role-and-database-settings" : "none that takes an access away",
+    "row-security-setting" : "on",
+    "server" : "PostgreSQL 16 to 19, unmodified",
+    "server-state" : "accepts writes, not in recovery"
+  },
+  "unmodelledPaths" : [ "role-and-database-settings", "policy-expressions", "views", "security-definer-functions", "triggers", "server-programs-and-files", "createrole" ],
+  "limits" : [ "the settings of a role or a database are not observed (ALTER ROLE ... SET role, default_transaction_read_only), nor whether the server is in recovery: where there is one of these, CONFIRMED can be wrong", "nothing observed says that a login succeeds: CONFIRMED rests on the assumption that the question makes about it, so it is never definitive; that no limit of connections above 0 is reached is part of the assumption", "a role that would be refused, but can switch to one that would not, gives UNKNOWN: its session could begin as the other. A DENIED still does not say that the data is out of reach: the reasons of the layers name the roles to take that are known, and an owner that can change row security", "a policy that applies gives UNKNOWN, whatever its expression is: no expression is observed or evaluated", "views, materialized views and foreign tables give UNKNOWN: their rows are, or can be, those of other relations", "privileges on single columns only give UNKNOWN: the columns of a relation are not observed", "the statements are the plainest: SELECT *, an INSERT or UPDATE of any column, an UPDATE or DELETE without WHERE or RETURNING, which would need SELECT as well", "constraints, triggers, rules and login event triggers are taken not to interfere", "a partition is judged by its own row security, not by that of its parent", "POTENTIAL is not evaluated, nor who can reach the rows", "PostgreSQL 16 to 19, unmodified: extensions that change the checks are not known; system catalogs are not evaluated" ],
+  "sources" : [ "golden-1-2aohx", "layers-2-3oom5" ]
+}

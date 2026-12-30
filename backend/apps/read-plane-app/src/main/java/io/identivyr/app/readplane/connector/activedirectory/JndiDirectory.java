@@ -1,10 +1,12 @@
 package io.identivyr.app.readplane.connector.activedirectory;
 
+import io.identivyr.app.readplane.connector.Attempts;
 import io.identivyr.connector.spi.ConnectorConfiguration;
 import io.identivyr.connector.spi.ConnectorException;
 import io.identivyr.observation.ErrorClass;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.ConnectException;
 import java.net.InetAddress;
 import java.net.Socket;
 import java.nio.ByteBuffer;
@@ -26,6 +28,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import javax.naming.AuthenticationException;
 import javax.naming.CommunicationException;
@@ -80,10 +83,17 @@ public final class JndiDirectory implements Directory {
     private static final Pattern UPN = Pattern.compile("[A-Za-z0-9._-]{1,64}@[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?");
     private static final ThreadLocal<SSLContext> CONNECTING = new ThreadLocal<>();
 
-    private final LdapContext context;
+    /** How the JDK's provider writes the server's result code in front of the message of its exception. */
+    private static final Pattern RESULT_CODE = Pattern.compile("^\\[LDAP: error code ([0-9]{1,5})[ \\]]");
+    private static final int BUSY = 51;
+    private static final int UNAVAILABLE = 52;
 
-    private JndiDirectory(LdapContext context) {
+    private final LdapContext context;
+    private final Attempts attempts;
+
+    private JndiDirectory(LdapContext context, Attempts attempts) {
         this.context = context;
+        this.attempts = attempts;
     }
 
     /**
@@ -119,11 +129,23 @@ public final class JndiDirectory implements Directory {
         }
         int connectMillis = (int) Math.min(Integer.MAX_VALUE, connect.toMillis());
         int readMillis = (int) Math.min(Integer.MAX_VALUE, timeout.toMillis());
-        return () -> open(host, port, ca, user, passwordFile, connectMillis, readMillis);
+        return attempts -> {
+            while (true) {
+                try {
+                    Directory directory = open(host, port, ca, user, passwordFile, connectMillis, readMillis, attempts);
+                    attempts.answered();
+                    return directory;
+                } catch (NamingException e) {
+                    if (!temporary(e) || !attempts.again()) {
+                        throw classify(e);
+                    }
+                }
+            }
+        };
     }
 
-    private static Directory open(String host, int port, Path ca, String user, Path passwordFile, int connectMillis, int readMillis)
-            throws DirectoryException {
+    private static Directory open(String host, int port, Path ca, String user, Path passwordFile, int connectMillis, int readMillis,
+            Attempts attempts) throws DirectoryException, NamingException {
         SSLContext tls = tls(ca);
         char[] password = password(passwordFile);
         Hashtable<String, Object> env = new Hashtable<>();
@@ -142,9 +164,7 @@ public final class JndiDirectory implements Directory {
         env.put("com.sun.jndi.ldap.read.timeout", Integer.toString(readMillis));
         CONNECTING.set(tls);
         try {
-            return new JndiDirectory(new InitialLdapContext(env, null));
-        } catch (NamingException e) {
-            throw classify(e);
+            return new JndiDirectory(new InitialLdapContext(env, null), attempts);
         } finally {
             CONNECTING.remove();
             Arrays.fill(password, '\0');
@@ -199,14 +219,20 @@ public final class JndiDirectory implements Directory {
 
     @Override
     public Optional<Entry> read(String dn, Collection<String> attributes) throws DirectoryException {
-        try {
-            context.setRequestControls(null);
-            Attributes a = context.getAttributes(name(dn), attributes.toArray(String[]::new));
-            return Optional.of(entry(dn, a));
-        } catch (NameNotFoundException e) {
-            return Optional.empty();
-        } catch (NamingException e) {
-            throw classify(e);
+        while (true) {
+            try {
+                context.setRequestControls(null);
+                Attributes a = context.getAttributes(name(dn), attributes.toArray(String[]::new));
+                attempts.answered();
+                return Optional.of(entry(dn, a));
+            } catch (NameNotFoundException e) {
+                attempts.answered();
+                return Optional.empty();
+            } catch (NamingException e) {
+                if (!refused(e) || !attempts.again()) {
+                    throw classify(e);
+                }
+            }
         }
     }
 
@@ -229,19 +255,14 @@ public final class JndiDirectory implements Directory {
         controls.setReturningAttributes(attributes.toArray(String[]::new));
         controls.setReturningObjFlag(false);
         byte[] cookie = null;
+        boolean more = true;
         try {
-            do {
+            while (more) {
                 Control page = new PagedResultsControl(pageSize, cookie, Control.CRITICAL);
                 context.setRequestControls(attributes.contains("nTSecurityDescriptor") ? new Control[] {page, OWNER_AND_DACL}
                         : new Control[] {page});
-                NamingEnumeration<SearchResult> results = context.search(new javax.naming.ldap.LdapName(base), filter, controls);
-                try {
-                    while (results.hasMore()) {
-                        SearchResult r = results.next();
-                        each.entry(entry(r.getNameInNamespace(), r.getAttributes()));
-                    }
-                } finally {
-                    results.close();
+                if (!search(base, filter, controls, each)) {
+                    continue; // the same page again, with the same cookie
                 }
                 cookie = null;
                 Control[] response = context.getResponseControls();
@@ -252,7 +273,8 @@ public final class JndiDirectory implements Directory {
                         }
                     }
                 }
-            } while (cookie != null && cookie.length > 0);
+                more = cookie != null && cookie.length > 0;
+            }
         } catch (NamingException e) {
             throw classify(e);
         } catch (IOException e) {
@@ -266,6 +288,34 @@ public final class JndiDirectory implements Directory {
         }
     }
 
+    /**
+     * One page. False if the server refused it for the moment, before any entry of it, and it may be asked again; a page
+     * refused after some of its entries fails, because asking again would hand them over twice.
+     */
+    private boolean search(String base, String filter, SearchControls controls, EntryHandler each)
+            throws DirectoryException, NamingException {
+        boolean handed = false;
+        try {
+            NamingEnumeration<SearchResult> results = context.search(new javax.naming.ldap.LdapName(base), filter, controls);
+            try {
+                while (results.hasMore()) {
+                    SearchResult r = results.next();
+                    handed = true;
+                    each.entry(entry(r.getNameInNamespace(), r.getAttributes()));
+                }
+            } finally {
+                results.close();
+            }
+        } catch (NamingException e) {
+            if (!handed && refused(e) && attempts.again()) {
+                return false;
+            }
+            throw e;
+        }
+        attempts.answered();
+        return true;
+    }
+
     @Override
     public void searchDomain(String namingContext, String filter, Collection<String> attributes, EntryHandler each)
             throws DirectoryException {
@@ -277,16 +327,14 @@ public final class JndiDirectory implements Directory {
         try {
             context.setRequestControls(null);
             context.addToEnvironment(Context.REFERRAL, "ignore");
-            NamingEnumeration<SearchResult> results = context.search(new javax.naming.ldap.LdapName(namingContext), filter, controls);
-            try {
-                while (results.hasMore()) {
-                    SearchResult r = results.next();
-                    each.entry(entry(r.getNameInNamespace(), r.getAttributes()));
+            boolean done = false;
+            while (!done) {
+                try {
+                    done = search(namingContext, filter, controls, each);
+                } catch (PartialResultException continuationReferences) {
+                    // The other naming contexts below the domain (DNS partitions): not part of this lookup.
+                    done = true;
                 }
-            } catch (PartialResultException continuationReferences) {
-                // The other naming contexts below the domain (DNS partitions): not part of this lookup.
-            } finally {
-                results.close();
             }
         } catch (NamingException e) {
             throw classify(e);
@@ -314,6 +362,23 @@ public final class JndiDirectory implements Directory {
         return new Entry(dn, out);
     }
 
+    /** The result code of the server's own refusal, or -1 if the failure is not one. */
+    private static int resultCode(NamingException e) {
+        Matcher m = RESULT_CODE.matcher(e.getMessage() == null ? "" : e.getMessage());
+        return m.find() ? Integer.parseInt(m.group(1)) : -1;
+    }
+
+    /** Whether the server answered that it is busy or unavailable. */
+    private static boolean refused(NamingException e) {
+        int code = resultCode(e);
+        return code == BUSY || code == UNAVAILABLE;
+    }
+
+    /** Whether a connection refused with this may succeed later with nothing changed: a refusal of the moment, or no server yet. */
+    static boolean temporary(NamingException e) {
+        return refused(e) || e.getCause() instanceof ConnectException;
+    }
+
     static DirectoryException classify(NamingException e) {
         for (Throwable t = e; t != null; t = t.getCause()) {
             if (t instanceof SSLHandshakeException || t instanceof javax.net.ssl.SSLPeerUnverifiedException) {
@@ -334,6 +399,10 @@ public final class JndiDirectory implements Directory {
         }
         if (e instanceof LimitExceededException) {
             return new DirectoryException(ErrorClass.INVALID_SOURCE_DATA, "active-directory.limit-exceeded");
+        }
+        if (refused(e)) {
+            return new DirectoryException(ErrorClass.UNAVAILABLE,
+                    resultCode(e) == BUSY ? "active-directory.busy" : "active-directory.service-unavailable");
         }
         if (e instanceof CommunicationException || e instanceof ServiceUnavailableException) {
             return new DirectoryException(ErrorClass.UNAVAILABLE, "active-directory.unavailable");

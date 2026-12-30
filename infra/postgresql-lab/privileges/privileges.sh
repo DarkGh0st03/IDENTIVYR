@@ -11,12 +11,19 @@
 #   privileges.sh steps-by-hand               make the steps of the cases about potential access (M2-10), and compare
 #   privileges.sh steps SEED N [PUBLISHED]    the same on N random configurations of every server: every step of every role is tried; the first
 #                                             PUBLISHED of them are also stored, loaded and asked as the access API asks (M2-11-b)
+#   privileges.sh reach SEED N                what a role reaches on N random configurations of every server, compared with has_*_privilege of
+#                                             every privilege on every object (FR-049)
+#   privileges.sh chains SEED N               the roles that a role can become step by step, on N random configurations of every server: every
+#                                             step of every role that is reached is tried, and every chain is made statement by statement (FR-048)
+#   privileges.sh row-answers SEED N FILE     what every role can do with rows on N random configurations of every server, and on 7 with settings of roles, into FILE (FR-046)
+#   privileges.sh row-answers-ask FILE REPORT [N]   ask the access API the same over HTTP, and compare; needs no server of PostgreSQL but the core's
 #   privileges.sh down                        remove the servers
 #
 # Needs Docker, JDK 25 and the images below; the project is compiled first. The servers listen on 127.0.0.1 only, have no
 # password, hold synthetic data and are removed by "down". No other server is ever touched: the program refuses an address that
 # is not the loopback interface and a server with a database that is not its own.
 # Environment: IDV_PG_VERSIONS (default "16 17 18 19"), IDV_PG_REPORT (default target/postgresql-differential.tsv under backend),
+#   IDV_PG_DROP_A_LINE (with reach and chains: the last line of every list is taken away, and the comparison has to fail),
 #   IDV_PG_CLASSES (a directory of changed classes that go first; what was compiled before is then used as it is).
 set -euo pipefail
 
@@ -32,9 +39,10 @@ if [ "${1:-}" = down ]; then
   for v in $VERSIONS; do docker rm -f -v "$PREFIX$v" >/dev/null 2>&1 || true; done
   exit 0
 fi
-case "${1:-}" in requests | golden | samples | rows-golden | logins | rows | steps | steps-by-hand) ;; *) sed -n '2,23p' "$0" >&2; exit 2 ;; esac
+case "${1:-}" in requests | golden | samples | rows-golden | logins | rows | steps | steps-by-hand | reach | chains | row-answers | row-answers-ask) ;; *) sed -n '2,30p' "$0" >&2; exit 2 ;; esac
 
 SERVERS=
+[ "$1" != row-answers-ask ] || VERSIONS=
 for v in $VERSIONS; do
   if [ -z "$(docker ps -q --filter "name=^$PREFIX$v\$")" ]; then
     docker rm -f -v "$PREFIX$v" >/dev/null 2>&1 || true
@@ -67,12 +75,16 @@ javac -nowarn -proc:none -d "$OUT" -cp "$CP" "$HERE"/*.java
 
 export IDV_PG_SERVERS="${SERVERS#,}"
 RUN=(java --enable-native-access=ALL-UNNAMED -cp "$CP" io.identivyr.access.postgresql.PostgresqlDifferential)
+[ "$1" != row-answers-ask ] || { FILE="$(realpath "${2:?the samples}")" TO="$(realpath "${3:?the report}")"; }
 cd "$BACKEND/apps/core-app"
 case "$1" in
   requests) "${RUN[@]}" requests "$HERE" "$FIXTURES" ;;
   golden) "${RUN[@]}" golden "$HERE" "$FIXTURES" ;;
   rows-golden | logins) "${RUN[@]}" "$1" "$HERE" "$FIXTURES" ;;
+  row-answers) "${RUN[@]}" "$1" "$HERE" "${2:?seed}" "${3:?number of samples}" "$(realpath "${4:?where to}")" ;;
+  row-answers-ask) java --enable-native-access=ALL-UNNAMED -cp "$CP" io.identivyr.app.core.projection.RowAnswersOverHttp "$FILE" "$TO" "${4:-1000000}" ;;
   steps-by-hand) "${RUN[@]}" "$1" "$HERE" ;;
   steps) "${RUN[@]}" "$1" "$FIXTURES" "${2:?seed}" "${3:?number of samples}" "${4:-0}" "$REPORT" ;;
+  reach | chains) "${RUN[@]}" "$1" "$FIXTURES" "${2:?seed}" "${3:?number of samples}" "$REPORT" ;;
   samples | rows) "${RUN[@]}" "$1" "$FIXTURES" "${2:?seed}" "${3:?number of samples}" "${4:?how many of them published}" "$REPORT" ;;
 esac

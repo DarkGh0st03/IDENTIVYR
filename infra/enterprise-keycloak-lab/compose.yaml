@@ -1,0 +1,119 @@
+# IDENTIVYR lab: a disposable enterprise Keycloak as the target of Keycloak discovery (ADR-061).
+#
+# Usage: infra/enterprise-keycloak-lab/keycloak-lab.sh (bootstrap, realm, credential, ..., teardown)
+#
+# - Another Keycloak than the administrative one, which is never observed: its own Compose project, database server,
+#   credentials, certificate authority and networks. Synthetic data only.
+# - No published port. The target is reachable only on this lab's own Docker network, under the name idv-keycloak-target
+#   (the name its certificate carries); the read plane runs on that network.
+# - TLS 1.3 only. The access log is on: the lab compares the addresses that discovery asked for with the closed list of
+#   the connector.
+# - Secrets are files, exported by start.sh into the Keycloak process only.
+# The Compose project name is given by keycloak-lab.sh (<IDV_LAB_PROJECT>-kc).
+
+services:
+  database:
+    image: identivyr-postgresql:18.7-r1
+    # Built locally (keycloak-lab.sh), never looked up in a registry.
+    pull_policy: never
+    environment:
+      POSTGRES_USER: keycloak
+      POSTGRES_DB: keycloak
+      POSTGRES_PASSWORD_FILE: /run/secrets/database_password
+    secrets:
+      - database_password
+    volumes:
+      - database:/var/lib/postgresql
+    networks:
+      - database
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      # Needed by the official entrypoint to prepare the data directory and drop to the postgres user.
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    mem_limit: 384m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -q -h 127.0.0.1 -U keycloak -d keycloak"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+  target:
+    image: quay.io/keycloak/keycloak:26.8.4@sha256:d6fa62cdbf02f731d58ecc23d26dc90d3696a7bd839d6452189ad19b454bb165
+    entrypoint: ["/bin/bash", "/opt/identivyr/start.sh"]
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://database:5432/keycloak
+      KC_DB_USERNAME: keycloak
+      KC_HOSTNAME: https://idv-keycloak-target:8443
+      KC_HTTP_ENABLED: "false"
+      KC_HTTPS_PORT: "8443"
+      KC_HTTPS_PROTOCOLS: TLSv1.3
+      KC_HTTPS_CERTIFICATE_FILE: /run/idv/server.pem
+      KC_HTTPS_CERTIFICATE_KEY_FILE: /run/idv/server.key
+      KC_HTTP_MANAGEMENT_SCHEME: http
+      KC_HEALTH_ENABLED: "true"
+      # The certificate authority of the Active Directory lab, for the federation.
+      KC_TRUSTSTORE_PATHS: /run/idv/truststore
+      KC_FEATURES: ${IDV_KC_FEATURES:-}
+      KC_LOG_LEVEL: info
+      KC_HTTP_ACCESS_LOG_ENABLED: "true"
+      KC_HTTP_ACCESS_LOG_PATTERN: "idv-access %m %U %s"
+    secrets:
+      - database_password
+      - administrator_password
+    volumes:
+      - ./start.sh:/opt/identivyr/start.sh:ro
+      - ${IDV_KC_TARGET_DIR:?set by keycloak-lab.sh}:/run/idv:ro
+    networks:
+      database:
+      target:
+        aliases:
+          - idv-keycloak-target
+          # A second name the certificate does NOT carry: discovery against it must fail.
+          - idv-keycloak-wrongname
+    depends_on:
+      database:
+        condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 1536m
+    healthcheck:
+      # The image has no curl or wget: speak HTTP over a bash /dev/tcp socket to the management port.
+      test:
+        - CMD
+        - /bin/bash
+        - -c
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/9000 &&
+          printf 'GET /health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3 &&
+          IFS= read -r status <&3 && [[ "$$status" == *" 200 "* ]]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+      start_interval: 1s
+
+networks:
+  database:
+    internal: true
+  target:
+    # Named by keycloak-lab.sh (<project>-kc): the read-plane container and the lab's own tool join it.
+    name: ${IDV_KC_NETWORK:?set by keycloak-lab.sh}
+
+volumes:
+  database: {}
+
+secrets:
+  database_password:
+    file: ${IDV_KC_SECRET_DIR:?set by keycloak-lab.sh}/database_password
+  administrator_password:
+    file: ${IDV_KC_SECRET_DIR:?set by keycloak-lab.sh}/administrator_password

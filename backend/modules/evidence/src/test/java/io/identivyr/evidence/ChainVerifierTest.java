@@ -263,6 +263,21 @@ class ChainVerifierTest {
             }
 
             @Override
+            public LedgerStretch search(long afterSequence, int stretch, int limit, LedgerSearch search) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public long countOtherTargets(long afterSequence, long through, LedgerSearch search, String targetType, List<String> prefixes, String member) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public long countWithPayload(long afterSequence, long through, LedgerSearch search, Target target, List<String> members) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
             public LedgerHead head() {
                 return Fixtures.headOf(chain);
             }

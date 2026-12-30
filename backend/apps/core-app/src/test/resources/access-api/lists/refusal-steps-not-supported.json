@@ -1,0 +1,6 @@
+{
+  "format" : "access-refusal/1",
+  "code" : "steps-not-supported",
+  "why" : "whom an account could become is not evaluated in a directory: nobody looks for delegations, the access control lists of directory objects, the reset of a password, the writing of member, or Kerberos delegation",
+  "meaning" : "no answer about access: this is neither DENIED nor UNKNOWN"
+}

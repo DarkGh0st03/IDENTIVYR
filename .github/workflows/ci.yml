@@ -410,6 +410,111 @@ jobs:
           infra/active-directory-lab/ad-lab.sh teardown || true
           docker compose --project-name identivyr-admin -f infra/admin-plane/compose.yaml down --volumes --remove-orphans
 
+  enterprise-keycloak-lab:
+    name: Enterprise Keycloak discovery (lab target)
+    # ADR-061: a second Keycloak, with a realm, a database, credentials and networks of its own and no published
+    # port, federated with the Samba AD lab target. Target-side denials for the read-only client; the realm alone,
+    # with whom it trusts and with everything, compared with Keycloak's API and with its database, both ways; the trust report; rights
+    # taken away and added one by one; changes while the realm is read; a realm made again; every secret of the realm
+    # searched for in what was stored; teardown.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      IDV_LAB_INGEST_BIND: gateway
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download Temurin JDK (checksum verified)
+        run: |
+          curl -sSfL -o "${RUNNER_TEMP}/temurin-jdk.tar.gz" "${TEMURIN_URL}"
+          echo "${TEMURIN_SHA256}  ${RUNNER_TEMP}/temurin-jdk.tar.gz" | sha256sum --check --strict
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: jdkfile
+          jdk-file: ${{ runner.temp }}/temurin-jdk.tar.gz
+          java-version: "25.0.5"
+          architecture: x64
+          cache: maven
+          cache-dependency-path: backend/**/pom.xml
+          cache-read-only: true
+      - name: Show Docker, Java and Python versions
+        run: |
+          docker version --format 'Docker Engine {{.Server.Version}}'
+          java -version
+          python3 --version
+      - name: Build the core and read plane jars
+        working-directory: backend
+        run: ./mvnw -B -ntp -pl apps/core-app,apps/read-plane-app,apps/approval-authority-app,apps/executor-app,apps/access-verifier-app -am package -DskipTests
+      - name: Enterprise Keycloak lab lifecycle (admin plane, DC, Keycloak, denials, discoveries, comparison, teardown)
+        run: infra/admin-plane/admin-plane.sh keycloak-lifecycle
+      - name: Keycloak, DC and service state on failure
+        if: failure()
+        run: |
+          infra/enterprise-keycloak-lab/keycloak-lab.sh status || true
+          docker logs --tail 60 identivyr-admin-kc-target-1 2>&1 | grep -v idv-access | grep -iv password || true
+          infra/active-directory-lab/ad-lab.sh status || true
+          docker logs --tail 60 identivyr-admin-ad-dc-1 2>&1 | grep -iv password || true
+          docker compose --project-name identivyr-admin -f infra/admin-plane/compose.yaml ps
+          docker compose --project-name identivyr-admin -f infra/admin-plane/compose.yaml logs --no-color --tail 100
+      - name: Remove Keycloak, the DC, containers and volumes
+        if: always()
+        run: |
+          infra/enterprise-keycloak-lab/keycloak-lab.sh teardown || true
+          infra/active-directory-lab/ad-lab.sh teardown || true
+          docker compose --project-name identivyr-admin -f infra/admin-plane/compose.yaml down --volumes --remove-orphans
+
+  midpoint-lab:
+    name: midPoint discovery and rule G09 (lab target)
+    # ADR-063: a midPoint with a database of its own, governing the Samba AD lab target. What is read, compared with
+    # midPoint's database, both ways, and that database before and after; the reader's rights taken away and added one by
+    # one; refusals; midPoint stopped while it is read. Then others change the directory, and every finding of G09 is
+    # compared with the two databases; somebody leaves, midPoint reconciles; passwords and personal details searched for;
+    # another midPoint under the same name; teardown. The image is for the laboratory and CI only.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      IDV_LAB_INGEST_BIND: gateway
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download Temurin JDK (checksum verified)
+        run: |
+          curl -sSfL -o "${RUNNER_TEMP}/temurin-jdk.tar.gz" "${TEMURIN_URL}"
+          echo "${TEMURIN_SHA256}  ${RUNNER_TEMP}/temurin-jdk.tar.gz" | sha256sum --check --strict
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: jdkfile
+          jdk-file: ${{ runner.temp }}/temurin-jdk.tar.gz
+          java-version: "25.0.5"
+          architecture: x64
+          cache: maven
+          cache-dependency-path: backend/**/pom.xml
+          cache-read-only: true
+      - name: Show Docker, Java and Python versions
+        run: |
+          docker version --format 'Docker Engine {{.Server.Version}}'
+          java -version
+          python3 --version
+      - name: Build the core and read plane jars
+        working-directory: backend
+        run: ./mvnw -B -ntp -pl apps/core-app,apps/read-plane-app,apps/approval-authority-app,apps/executor-app,apps/access-verifier-app -am package -DskipTests
+      - name: midPoint lab lifecycle (admin plane, DC, midPoint, discoveries, comparison, teardown)
+        run: infra/admin-plane/admin-plane.sh midpoint-lifecycle
+      - name: midPoint, DC and service state on failure
+        if: failure()
+        run: |
+          docker ps --all --filter name=identivyr-admin
+          docker logs --tail 60 identivyr-admin-midpoint 2>&1 | grep -iv password || true
+          docker logs --tail 60 identivyr-admin-ad-dc-1 2>&1 | grep -iv password || true
+          docker compose --project-name identivyr-admin -f infra/admin-plane/compose.yaml logs --no-color --tail 100
+      - name: Remove midPoint, the DC, containers and volumes
+        if: always()
+        run: |
+          infra/midpoint-lab/midpoint_lab.py teardown || true
+          docker compose --project-name identivyr-admin -f infra/admin-plane/compose.yaml down --volumes --remove-orphans
+
   image-scan:
     name: Container image scan
     # The lab images (PostgreSQL for the admin plane and platform-db, Keycloak; since M1.2 the Kind
@@ -469,5 +574,5 @@ jobs:
           echo "${GITLEAKS_SHA256}  ${archive}" | sha256sum --check --strict
           tar -xzf "$archive" gitleaks
       - name: Scan full git history
-        run: |
-          "${RUNNER_TEMP}/gitleaks" git --config .gitleaks.toml --redact --verbose --exit-code 1 .
+        # The stage `secrets` of the validation, so that both read the same: every commit, and what only a merge commit adds.
+        run: PATH="${RUNNER_TEMP}:${PATH}" python3 -I tools/validation/validate.py scan-secrets

@@ -15,6 +15,7 @@ The target of PostgreSQL discovery is a dedicated, disposable PostgreSQL cluster
 infra/postgresql-lab/postgresql-lab.sh bootstrap | fixtures | identity | credential | rotate | denials
                                        accepts DIR
                                        recreate-table | recreate-database | access DB on|off
+                                       connections none|usual
                                        facts | status | teardown
 infra/admin-plane/admin-plane.sh postgresql-discover     # the scenario below, on a running lab
 infra/admin-plane/admin-plane.sh postgresql-lifecycle    # admin plane + target + scenario + teardown (CI)
@@ -83,7 +84,10 @@ Every statement runs from a probe container on the lab network, with the discove
 
 1. **Setup.** Fixtures, identity, credential and denials run first. The core starts with a policy for `finance-db-1` that grants `cluster`, `database:finance`, `database:analytics` and the four covered schemas, POINT_IN_TIME, pinned to `<system identifier>:<oid>.<oid>`.
 2. **Run 1.** COMPLETE, 54 coverage entries, all POINT_IN_TIME. The comparison with the manifest is equal.
-3. **Run 2.** Unchanged: no new version (768), and every object is observed again. Then `rotate`, with a session and five connections already open that must not read anything afterwards (`rotation_sessions.py`, on Linux), and one more run: the same facts with the new certificate, and `denials` again.
+3. **Run 2.** Unchanged: no new version (768), and every object is observed again. Then `rotate`, with a session and five connections already open that must not read anything afterwards (`rotation_sessions.py`, on Linux), and one more run: the same facts with the new certificate, and `denials` again. Then no connection is left for the role (`connections none`):
+   - for good: the run fails with `postgresql.too-many-connections`, nothing is published and nothing is marked not observed;
+   - for a moment: a discovery refused at first is complete once a connection is allowed, with the same facts.
+   - **Login roles (G02, design record ADR-051).** The HR data are discovered too, then `governance-evaluate` runs three times. With nothing declared, every role that can log in is a finding (54 of 124 roles), and no other is. One is then declared a person's and one gets an owner in service: both findings close. A third gets an owner who left, and its finding changes. It then loses `LOGIN`, and one more run closes the finding. `postgresql_governance.py` computes the expected answer from the server's own list of roles and from the declarations. After the second evaluation, `owners-report` must give the same answers ([its page](../reports.md#who-answers-for-what)).
 4. **Run 3, recreated table.** A table of `payments` is dropped and recreated: it is a new object with a new OID. The old OID and each of its links are `NOT_OBSERVED_IN_COMPLETE_RUN`.
 5. **Run 4, partial.** CONNECT on `analytics` is revoked: its 17 entries FAILED, the run is PARTIAL, and nothing is concluded absent.
 6. **Run 5, narrower.** Without `schema:finance.ledger`, the run is published as another boundary, and nothing is concluded.

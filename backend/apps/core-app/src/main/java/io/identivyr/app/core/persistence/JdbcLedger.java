@@ -9,6 +9,8 @@ import io.identivyr.evidence.LedgerHash;
 import io.identivyr.evidence.LedgerHead;
 import io.identivyr.evidence.LedgerReader;
 import io.identivyr.evidence.LedgerRecordConsumer;
+import io.identivyr.evidence.LedgerSearch;
+import io.identivyr.evidence.LedgerStretch;
 import io.identivyr.evidence.LedgerUnavailableException;
 import io.identivyr.evidence.Outcome;
 import io.identivyr.evidence.Provenance;
@@ -23,6 +25,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 import javax.sql.DataSource;
@@ -42,7 +45,7 @@ import javax.sql.DataSource;
  * <p>Reading decodes each stored row completely or not at all (review correction R02): a field
  * that cannot be decoded, or a target with only one of its two fields, makes the row malformed.
  * {@link #scan} reports such a row to the verifier, which fails the integrity report;
- * {@link #readAfter} refuses to return a page containing it ({@link LedgerUnavailableException},
+ * {@link #readAfter} and {@link #search} refuse to return a page containing it ({@link LedgerUnavailableException},
  * naming only the sequence), so that the read API never shows a partially decoded event.
  */
 public final class JdbcLedger implements LedgerAppender, LedgerReader {
@@ -111,20 +114,114 @@ public final class JdbcLedger implements LedgerAppender, LedgerReader {
                 statement.setString(i++, recordClass.name());
             }
             statement.setInt(i, limit);
-            List<LedgerEvent> events = new ArrayList<>();
-            try (ResultSet rows = statement.executeQuery()) {
-                while (rows.next()) {
-                    try {
-                        events.add(map(rows));
-                    } catch (MalformedRecordException e) {
-                        throw new LedgerUnavailableException("ledger read failed: the stored record at sequence "
-                                + rows.getLong("sequence") + " is malformed (" + e.getMessage() + "); run the ledger verification", e);
-                    }
-                }
-            }
-            return events;
+            return events(statement);
         } catch (SQLException e) {
             throw unavailable("read", e);
+        }
+    }
+
+    /** Reads by the primary key, a bounded part at a time: the other columns have no index, and none is needed. */
+    @Override
+    public LedgerStretch search(long afterSequence, int stretch, int limit, LedgerSearch search) {
+        if (afterSequence < 0 || stretch < 1 || limit < 1) {
+            throw new IllegalArgumentException("a search starts from 0 or later, and stretch and limit are at least 1");
+        }
+        StringBuilder sql = new StringBuilder("SELECT " + COLUMNS + " FROM ledger_event WHERE sequence > ? AND sequence <= ?");
+        List<Object> values = new ArrayList<>();
+        otherThanTarget(sql, values, search);
+        filter(sql, values, "target_type = ?", search.targetType());
+        filter(sql, values, "target_id = ?", search.targetId());
+        if (!search.targets().isEmpty()) {
+            sql.append(" AND (").append(String.join(" OR ", Collections.nCopies(search.targets().size(), "target_type = ? AND target_id = ?"))).append(")");
+            search.targets().forEach(t -> values.addAll(List.of(t.type(), t.id())));
+        }
+        sql.append(" ORDER BY sequence LIMIT ?");
+        try (Connection connection = dataSource.getConnection()) {
+            // One snapshot for the end of the ledger and the events. The pool restores the connection's settings.
+            connection.setAutoCommit(false);
+            connection.setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ);
+            connection.setReadOnly(true);
+            try (PreparedStatement statement = connection.prepareStatement(sql.toString())) {
+                long last = readHead(connection).lastSequence();
+                requireEnd(connection, last);
+                long end = last - afterSequence <= stretch ? Math.max(last, afterSequence) : afterSequence + stretch;
+                int i = 1;
+                statement.setLong(i++, afterSequence);
+                statement.setLong(i++, end);
+                for (Object value : values) {
+                    statement.setObject(i++, value);
+                }
+                statement.setInt(i, limit);
+                List<LedgerEvent> events = events(statement);
+                connection.commit();
+                return new LedgerStretch(events, events.size() == limit ? events.getLast().sequence() : end, last);
+            }
+        } catch (SQLException e) {
+            throw unavailable("search", e);
+        }
+    }
+
+    private static void otherThanTarget(StringBuilder sql, List<Object> values, LedgerSearch search) {
+        filter(sql, values, "record_class = ?", search.recordClass().name());
+        filter(sql, values, "event_type = ?", search.eventType());
+        filter(sql, values, "outcome = ?", search.outcome() == null ? null : search.outcome().name());
+        filter(sql, values, "actor_id = ?", search.actorId());
+        filter(sql, values, "correlation_id = ?", search.correlationId());
+        filter(sql, values, "occurred_at >= ?", search.from() == null ? null : OffsetDateTime.ofInstant(search.from(), ZoneOffset.UTC));
+        filter(sql, values, "occurred_at < ?", search.before() == null ? null : OffsetDateTime.ofInstant(search.before(), ZoneOffset.UTC));
+    }
+
+    @Override
+    public long countOtherTargets(long afterSequence, long through, LedgerSearch search, String targetType, List<String> prefixes,
+            String member) {
+        return count(afterSequence, through, search, targetType, null, member, "NOT coalesce(starts_with(target_id, ?), false)", " AND ", prefixes);
+    }
+
+    @Override
+    public long countWithPayload(long afterSequence, long through, LedgerSearch search, Target target, List<String> members) {
+        return count(afterSequence, through, search, target.type(), target.id(), null, "strpos(payload, ?) > 0", " OR ", members);
+    }
+
+    /** The ledger only grows, so the count is of the records that the search examined, though it is another transaction. */
+    private long count(long afterSequence, long through, LedgerSearch search, String targetType, String targetId, String member,
+            String condition, String joined, List<String> each) {
+        StringBuilder sql = new StringBuilder("SELECT count(*) FROM ledger_event WHERE sequence > ? AND sequence <= ?");
+        List<Object> values = new ArrayList<>(List.of(afterSequence, through));
+        otherThanTarget(sql, values, search);
+        filter(sql, values, "target_type = ?", targetType);
+        filter(sql, values, "target_id = ?", targetId);
+        filter(sql, values, "0 < strpos(payload, ?)", member);
+        sql.append(" AND (").append(String.join(joined, Collections.nCopies(each.size(), condition))).append(")");
+        values.addAll(each);
+        try (Connection connection = dataSource.getConnection();
+                PreparedStatement statement = connection.prepareStatement(sql.toString())) {
+            for (int i = 0; i < values.size(); i++) {
+                statement.setObject(i + 1, values.get(i));
+            }
+            try (ResultSet row = statement.executeQuery()) {
+                row.next();
+                return row.getLong(1);
+            }
+        } catch (SQLException e) {
+            throw unavailable("search", e);
+        }
+    }
+
+    /** Without its last events a ledger has nothing to show there, and a search would report that nothing matches. */
+    private static void requireEnd(Connection connection, long last) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement("SELECT coalesce(max(sequence), 0) FROM ledger_event");
+                ResultSet row = statement.executeQuery()) {
+            row.next();
+            if (row.getLong(1) != last) {
+                throw new LedgerUnavailableException("ledger search failed: the last event is not the recorded end; run the ledger verification", null);
+            }
+        }
+    }
+
+    private static void filter(StringBuilder sql, List<Object> values, String condition, Object value) {
+        if (value != null) {
+            sql.append(" AND ").append(condition);
+            values.add(value);
         }
     }
 
@@ -177,6 +274,22 @@ public final class JdbcLedger implements LedgerAppender, LedgerReader {
         } catch (SQLException e) {
             throw unavailable("verification read", e);
         }
+    }
+
+    /** The rows of a page, all of them or none. */
+    private static List<LedgerEvent> events(PreparedStatement statement) throws SQLException {
+        List<LedgerEvent> events = new ArrayList<>();
+        try (ResultSet rows = statement.executeQuery()) {
+            while (rows.next()) {
+                try {
+                    events.add(map(rows));
+                } catch (MalformedRecordException e) {
+                    throw new LedgerUnavailableException("ledger read failed: the stored record at sequence "
+                            + rows.getLong("sequence") + " is malformed (" + e.getMessage() + "); run the ledger verification", e);
+                }
+            }
+        }
+        return events;
     }
 
     private static LedgerHead readHead(Connection connection) throws SQLException {

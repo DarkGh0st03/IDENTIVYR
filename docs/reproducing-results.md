@@ -33,7 +33,7 @@ The PostgreSQL servers of the campaigns may stay, always after the faults: `infr
 | Projection, publication, identities, forward and inverse questions | the `*PerformanceIT` of the core | Not published apart |
 | Several Medium sources together while people ask | [`SustainedLoadIT`](../infra/m2-validation/load/SustainedLoadIT.java) | [Load that was measured](architecture.md#load-that-was-measured) |
 
-Left out, with the reason in the report too: a first measurement of one reference computer, whose script is not in this repository; the [security tests of the removal](security/remediation-tests.md), which are a gate and no measurement; `volume.py`, which runs on Windows only; and tests whose optional timings leave no result.
+Left out, with the reason in the report too: a first measurement of one reference computer, whose script is not in this repository; the [security tests of the removal](security/remediation-tests.md), which are a gate and no measurement; `volume.py`, which needs a cluster (Kind, or on Linux the API server of `apiserver-lab.sh`); and tests whose optional timings leave no result.
 
 ## 3. What it keeps
 

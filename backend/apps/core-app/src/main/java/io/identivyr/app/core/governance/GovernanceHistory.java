@@ -19,6 +19,8 @@ import io.identivyr.governance.Comparison.Transition;
 import io.identivyr.governance.Evaluation;
 import io.identivyr.governance.Finding;
 import io.identivyr.governance.FindingKey;
+import io.identivyr.governance.GovernanceRules;
+import io.identivyr.governance.GovernanceRules.OpenFinding;
 import io.identivyr.governance.Rule;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -52,7 +54,7 @@ public final class GovernanceHistory {
     /** Session lock of the one evaluation that may run: "IDVGOVRN" in ASCII. */
     static final long EVALUATION_LOCK = 0x494456474F56524EL;
     static final String EVENT_TYPE = "governance.evaluation_recorded";
-    private static final Provenance PROVENANCE = new Provenance("identivyr-core", "governance-evaluate");
+    static final Provenance PROVENANCE = new Provenance("identivyr-core", "governance-evaluate");
     private static final int BATCH = 200;
 
     /**
@@ -103,9 +105,16 @@ public final class GovernanceHistory {
 
     private final DataSource dataSource;
     private final JdbcLedger ledger;
+    private final boolean savesOwners;
 
     public GovernanceHistory(DataSource dataSource) {
+        this(dataSource, true);
+    }
+
+    /** @param savesOwners {@code false} is what the builds before V17 do, for the tests of an upgrade */
+    GovernanceHistory(DataSource dataSource, boolean savesOwners) {
         this.dataSource = dataSource;
+        this.savesOwners = savesOwners;
         this.ledger = new JdbcLedger(dataSource);
     }
 
@@ -116,6 +125,11 @@ public final class GovernanceHistory {
      * @throws RefusedException if another evaluation is running, the clock went back, or the last evaluation was altered
      */
     public Recorded record(Supplier<Evaluated> evaluation) throws SQLException {
+        return record(UUID.randomUUID(), evaluation);
+    }
+
+    /** @param id of the evaluation: that of the attempt which makes it */
+    Recorded record(UUID id, Supplier<Evaluated> evaluation) throws SQLException {
         // A lock of the session, not of a transaction: the database ends a transaction that waits too long.
         try (Connection connection = dataSource.getConnection()) {
             if (!lock(connection, "SELECT pg_try_advisory_lock(?)")) {
@@ -125,7 +139,7 @@ public final class GovernanceHistory {
                 Evaluated evaluated = evaluation.get();
                 connection.setAutoCommit(false);
                 try {
-                    Recorded recorded = record(connection, evaluated);
+                    Recorded recorded = record(connection, id, evaluated);
                     connection.commit();
                     return recorded;
                 } catch (SQLException | RuntimeException e) {
@@ -149,17 +163,21 @@ public final class GovernanceHistory {
         }
     }
 
-    private Recorded record(Connection connection, Evaluated evaluated) throws SQLException {
-        Evaluation now = evaluated.evaluation();
+    private Recorded record(Connection connection, UUID id, Evaluated judged) throws SQLException {
         Stored last = last(connection);
+        List<Event> before = last == null ? List.of() : last.events.stream().filter(Event::open).toList();
+        // Before the document is written: it counts every outcome, also the one that only an open finding asks for.
+        Evaluation now = GovernanceRules.withWithdrawn(judged.declarations(), judged.evaluation(),
+                before.stream().map(e -> new OpenFinding(new FindingKey(e.key), e.object)).toList());
+        Evaluated evaluated = new Evaluated(judged.declarations(), now, judged.identityConfigurationDigest(), judged.inProgress(),
+                judged.overBound(), judged.owners());
         Instant evaluatedAt = now.evaluatedAt().truncatedTo(ChronoUnit.MICROS);
         if (last != null && evaluatedAt.isBefore(last.evaluatedAt)) {
             throw new RefusedException("clock-is-behind-the-last-evaluation");
         }
         long sequence = last == null ? 1 : last.sequence + 1;
-        List<Event> events = events(sequence, last == null ? List.of() : last.events.stream().filter(Event::open).toList(),
-                last == null ? evaluatedAt : last.evaluatedAt, evaluated);
-        Stored stored = new Stored(sequence, UUID.randomUUID(), evaluatedAt, now.rulesVersion(), now.declarationsId(),
+        List<Event> events = events(sequence, before, last == null ? evaluatedAt : last.evaluatedAt, evaluated);
+        Stored stored = new Stored(sequence, id, evaluatedAt, now.rulesVersion(), now.declarationsId(),
                 now.declarationsVersion(), now.declarationsDigest(), now.projectionConfigurationDigest(),
                 evaluated.identityConfigurationDigest(), GovernanceDocuments.write(GovernanceDocuments.evaluation(evaluated)), events);
         SortedMap<String, Integer> changes = new TreeMap<>();
@@ -168,10 +186,14 @@ public final class GovernanceHistory {
 
         LedgerEventDraft event = ledgerEvent(stored, changes, open);
         insert(connection, stored, open, event.eventId());
+        // In the same transaction: a register is never of another evaluation than the findings, and one that fails leaves the old one.
+        if (savesOwners) {
+            SavedOwners.replace(connection, sequence, evaluated.owners());
+        }
         // Last: the ledger lock is held only for the commit.
         ledger.appendWithin(connection, event);
         return new Recorded(sequence, stored.id, evaluatedAt, changes, open, evaluated.inProgress().stream()
-                .filter(r -> r.status().equals("COMPLETING")).map(RunInProgress::source).toList(), evaluated.overBound());
+                .filter(r -> r.status().equals("COMPLETING")).map(RunInProgress::source).toList(), judged.overBound());
     }
 
     private static List<Event> events(long sequence, List<Event> before, Instant previous, Evaluated evaluated) {
@@ -209,8 +231,8 @@ public final class GovernanceHistory {
     private static LedgerEventDraft ledgerEvent(Stored s, SortedMap<String, Integer> changes, int open) {
         Payload.Builder counts = Payload.builder();
         changes.forEach((change, count) -> counts.put(change.toLowerCase(java.util.Locale.ROOT), count));
-        return LedgerEventDraft.evidence(EVENT_TYPE).actor(Actor.system("identivyr-core")).correlationId(s.id.toString())
-                .provenance(PROVENANCE).target(new Target("governance_evaluation", s.id.toString())).outcome(Outcome.SUCCESS)
+        return LedgerEventDraft.evidence(EVENT_TYPE).eventId(GovernanceAttempts.endOf(s.id))
+                .actor(Actor.system("identivyr-core")).correlationId(s.id.toString()).provenance(PROVENANCE).target(new Target(GovernanceAttempts.TARGET, s.id.toString())).outcome(Outcome.SUCCESS)
                 .payload(Payload.builder().put("sequence", s.sequence).put("content_digest", s.digest())
                         .put("declarations_digest", s.declarationsDigest).put("rules_version", s.rulesVersion)
                         .put("open", open).put("changes", counts.build()).build())

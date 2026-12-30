@@ -73,6 +73,7 @@ export type ApiProblem =
   | 'invalid-request'
   | 'evaluation-refused'
   | 'busy'
+  | 'too-many-requests'
   | 'unavailable'
   | 'network'
   | 'unexpected';
@@ -99,12 +100,24 @@ export function classifyError(error: unknown): ApiProblem {
     case 422:
       return 'evaluation-refused';
     case 429:
-      return 'busy';
+      return isRequestLimit(error) ? 'too-many-requests' : 'busy';
     case 503:
       return 'unavailable';
     default:
       return 'unexpected';
   }
+}
+
+/** A 429 of the limit on requests, and not of the capacity to evaluate: only the first has this body. */
+export function isRequestLimit(error: unknown): boolean {
+  const body: unknown = error instanceof HttpErrorResponse && error.status === 429 ? error.error : null;
+  return typeof body === 'object' && body !== null && 'error' in body && body.error === 'request-limit';
+}
+
+/** The seconds of a Retry-After header, or null if there is none in that form. */
+export function retryAfterSeconds(error: unknown): number | null {
+  const value = error instanceof HttpErrorResponse ? error.headers.get('Retry-After') : null;
+  return value !== null && /^\d{1,5}$/.test(value) ? Number(value) : null;
 }
 
 export interface ProblemText {
@@ -114,6 +127,13 @@ export interface ProblemText {
   retryable: boolean;
 }
 
+/** For an account with no role in the core: no page would show it anything, not even its session. */
+export const NO_ROLE_TEXT: ProblemText = {
+  title: 'No role in the core (403)',
+  detail: 'This account is signed in, but it has no role in the core. Who administers the accounts can give it one: then sign out and in again.',
+  retryable: false,
+};
+
 export const PROBLEM_TEXT: Record<ApiProblem, ProblemText> = {
   unauthenticated: {
     title: 'Session not accepted (401)',
@@ -121,8 +141,8 @@ export const PROBLEM_TEXT: Record<ApiProblem, ProblemText> = {
     retryable: false,
   },
   forbidden: {
-    title: 'Not an administrator (403)',
-    detail: 'This account is signed in but does not have the platform administrator role.',
+    title: 'Not permitted (403)',
+    detail: 'This account is signed in, but its roles do not give it this page. The page Session shows them.',
     retryable: false,
   },
   'not-found': {
@@ -145,6 +165,12 @@ export const PROBLEM_TEXT: Record<ApiProblem, ProblemText> = {
   busy: {
     title: 'Evaluation capacity in use (429)',
     detail: 'Other evaluations are running. Wait a moment, then retry.',
+    retryable: true,
+  },
+  'too-many-requests': {
+    title: 'Too many requests (429)',
+    detail:
+      'More requests came from this account or this address than the core takes in a short time, so it did not read this one. Nothing was concluded, and you are still signed in.',
     retryable: true,
   },
   unavailable: {

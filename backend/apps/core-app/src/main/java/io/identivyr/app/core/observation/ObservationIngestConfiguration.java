@@ -85,7 +85,7 @@ public class ObservationIngestConfiguration {
     }
 
     @Bean
-    @Order(0)
+    @Order(-1) // before every other: on its port nothing else answers
     SecurityFilterChain observationIngestSecurityFilterChain(HttpSecurity http, ObservationIngestListener listener,
             ObservationIngestProperties properties, ObjectProvider<ServicePeer> others) throws Exception {
         List<ServicePeer> peers = others.orderedStream().toList();

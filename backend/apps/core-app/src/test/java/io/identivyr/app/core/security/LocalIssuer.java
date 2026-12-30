@@ -13,6 +13,9 @@ import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.PlainJWT;
 import com.nimbusds.jwt.SignedJWT;
 import com.sun.net.httpserver.HttpServer;
+import com.sun.net.httpserver.HttpsServer;
+import io.identivyr.testsupport.TestServicePki;
+import io.identivyr.testsupport.TlsStandIn;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.InetAddress;
@@ -43,7 +46,7 @@ public final class LocalIssuer implements AutoCloseable {
     static final String REALM_PATH = "/realms/identivyr-admin";
     static final String JWKS_PATH = REALM_PATH + "/protocol/openid-connect/certs";
     static final String USERINFO_PATH = REALM_PATH + "/protocol/openid-connect/userinfo";
-    static final String AUDIENCE = "identivyr-core-api";
+    public static final String AUDIENCE = "identivyr-core-api";
     static final String CLIENT = "identivyr-admin-web";
 
     private final RSAKey trustedKey;
@@ -58,9 +61,15 @@ public final class LocalIssuer implements AutoCloseable {
     private volatile long userinfoDelayMillis;
     /** Subjects whose session the test has ended, and subjects whose role it has removed. */
     private final java.util.Set<String> endedSessions = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private final Map<String, List<String>> changedRoles = new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.Set<String> removedRoles = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     public LocalIssuer() {
+        this(null);
+    }
+
+    /** With TLS, and this certificate until another is {@linkplain #present presented}; null for plain HTTP. */
+    public LocalIssuer(TestServicePki.Store certificate) {
         try {
             trustedKey = new RSAKeyGenerator(2048).keyID("local-issuer-key").generate();
             untrustedKeyWithSameKid = new RSAKeyGenerator(2048).keyID("local-issuer-key").generate();
@@ -68,8 +77,9 @@ public final class LocalIssuer implements AutoCloseable {
             byte[] jwks = new JWKSet(trustedKey.toPublicJWK()).toString().getBytes(StandardCharsets.UTF_8);
             byte[] rotatedJwks = new JWKSet(List.of(trustedKey.toPublicJWK(), rotatedKey.toPublicJWK()))
                     .toString().getBytes(StandardCharsets.UTF_8);
-            server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
-            server.createContext(JWKS_PATH, exchange -> {
+            server = certificate == null ? HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
+                    : TlsStandIn.create(certificate);
+            var keys = server.createContext(JWKS_PATH, exchange -> {
                 jwksRequests.incrementAndGet();
                 if (!available.get()) {
                     exchange.sendResponseHeaders(503, -1);
@@ -85,7 +95,7 @@ public final class LocalIssuer implements AutoCloseable {
             });
             // The userinfo endpoint, as Keycloak answers it: 401 when the session is gone, otherwise the
             // subject and its current client roles. The token's signature is checked with the trusted key.
-            server.createContext(USERINFO_PATH, exchange -> {
+            var userinfo = server.createContext(USERINFO_PATH, exchange -> {
                 userinfoRequests.incrementAndGet();
                 if (userinfoDelayMillis > 0) {
                     try {
@@ -107,7 +117,9 @@ public final class LocalIssuer implements AutoCloseable {
                     status = 200;
                     Map<String, Object> info = new java.util.LinkedHashMap<>();
                     info.put("sub", claims.getSubject());
-                    if (!removedRoles.contains(claims.getSubject())) {
+                    if (changedRoles.containsKey(claims.getSubject())) {
+                        info.put("resource_access", Map.of(AUDIENCE, Map.of("roles", changedRoles.get(claims.getSubject()))));
+                    } else if (!removedRoles.contains(claims.getSubject())) {
                         info.put("resource_access", claims.getClaim("resource_access"));
                     }
                     body = com.nimbusds.jose.util.JSONObjectUtils.toJSONString(info).getBytes(StandardCharsets.UTF_8);
@@ -118,6 +130,8 @@ public final class LocalIssuer implements AutoCloseable {
                     out.write(body);
                 }
             });
+            TlsStandIn.closeAfterEach(keys);
+            TlsStandIn.closeAfterEach(userinfo);
             server.start();
         } catch (JOSEException e) {
             throw new IllegalStateException(e);
@@ -127,7 +141,12 @@ public final class LocalIssuer implements AutoCloseable {
     }
 
     public String issuer() {
-        return "http://127.0.0.1:" + server.getAddress().getPort() + REALM_PATH;
+        return (server instanceof HttpsServer ? "https" : "http") + "://127.0.0.1:" + server.getAddress().getPort() + REALM_PATH;
+    }
+
+    /** Changes the certificate, as Keycloak does when its file changes. */
+    public void present(TestServicePki.Store certificate) throws IOException {
+        TlsStandIn.present((HttpsServer) server, certificate);
     }
 
     private JWTClaimsSet verified(String authorization) {
@@ -147,7 +166,12 @@ public final class LocalIssuer implements AutoCloseable {
         endedSessions.add(subject);
     }
 
-    /** Removes the platform-admin role from the subject at the IdP: issued tokens still carry it. */
+    /** Changes the roles of the subject at the IdP: issued tokens still carry the earlier ones. */
+    public void changeRoles(String subject, String... roles) {
+        changedRoles.put(subject, List.of(roles));
+    }
+
+    /** Removes every role from the subject at the IdP: issued tokens still carry it. */
     public void removeRole(String subject) {
         removedRoles.add(subject);
     }
@@ -156,6 +180,7 @@ public final class LocalIssuer implements AutoCloseable {
     public void restore(String subject) {
         endedSessions.remove(subject);
         removedRoles.remove(subject);
+        changedRoles.remove(subject);
     }
 
     /** Simulates an outage of the userinfo endpoint only. */
@@ -173,7 +198,7 @@ public final class LocalIssuer implements AutoCloseable {
     }
 
     public String jwkSetUri() {
-        return "http://127.0.0.1:" + server.getAddress().getPort() + JWKS_PATH;
+        return (server instanceof HttpsServer ? "https" : "http") + "://127.0.0.1:" + server.getAddress().getPort() + JWKS_PATH;
     }
 
     /** Claims of a valid admin access token; tests derive invalid variants from it. */
@@ -207,6 +232,11 @@ public final class LocalIssuer implements AutoCloseable {
     /** A token derived from a valid admin token; public for tests of other packages (M1.4a step-up). */
     public String token(UnaryOperator<JWTClaimsSet.Builder> customizer) {
         return sign(customizer.apply(validClaims()).build());
+    }
+
+    /** An access token with these client roles of the core, in this order. */
+    public String tokenWithRoles(String... roles) {
+        return token(c -> c.claim("resource_access", Map.of(AUDIENCE, Map.of("roles", List.of(roles)))));
     }
 
     /** A valid token signed with the second key, which the JWKS publishes only after rotation. */

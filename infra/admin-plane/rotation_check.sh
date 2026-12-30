@@ -3,6 +3,8 @@
 #
 #   rotation_check.sh infra/postgresql-lab/postgresql-lab.sh
 #   rotation_check.sh infra/active-directory-lab/ad-lab.sh
+#   rotation_check.sh infra/enterprise-keycloak-lab/keycloak-lab.sh
+#   rotation_check.sh infra/midpoint-lab/midpoint-lab.sh
 #
 # For N = 1, 2, … it kills "rotate" (SIGKILL) just before the N-th place where it runs a command, until one run reaches the
 # end. After each kill it repeats "rotate" and checks that this alone is enough: it succeeds, the target
@@ -17,6 +19,8 @@ fail() { echo "FAIL $*" >&2; exit 1; }
 case "$LAB" in
   *postgresql-lab.sh) SOURCE=postgresql ;;
   *ad-lab.sh) SOURCE=active-directory ;;
+  *keycloak-lab.sh) SOURCE=keycloak ;;
+  *midpoint-lab.sh) SOURCE=midpoint ;;
   *) fail "not a lab with a credential to rotate: $LAB" ;;
 esac
 HELD="$HERE/.secrets/read-plane-$SOURCE"
@@ -30,6 +34,10 @@ held() { # directory
   if [[ "$SOURCE" == postgresql ]]; then
     cp "$HELD/postgresql_client.pem" "$1/client.pem"
     openssl pkcs8 -inform DER -nocrypt -in "$HELD/postgresql_client.pk8" -out "$1/client.key"
+  elif [[ "$SOURCE" == keycloak ]]; then
+    cp "$HELD/keycloak_client_secret" "$1/reader"
+  elif [[ "$SOURCE" == midpoint ]]; then
+    cp "$HELD/midpoint_password" "$1/password"
   else
     cp "$HELD/active_directory_password" "$1/password"
   fi
@@ -74,9 +82,9 @@ while :; do
   "$LAB" rotate > "$WORK/log" 2>&1 || { cat "$WORK/log" >&2; fail "interruption $n, before: $(cat "$WORK/stopped"): the repeated rotation failed"; }
   held "$WORK/after"
   [[ "$(accepts "$WORK/after")" == accepted* ]] || fail "interruption $n: the read plane's credential is not accepted after the repetition"
-  [[ -z "$(find "$HELD" -type f \( -name 'postgresql_client.*' -o -name active_directory_password \) ! -perm 600)" ]] || fail "interruption $n: a credential of the read plane is not 0600"
+  [[ -z "$(find "$HELD" -type f \( -name 'postgresql_client.*' -o -name active_directory_password -o -name keycloak_client_secret -o -name midpoint_password \) ! -perm 600)" ]] || fail "interruption $n: a credential of the read plane is not 0600"
   old="$(accepts "$WORK/before")"
-  [[ "$old" == revoked || "$old" == "refused refused" ]] || fail "interruption $n: the old credential is not refused: $old"
+  [[ "$old" == revoked || "$old" == refused || "$old" == "refused refused" ]] || fail "interruption $n: the old credential is not refused: $old"
   printf '%3d  read plane meanwhile: %-8s  before: %.90s\n' "$n" "${between%% *}" "$(head -n 1 "$WORK/stopped")"
 done
 [[ $n -gt 10 ]] || fail "only $n commands: the interruption does not work"

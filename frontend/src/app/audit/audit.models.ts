@@ -27,6 +27,24 @@ export interface AuditEventPage {
   nextAfter: number;
 }
 
+/** The answer to a search: also which part of the ledger was examined. */
+export interface AuditSearchPage extends AuditEventPage {
+  search: {
+    /** The parameters that the core applied, without the record class. */
+    filters: string[];
+    recordClass: string;
+    /** The last number examined, the same as nextAfter. */
+    through: number;
+    lastSequence: number;
+    /** Whether that was the end of the ledger. */
+    complete: boolean;
+    /** Only of a search for who looked at something: the readings that can be of it, named with a key that the core does not have. */
+    otherKeys?: number;
+    /** The same: the readings of one object that do not say which one. */
+    unnamed?: number;
+  };
+}
+
 export interface LedgerVerification {
   status: string;
   hashVersion: number;

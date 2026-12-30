@@ -22,15 +22,22 @@ Look for the message first. Every script stops at the first problem and says whi
 | A program stops at the start, and its log names `database_certificate.pem` or the certificate of the database | The lab was created before the databases had certificates, or the certificates were replaced | `admin-plane.sh bootstrap`, `up`, then `python3 infra/admin-plane/maintenance.py database-tls`. No data is lost. Then start the program again |
 | PostgreSQL or Active Directory discovery cannot reach the core | On Linux a container cannot reach the host's loopback address | `export IDV_LAB_INGEST_BIND=gateway` |
 | `a core already answers on port 18080` | An interrupted command left its core running | Find it with `ps aux \| grep core-app` and stop it |
+| `OutOfMemoryError` in the log of the core, or a core that is running and does not answer | Its heap is below 512 MiB, or its sources are larger than what was measured | Start it again with [more memory](configuration.md#memory-of-the-core) |
 | Certificates expired after 30 days | The lab's service certificates are short-lived | Delete `infra/admin-plane/.secrets/service-pki/`, run `service-pki`, then `demo.py stop` and `start` |
 
 ## Sign-in
 
 | Message or symptom | Cause | Do |
 | --- | --- | --- |
-| The temporary password is refused | It was already changed at the first sign-in | Use the new one. If it is lost, stop the authority (`demo.py stop`), then `admin-plane.sh renew-keycloak`. It creates both accounts again with temporary passwords and keeps the lab's data. It is refused while a correction waits for an approval. Then read "New identifiers" below |
+| The temporary password is refused | It was already changed at the first sign-in | Use the new one. If it is lost, stop the authority (`demo.py stop`), then `admin-plane.sh renew-keycloak`. It creates the three accounts again with temporary passwords and keeps the lab's data. It is refused while a correction waits for an approval. Then read "New identifiers" below |
+| The browser warns about the certificate of `https://localhost:8180` | It does not know the lab's certificate authority | [Add it](channels.md#4-the-browser); do not pass the warning |
+| Nobody can sign in, and the log says `The identity provider is not trusted: …` | The certificate at Keycloak's address is not the right one. Another program may be there | The [table of the reasons](channels.md#3-keycloak). Halting and revoking go on working |
+| `up` says that the database of Keycloak has no TLS | The lab is older than the encrypted channels | [Upgrade](channels.md#5-upgrade) |
+| `server.address (IDENTIVYR_BIND_ADDRESS) must be an address of this computer only` | The programs no longer listen on other addresses without TLS | [Why, and what to do](channels.md#2-what-stays-without-tls-and-why-it-stays-on-one-computer) |
+| "Too many requests arrived together", or status 429 with `request-limit` | A script or another program of this computer asks too often. Nothing was done | Try again after the seconds that the answer says; [which limits there are](request-limits.md). Signing in, halting and revoking go on working |
+| "This request was not carried out. Of your session, one that halts or revokes is running" | The button was pressed again before the first answer | Look whether the first one worked, then try again |
 | The one-time code is refused | A code works once, or the clock of the phone or of the host is wrong | Wait for the next code; check the clocks |
-| Keycloak refuses the authority's sign-in | The lab was created before the authority existed | Stop the authority (`demo.py stop`), then `admin-plane.sh bootstrap` and `renew-keycloak`. Both people enrol again; the lab's data stay. Then read "New identifiers" below |
+| Keycloak refuses the authority's sign-in | The lab was created before the authority existed | Stop the authority (`demo.py stop`), then `admin-plane.sh bootstrap` and `renew-keycloak`. All three people enrol again; the lab's data stay. Then read "New identifiers" below |
 | `identivyr.authority.same-person no longer exists`, and the authority does not start | Its configuration is of an older version | [Declare the people](using-governance-and-remediation.md#4-decide) under `identivyr.authority.people` and remove `same-person`. The demonstration does it by itself at `start` |
 | `unknown setting identivyr.…`, or `identivyr.authority.protected-namespaces must list names of namespaces`, and the authority does not start | A name is misspelt or in the wrong place, or a text cannot be a namespace | Correct it: the [settings](configuration.md#approval-authority). Then check in the log which namespaces are protected |
 | `identivyr.remediation.enabled (IDENTIVYR_REMEDIATION_ENABLED) must be true or false`, and the core does not start | The setting has another value, such as `off`, or is empty | Write `true` or `false`, or remove the setting: then the corrections are off |
@@ -38,7 +45,9 @@ Look for the message first. Every script stops at the first problem and says whi
 | `… is not declared as a person's in the authority's configuration`, at an approval | The account of who asked, or of who approves, is not declared | The same. If the accounts were made again, see below |
 | `idv-approver` cannot use the console | It has no role there, on purpose | Sign in to the console as `idv-admin` |
 | The approval pages do not open at `localhost:8083` | They answer on their own host name only | `http://approval.localhost:8083/approval`. If your browser does not resolve it, add `127.0.0.1 approval.localhost` to the hosts file |
-| Signed in to the approval pages as the wrong person | Both people share one browser session | Use two browser profiles |
+| No **Audit** in the menu, or a 403 there | The audit record is for the role `platform-auditor` | Sign in as `idv-auditor`. [Roles](administrative-roles.md) |
+| `secret 'initial_auditor_password' missing` | The laboratory is from before the three roles | `admin-plane.sh bootstrap`: it keeps the other secrets |
+| Signed in to the approval pages as the wrong person | Two people share one browser session | Use two browser profiles |
 
 **New identifiers.** After `renew-keycloak` every account has a new user ID. **Before** you start the authority again, add each new ID in its configuration (`identivyr.authority.people`) to the person who already has the old one, and keep the old one. Never write it as another person: that person could then approve their own request. More in [Upgrade from M1.5](hardening.md#10-upgrade-from-m15). In the demonstration, `demo.py start` declares the accounts that exist at that moment.
 
@@ -68,7 +77,7 @@ Look for the message first. Every script stops at the first problem and says whi
 | 3 | Partial, and published. Nothing is concluded about what was not seen | The log says what could not be read |
 | 4 | The discovery failed | See below |
 | 5 | The delivery failed or was refused | Is the core running? See "The run was rejected" below |
-| 6 | The connector broke its contract; not published | Report it: this is a defect |
+| 6 | The connector broke its contract; not published | Report it: this is a defect. Up to v1.0.1, with Active Directory, look first for [a group that is a member of itself](lab/active-directory-lab.md#troubleshooting) |
 | 7 | Delivered, and the core has not said yet whether it is published | Wait. Do not evaluate until it is published |
 
 - **401 from the cluster.** The token lasts 10 minutes. `kubernetes-lab.sh token` makes a new one.
@@ -89,7 +98,7 @@ The commands `…-discover` read the source several times, change the laboratory
 
 **If the command already succeeded once, there is nothing to do.** Its data are there, and the demonstration works also after a second `kubernetes-discover` that failed. The demonstration reads the cluster by itself.
 
-**To start again from the beginning,** for example after a command that was interrupted, use this order. It deletes the lab's data, findings and decisions included, and both people enrol again:
+**To start again from the beginning,** for example after a command that was interrupted, use this order. It deletes the lab's data, findings and decisions included, and all three people enrol again:
 
 ```bash
 infra/demo/demo.py stop                                 # if the demonstration was started

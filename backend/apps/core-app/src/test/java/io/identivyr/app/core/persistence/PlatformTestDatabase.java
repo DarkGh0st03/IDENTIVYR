@@ -11,6 +11,7 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.time.Duration;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.regex.Pattern;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -40,6 +41,8 @@ public final class PlatformTestDatabase implements AutoCloseable {
     public static final Path REPOSITORY = repositoryRoot();
     public static final TestDatabaseCertificate CERTIFICATE = TestDatabaseCertificate.shared();
     private static final SecureRandom RANDOM = new SecureRandom();
+    /** The keys that name viewed objects in the ledger: one, new for each run. */
+    public static final Path VIEWED_OBJECT_KEYS = viewedObjectKeys();
     private static PlatformTestDatabase shared;
 
     private final String superuserPassword = randomSecret();
@@ -153,6 +156,7 @@ public final class PlatformTestDatabase implements AutoCloseable {
         registry.add("spring.datasource.hikari.data-source-properties.sslrootcert", () -> CERTIFICATE.file().toString());
         registry.add("spring.datasource.hikari.minimum-idle", () -> "0");
         registry.add("spring.datasource.hikari.idle-timeout", () -> "10000");
+        registry.add("identivyr.viewed-objects.keys-file", VIEWED_OBJECT_KEYS::toString);
     }
 
     public String jdbcUrl() {
@@ -236,6 +240,18 @@ public final class PlatformTestDatabase implements AutoCloseable {
                 throw new IllegalStateException("platform-db in compose.yaml does not use " + image);
             }
             return DockerImageName.parse(image);
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static Path viewedObjectKeys() {
+        byte[] key = new byte[32];
+        RANDOM.nextBytes(key);
+        try {
+            Path file = Files.createTempFile("identivyr-viewed-object-keys", "");
+            file.toFile().deleteOnExit();
+            return Files.writeString(file, HexFormat.of().formatHex(key) + "\n");
         } catch (IOException e) {
             throw new IllegalStateException(e);
         }

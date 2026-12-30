@@ -24,6 +24,12 @@
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-webmvc</artifactId>
     </dependency>
+    <!-- Only for SigningKeys: the applications that let people in bring it themselves. -->
+    <dependency>
+      <groupId>org.springframework.security</groupId>
+      <artifactId>spring-security-oauth2-jose</artifactId>
+      <optional>true</optional>
+    </dependency>
     <!-- Only for DatabaseChannelConfiguration: the applications with a connection pool bring it themselves. -->
     <dependency>
       <groupId>com.zaxxer</groupId>
@@ -35,5 +41,34 @@
       <artifactId>spring-boot-starter-test</artifactId>
       <scope>test</scope>
     </dependency>
+    <dependency>
+      <groupId>io.identivyr</groupId>
+      <artifactId>test-support</artifactId>
+      <scope>test</scope>
+    </dependency>
   </dependencies>
+
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-enforcer-plugin</artifactId>
+        <executions>
+          <execution>
+            <id>enforce-module-boundaries</id>
+            <configuration>
+              <rules>
+                <bannedDependencies>
+                  <includes>
+                    <!-- In the tests only: certificates of throwaway authorities. -->
+                    <include>io.identivyr:test-support:*:*:test</include>
+                  </includes>
+                </bannedDependencies>
+              </rules>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+    </plugins>
+  </build>
 </project>

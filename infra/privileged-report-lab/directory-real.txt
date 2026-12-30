@@ -1,0 +1,13 @@
+# 2026-12-25T17:10:45Z privileged-report vs a real Samba AD domain controller (ad-lab.sh)
+# Declared privileged group PrivAdmins: direct members alice, bob and nested group Operators (carol, dave); eve not a member; frank a member ONLY via primaryGroupID (not in the member attribute). Discovered by the real ActiveDirectoryConnector as svc-idv-discovery; read by DirectoryPrivileges; compared to the DC's own IN_CHAIN membership plus primaryGroupID.
+
+# privileged-report vs the domain controller's own membership (LDAP_MATCHING_RULE_IN_CHAIN + primaryGroupID)
+server members by 'member' (IN_CHAIN): alice bob carol dave operators 
+server members by primaryGroupID=1110: frank 
+server members (union): alice bob carol dave frank operators 
+Generating 256-bit EC (secp256r1) key pair and self-signed certificate (SHA384withECDSA) with a validity of 30 days
+	for: CN=test database
+rows 6, missing 0, objects 9, relationships 11
+report ad-member subjects: alice bob carol dave frank operators 
+
+RESULT: the ad-member rows match the domain controller's transitive membership, both directions.

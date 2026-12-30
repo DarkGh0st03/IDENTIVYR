@@ -11,6 +11,7 @@ import io.identivyr.observation.CoverageStatus;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.DisplayName;
@@ -79,6 +80,38 @@ class GovernanceFindingsIT {
                 + "WHERE evaluation_sequence = 5 AND finding_key = '" + fresh + "'");
         assertThat(DB.superuser("SELECT open FROM identivyr.governance_finding WHERE finding_key = '" + fresh + "'")).isEqualTo("t");
         assertThat(findings.open(fresh)).as("the last evaluation says nothing about it").isEmpty();
+    }
+
+    @Test
+    @DisplayName("An account without a person and a person in two incompatible groups are open, and no remediation answers them")
+    void nothingForPeople() throws SQLException {
+        DB.superuser("SET session_replication_role = replica; DELETE FROM identivyr.governance_finding_event; DELETE FROM identivyr.governance_evaluation");
+        var company = new PersonRulesIT.Company(new Enterprise(DB));
+        x = company.p.x;
+        x.accountsWithoutPerson = List.of(Map.of("source", x.ad, "allowed", List.of()));
+        company.numbers.put("nobody", "-");
+        company.run().publish();
+        x.lab.advance(Duration.ofMinutes(5));
+        evaluate();
+        GovernanceFindings findings = new GovernanceFindings(x.lab.dataSource);
+        for (String key : List.of(key("G06", GovernanceEvaluatorIT.guid("nobody")), key("G07", "E3"))) {
+            assertThat(DB.superuser("SELECT change || ' ' || open FROM identivyr.governance_finding WHERE finding_key = '" + key + "'")).isEqualTo("OPENED true");
+            assertThat(findings.open(key)).as(key).isEmpty();
+        }
+
+        // The document stops looking, which is no answer; then it says that the two groups go together.
+        List<Object> pairs = x.incompatibleGroups;
+        x.incompatibleGroups = null;
+        evaluate();
+        String conflict = key("G07", "E3");
+        assertThat(DB.superuser("SELECT change FROM identivyr.governance_finding WHERE finding_key = '" + conflict + "'")).isEqualTo("NOT_VERIFIABLE");
+        x.incompatibleGroups = List.of();
+        evaluate();
+        assertThat(DB.superuser("SELECT change || ' ' || document FROM identivyr.governance_finding WHERE finding_key = '" + conflict + "'"))
+                .isEqualTo("CLOSED_ABSENT {\"reasons\":[{\"code\":\"pair-withdrawn\",\"detail\":\"\"}],\"evidence\":[],\"coverage\":[]}");
+        x.incompatibleGroups = pairs;
+        evaluate();
+        assertThat(DB.superuser("SELECT change FROM identivyr.governance_finding WHERE finding_key = '" + conflict + "'")).isEqualTo("OPENED");
     }
 
     private void evaluate() throws SQLException {

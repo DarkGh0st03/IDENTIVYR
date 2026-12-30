@@ -26,6 +26,9 @@ SERVICE, WEB, AUTHORIZATION = APP + "operation/OperationService.java", APP + "we
 NAMES, PROPERTIES = APP + "AuthoritySettings.java", APP + "operation/AuthorityProperties.java"
 CHANNEL, CONTROLLER = APP + "channel/ChannelConfiguration.java", APP + "channel/ChannelController.java"
 BASELINE = "platform/security-baseline/src/main/java/io/identivyr/platform/security/SecurityBaselineConfiguration.java"
+PLATFORM = "platform/security-baseline/src/main/java/io/identivyr/platform/security/"
+LIMITS, RULES = PLATFORM + "requests/RequestLimits.java", APP + "web/PageRequestRules.java"
+VIEW, RECORDS = APP + "persistence/LedgerView.java", APP + "web/LedgerPages.java"
 ON = '"{}".equals(System.getenv("GATE_FAULT"))'
 NOBODY = (BASELINE, ".csrf(AbstractHttpConfigurer::disable)", ".csrf(c -> {\n if (!ON) {\n c.disable();\n }\n })")
 
@@ -47,6 +50,27 @@ FAULTS = {
     "page-session-for-nobody": ("a refused request to the pages opens a session", ["A30"], [
         (WEB, "if (token == null || request.getSession(false) != null) {", "if (ON || token == null || request.getSession(false) != null) {")]),
     "baseline-session-for-nobody": ("a refused request to any other path opens a session", ["A30"], [NOBODY]),
+    "refusals-shown-to-all": ("a person who does not approve reads the refused decisions", ["A31"], [
+        (VIEW, "if (!approver && !halt && ", "if (!ON && !approver && !halt && ")]),
+    "halter-shown-to-all": ("a person who does not approve reads who stopped the grants", ["A31"], [
+        (VIEW, "approver || !halt ? ", "ON || approver || !halt ? ")]),
+    "content-shown-to-all": ("a person who does not approve reads what the records hold", ["A31"], [
+        (VIEW, "approver ? Optional.of(new Recorded(", "ON || approver ? Optional.of(new Recorded(")]),
+    "content-not-escaped": ("what a record holds is written as markup", ["A31"], [
+        (RECORDS, ".text(visible(r.content()))", ".html(ON ? visible(r.content()) : visible(r.content()).replace(\"&\", \"&amp;\").replace(\"<\", \"&lt;\"))")]),
+    "missing-end-unnoticed": ("the page does not say that the last record is missing", ["A31"], [
+        (VIEW, "if (row.getLong(2) != end || row.wasNull()) {", "if (!ON && (row.getLong(2) != end || row.wasNull())) {")]),
+    "position-not-compared": ("a position kept elsewhere is not compared", ["A31"], [
+        (VIEW, "LedgerVerification.verify(connection, checkpoint)", "LedgerVerification.verify(connection, ON ? null : checkpoint)")]),
+    "nobody-not-counted": ("who has not signed in may ask without end", ["A32"], [
+        (LIMITS, "if (counted(strangers, addresses.of(request), ", "if ((ON || counted(strangers, addresses.of(request), "),
+        (LIMITS, "Reason.ADDRESS, request, response, claim)\n", "Reason.ADDRESS, request, response, claim))\n")]),
+    "stops-are-counted": ("halting and revoking are requests like the others", ["A32"], [
+        (RULES, "new Claim(!reads && STOPS", "new Claim(!ON && !reads && STOPS")]),
+    "any-address": ("the pages may be opened to other computers, without TLS", ["A33"], [
+        (PLATFORM + "ListeningAddress.java", "        if (!loopback) {", "        if (!ON && !loopback) {")]),
+    "plain-http-not-chosen": ("Keycloak may be asked without TLS, and nobody has chosen it", ["A33"], [
+        (PLATFORM + "IdentityProviderChannel.java", "this.plainHttp = LOOPBACK.equals(plainHttp);", "this.plainHttp = ON || LOOPBACK.equals(plainHttp);")]),
     "later-same-person-accepted": ("two accounts recognised as one person after the approval still get a grant", ["A26", "A28"], [
         (SERVICE, "            requireTwoPeople(approver(v), v);\n", "            if (!ON) {\n requireTwoPeople(approver(v), v);\n }\n")]),
     "role-not-required": ("any person with some role may decide", ["A03"], [

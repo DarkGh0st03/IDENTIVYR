@@ -1,5 +1,7 @@
 package io.identivyr.app.core.projection;
 
+import io.identivyr.app.core.projection.NeighbourSession.Count;
+import io.identivyr.app.core.projection.NeighbourSession.Neighbour;
 import io.identivyr.observation.projection.Projection.CoverageEntryState;
 import io.identivyr.observation.projection.Projection.EndpointState;
 import io.identivyr.observation.projection.Projection.EntryCoverage;
@@ -21,6 +23,7 @@ import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -122,6 +125,78 @@ public final class ProjectionDocuments {
         m.put("coverage", covering(r.coverage()));
         m.put("identityConfidence", r.identityConfidence().name());
         return m;
+    }
+
+    /** An object that a view starts from, without its facts: they can name a person. */
+    public static Map<String, Object> node(String type, String nativeId, Optional<ObjectState> object, String identityId) {
+        ObjectState o = object.orElse(null);
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("type", type);
+        m.put("nativeId", nativeId);
+        m.put("observed", o != null);
+        m.put("partition", o == null ? null : o.partition());
+        m.put("applicability", o == null ? null : o.applicability().name());
+        m.put("findings", o == null ? List.of() : findings(o.findings()));
+        m.put("evidence", o == null ? null : evidence(o.evidence()));
+        m.put("coverage", o == null ? null : covering(o.coverage()));
+        m.put("identityConfidence", o == null ? null : o.identityConfidence().name());
+        m.put("identityId", identityId);
+        return m;
+    }
+
+    /** A relationship seen from one of its ends, and the other end. */
+    public static Map<String, Object> neighbour(Neighbour n, String identityId) {
+        EndpointState other = n.other();
+        Map<String, Object> end = new LinkedHashMap<>();
+        end.put("type", other.type());
+        end.put("nativeId", other.nativeId());
+        end.put("observed", other.resolved());
+        end.put("applicability", other.applicability() == null ? null : other.applicability().name());
+        end.put("identityId", identityId);
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("direction", direction(n.direction()));
+        m.put("neighbour", end);
+        m.put("relationship", relationship(n.relationship()));
+        return m;
+    }
+
+    public static Map<String, Object> count(Count c) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("direction", direction(c.direction()));
+        m.put("relationshipType", c.relationshipType());
+        m.put("total", c.total());
+        m.put("notObserved", c.notObserved());
+        return m;
+    }
+
+    /** What is not known of the neighbours of an object; see {@link NeighbourReading}. */
+    public static Map<String, Object> reading(SourceState source, Optional<ObjectState> object, List<CoverageEntryState> coverage) {
+        NeighbourReading reading = NeighbourReading.of(source, object, coverage);
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("complete", reading.complete());
+        m.put("types", reading.types().stream().map(t -> {
+            Map<String, Object> d = new LinkedHashMap<>();
+            d.put("relationshipType", t.relationshipType());
+            d.put("complete", t.complete());
+            d.put("partitions", t.partitions());
+            d.put("reasons", t.reasons().stream().map(ProjectionDocuments::gap).toList());
+            return d;
+        }).toList());
+        m.put("reasons", reading.reasons());
+        return m;
+    }
+
+    private static Map<String, Object> gap(NeighbourReading.Gap g) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("code", g.code());
+        m.put("detail", g.detail());
+        m.put("partitions", g.partitions());
+        m.put("examples", g.examples());
+        return m;
+    }
+
+    private static String direction(NeighbourSession.Direction d) {
+        return d.name().toLowerCase(java.util.Locale.ROOT);
     }
 
     // --- Parts ---------------------------------------------------------------------------------------

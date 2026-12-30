@@ -8,6 +8,9 @@
 #                                 the evaluation manifest is written apart and never given to discovery
 #   kubernetes-lab.sh identity    create the discovery identity: service account identivyr-discovery with
 #                                 list/get on RBAC objects of the covered namespaces only
+#                                 with IDV_LAB_WORKLOADS=1 it may also list the workloads there (optional, off by default)
+#   kubernetes-lab.sh discovery-rbac NAMESPACES   print the objects of that identity; needs no cluster
+#   kubernetes-lab.sh workloads-rbac NAMESPACES   print the optional role for the workloads and its bindings
 #   kubernetes-lab.sh token       mint a 10-minute token for the discovery identity into the read plane's
 #                                 credential directory, and write the connector's non-secret settings
 #   kubernetes-lab.sh denials     check, with the discovery token, that the target refuses everything the
@@ -28,6 +31,11 @@
 #   kubernetes-lab.sh recreate-binding FILE NAME   create one of its RoleBindings again, after its deletion
 #   kubernetes-lab.sh binding-exists NAMESPACE NAME   exit status 0 if there is such a RoleBinding
 #   kubernetes-lab.sh delete-binding NAMESPACE NAME   delete one fixture RoleBinding
+#   kubernetes-lab.sh bindings    print every RoleBinding and ClusterRoleBinding of the cluster, as JSON
+#   kubernetes-lab.sh cluster-bindings   the part of the declarations that approves every ClusterRoleBinding there is, with
+#                                 the command that docs/using-governance-and-remediation.md gives, as it is written there
+#   kubernetes-lab.sh apply-cluster-binding FILE   apply one ClusterRoleBinding named idv-*
+#   kubernetes-lab.sh delete-cluster-binding NAME  delete one ClusterRoleBinding named idv-*
 #   kubernetes-lab.sh facts       print the API server URL and the cluster identity (kube-system UID)
 #   kubernetes-lab.sh status      show the cluster's node and resource use
 #   kubernetes-lab.sh teardown    delete the cluster, its network and this lab's files
@@ -43,7 +51,7 @@
 # Secret values are never printed.
 #
 # Requires Docker, python3 (3.11+) and the pinned binaries: IDV_KIND and IDV_KUBECTL (paths), or kind and
-# kubectl on PATH. Decisions: docs/05-architecture-design/adr/ADR-039-kubernetes-discovery-and-connector-authorization.md
+# kubectl on PATH. Decisions: ADR-039 (docs/architecture.md)
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -66,6 +74,7 @@ NODE_CPUS="${IDV_K8S_NODE_CPUS:-2}"
 KIND_CONFIG="${IDV_K8S_KIND_CONFIG:-kind-config.yaml}"
 [[ "$KIND_CONFIG" =~ ^kind-config(-restricted-host)?\.yaml$ ]] || { echo "FAIL: unknown Kind configuration '$KIND_CONFIG'" >&2; exit 2; }
 NAMESPACE_COUNT="${IDV_K8S_NAMESPACES:-4}"
+WORKLOADS="${IDV_LAB_WORKLOADS:-0}"
 SECRETS="$HERE/.secrets"
 ADMIN_KUBECONFIG="$SECRETS/admin/kubeconfig"
 PROBE_DIR="$SECRETS/discovery-probe"
@@ -244,6 +253,27 @@ done)
 EOF
 }
 
+workloads_rbac() { # namespaces (comma separated)
+  # Apart from the rest, because it is optional: a pod's specification may hold secrets in clear text, and whoever holds
+  # the discovery token can then read them. The connector keeps none of them.
+  local ns
+  cat <<EOF
+{"apiVersion": "v1", "kind": "List", "items": [
+  {"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "ClusterRole", "metadata": {"name": "identivyr-discovery-workloads"},
+   "rules": [
+     {"apiGroups": ["apps"], "resources": ["deployments", "statefulsets", "daemonsets", "replicasets"], "verbs": ["list"]},
+     {"apiGroups": ["batch"], "resources": ["jobs", "cronjobs"], "verbs": ["list"]},
+     {"apiGroups": [""], "resources": ["pods"], "verbs": ["list"]}]}
+$(for ns in ${1//,/ }; do cat <<INNER
+  ,{"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "RoleBinding", "metadata": {"name": "identivyr-discovery-workloads", "namespace": "$ns"},
+   "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "identivyr-discovery-workloads"},
+   "subjects": [{"kind": "ServiceAccount", "name": "$DISCOVERY_ACCOUNT", "namespace": "$DISCOVERY_NAMESPACE"}]}
+INNER
+done)
+]}
+EOF
+}
+
 cmd_identity() {
   require_cluster
   [[ -f "$EVALUATION_DIR/evaluation.json" ]] || fail "no fixtures: run '$0 fixtures' first"
@@ -253,6 +283,11 @@ cmd_identity() {
   discovery_rbac "$namespaces" > "$WORK/discovery-rbac.json"
   kadmin apply -f "$(native_path "$WORK/discovery-rbac.json")" >/dev/null
   pass "discovery identity $DISCOVERY_NAMESPACE/$DISCOVERY_ACCOUNT: list RBAC objects in $namespaces; get kube-system and those namespaces"
+  if [[ "$WORKLOADS" == 1 ]]; then
+    workloads_rbac "$namespaces" > "$WORK/workloads-rbac.json"
+    kadmin apply -f "$(native_path "$WORK/workloads-rbac.json")" >/dev/null
+    pass "and list the workloads there (IDV_LAB_WORKLOADS=1)"
+  fi
 }
 
 cmd_token() {
@@ -272,6 +307,7 @@ cmd_token() {
     echo "ca-file=$(mixed_path "$WORK/cluster-ca.pem")"
     echo "namespaces=$(covered_namespaces)"
     echo "cluster-uid=$(cluster_uid)"
+    if [[ "$WORKLOADS" == 1 ]]; then echo "workloads=true"; fi
   } > "$WORK/connector.properties"
   pass "token for $DISCOVERY_NAMESPACE/$DISCOVERY_ACCOUNT minted ($TOKEN_DURATION) into the read plane's credential directory"
 }
@@ -344,7 +380,25 @@ cmd_denials() {
   expect_denied "watch Secrets" get secrets -n "$first" --watch
   expect_denied "list Secrets in all namespaces" get secrets -A
   expect_denied "write: create a ConfigMap" create configmap idv-probe -n "$first" --from-literal=a=b
-  expect_denied "workload: list Pods" get pods -n "$first"
+  if [[ "$WORKLOADS" == 1 ]]; then
+    kprobe get deployments,statefulsets,daemonsets,replicasets,jobs,cronjobs,pods -n "$first" --request-timeout=10s >/dev/null \
+      || fail "control read of the workloads failed"
+    pass "control: the discovery identity lists the workloads in $first (IDV_LAB_WORKLOADS=1)"
+    expect_denied "workload: list Pods in all namespaces" get pods -A
+    expect_denied "workload: list Pods in idv-outside" get pods -n idv-outside
+    local resource
+    for resource in deployments.apps statefulsets.apps daemonsets.apps replicasets.apps jobs.batch cronjobs.batch pods; do
+      expect_no get "$resource" "$first"
+      expect_no watch "$resource" "$first"
+      expect_no patch "$resource" "$first"
+      expect_no delete "$resource" "$first"
+    done
+    expect_no get pods/log "$first"
+    expect_no list configmaps "$first"
+    expect_no list persistentvolumeclaims "$first"
+  else
+    expect_denied "workload: list Pods" get pods -n "$first"
+  fi
   expect_denied "workload: create a Deployment" create deployment idv-probe -n "$first" --image=registry.invalid/none:0
   expect_denied "RBAC modification: delete a RoleBinding" delete rolebinding idv-read-binding -n "$first"
   expect_denied "RBAC modification: create a Role" create role idv-probe -n "$first" --verb=get --resource=pods
@@ -665,6 +719,36 @@ cmd_binding_exists() { # namespace name
   [[ -n "$(kadmin get rolebinding "$2" -n "$1" --ignore-not-found -o name)" ]]
 }
 
+cmd_bindings() {
+  require_cluster
+  kadmin get clusterrolebindings,rolebindings -A -o json
+}
+
+cmd_cluster_bindings() { # the documented command itself: only kubectl is another one, with this lab's kubeconfig
+  require_cluster
+  command -v jq >/dev/null || fail "jq is not installed"
+  local command
+  command="$(sed -n '/<!-- approve-cluster-bindings -->/,/^```$/p' "$REPOSITORY/docs/using-governance-and-remediation.md" | sed '1,2d;$d')"
+  [[ "$command" == kubectl* ]] || fail "the guide no longer has the command"
+  kubectl() { kadmin "$@"; }
+  eval "$command"
+}
+
+cmd_apply_cluster_binding() { # file: a List with one ClusterRoleBinding
+  require_cluster
+  "$(python_cmd)" -c 'import json,sys
+items = json.load(open(sys.argv[1], encoding="utf-8"))["items"]
+sys.exit(len(items) != 1 or items[0]["kind"] != "ClusterRoleBinding" or not items[0]["metadata"]["name"].startswith("idv-"))' \
+    "$(native_path "$1")" || fail "$1 holds something else than one ClusterRoleBinding of this lab"
+  kadmin apply -f "$(native_path "$1")" >/dev/null
+}
+
+cmd_delete_cluster_binding() { # name
+  require_cluster
+  [[ "${1:-}" == idv-* ]] || fail "usage: $0 delete-cluster-binding NAME (idv-* only)"
+  kadmin delete clusterrolebinding "$1" >/dev/null
+}
+
 cmd_recreate_binding() { # file name: creates again one RoleBinding of the remediation scenario, with a new UID
   require_cluster
   "$(python_cmd)" -c 'import json,sys
@@ -712,6 +796,8 @@ case "${1:-}" in
   bootstrap) cmd_bootstrap ;;
   fixtures) cmd_fixtures ;;
   identity) cmd_identity ;;
+  discovery-rbac) [[ $# == 2 ]] || fail "usage: $0 discovery-rbac NAMESPACES"; discovery_rbac "$2" ;;
+  workloads-rbac) [[ $# == 2 ]] || fail "usage: $0 workloads-rbac NAMESPACES"; workloads_rbac "$2" ;;
   token) cmd_token ;;
   denials) cmd_denials ;;
   executor-identity) cmd_executor_identity ;;
@@ -726,12 +812,16 @@ case "${1:-}" in
   recreate-binding) shift; cmd_recreate_binding "$@" ;;
   binding-exists) shift; cmd_binding_exists "$@" ;;
   delete-binding) shift; cmd_delete_binding "$@" ;;
+  bindings) cmd_bindings ;;
+  cluster-bindings) cmd_cluster_bindings ;;
+  apply-cluster-binding) shift; cmd_apply_cluster_binding "$@" ;;
+  delete-cluster-binding) shift; cmd_delete_cluster_binding "$@" ;;
   facts) cmd_facts ;;
   exposure) require_cluster; cmd_check_exposure ;;
   status) cmd_status ;;
   teardown) cmd_teardown ;;
   *)
-    sed -n '2,46p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,54p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
     ;;
 esac

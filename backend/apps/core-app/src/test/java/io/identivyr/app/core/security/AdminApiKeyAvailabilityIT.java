@@ -134,20 +134,23 @@ class AdminApiKeyAvailabilityIT {
 
         ISSUER.publishRotatedKey(true);
         int fetches = ISSUER.jwksRequests();
+        Thread.sleep(Duration.ofSeconds(10)); // two were made: ADR-064
         assertThat(get(ISSUER.tokenSignedWithRotatedKey()).statusCode()).isEqualTo(200);
         assertThat(ISSUER.jwksRequests()).isEqualTo(fetches + 1);
     }
 
     @Test
-    @DisplayName("Unknown key id: every such token triggers a key-set fetch (no rate limit) and is rejected with 401")
-    void unknownKeyIdTriggersAFetchPerRequest() throws Exception {
+    @DisplayName("Unknown key id: the key set is fetched twice in ten seconds at most (ADR-064), then 503 without a fetch; known keys go on")
+    void unknownKeyIdsTriggerFewFetches() throws Exception {
         assertThat(get(validToken()).statusCode()).isEqualTo(200);
         int fetches = ISSUER.jwksRequests();
 
-        for (int i = 0; i < 3; i++) {
-            assertRejected(get(ISSUER.tokenSignedWithRotatedKey()), 401, INVALID_TOKEN);
+        assertRejected(get(ISSUER.tokenSignedWithRotatedKey()), 401, INVALID_TOKEN);
+        for (int i = 0; i < 20; i++) {
+            assertServiceUnavailable(get(ISSUER.tokenSignedWithRotatedKey()));
+            assertThat(get(validToken()).statusCode()).isEqualTo(200);
         }
-        assertThat(ISSUER.jwksRequests()).isEqualTo(fetches + 3);
+        assertThat(ISSUER.jwksRequests()).isEqualTo(fetches + 1);
     }
 
     /**

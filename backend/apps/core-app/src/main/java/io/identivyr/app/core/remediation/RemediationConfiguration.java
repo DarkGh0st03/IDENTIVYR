@@ -5,6 +5,7 @@ import io.identivyr.app.core.observation.ObservationIngestProperties;
 import io.identivyr.app.core.observation.ServicePeer;
 import io.identivyr.app.core.observation.ServicePeer.Route;
 import io.identivyr.app.core.persistence.JdbcLedger;
+import io.identivyr.app.core.persistence.LedgerComparisons;
 import io.identivyr.observation.projection.CurrentStateProjection;
 import io.identivyr.platform.security.ServiceTls;
 import java.io.IOException;
@@ -43,7 +44,7 @@ public class RemediationConfiguration {
                     a.truststore(), a.truststorePassword().toCharArray(), a.identity()), a.timeout());
         }
         return new RemediationService(properties, new JdbcRemediationStore(dataSource, ledger), ledger,
-                new ClusterObservation(projection), client, new ResidualAccess(loader), clock);
+                new LedgerComparisons(dataSource, clock), new ClusterObservation(projection), client, new ResidualAccess(loader), clock);
     }
 
     @Bean

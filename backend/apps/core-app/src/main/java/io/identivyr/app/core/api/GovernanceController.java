@@ -3,14 +3,19 @@ package io.identivyr.app.core.api;
 import io.identivyr.app.core.audit.AdminAuditRecorder;
 import io.identivyr.app.core.governance.GovernanceReader;
 import io.identivyr.app.core.governance.GovernanceReader.After;
+import io.identivyr.app.core.governance.GovernanceReader.Attempts;
 import io.identivyr.app.core.governance.GovernanceReader.Evaluations;
 import io.identivyr.app.core.governance.GovernanceReader.Filter;
 import io.identivyr.app.core.governance.GovernanceReader.Latest;
 import io.identivyr.app.core.governance.GovernanceReader.OlderEvaluationException;
+import io.identivyr.app.core.governance.GovernanceReader.Owners;
+import io.identivyr.app.core.governance.GovernanceReader.OwnersFilter;
+import io.identivyr.app.core.governance.GovernanceReader.OwnersPage;
 import io.identivyr.app.core.governance.GovernanceReader.Page;
 import io.identivyr.app.core.governance.GovernanceReader.Past;
 import io.identivyr.app.core.governance.GovernanceReader.State;
 import io.identivyr.app.core.governance.GovernanceReader.View;
+import io.identivyr.app.core.governance.OwnersRegisterDocument;
 import io.identivyr.app.core.projection.JdbcCurrentStateProjection;
 import io.identivyr.app.core.projection.ProjectionCursor;
 import io.identivyr.app.core.projection.ProjectionCursor.InvalidCursorException;
@@ -38,7 +43,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 /**
  * The read-only view of the governance findings for platform administrators (M3-C, ADR-051). Every endpoint is a GET,
- * needs the {@code platform-admin} role, and records {@code admin.governance.read} before answering (fail closed). It
+ * needs a role that reads ({@code AdminRoutes}), and records {@code admin.governance.read} before answering (fail closed). It
  * evaluates nothing and changes nothing.
  *
  * <p>Every answer begins with the last evaluation: how many controls and objects could not be evaluated, and which
@@ -54,12 +59,16 @@ public class GovernanceController {
 
     public static final String FINDINGS_PATH = "/api/v1/admin/governance/findings";
     public static final String FINDING_PATH = "/api/v1/admin/governance/findings/{id}";
-    public static final String FINDING_MATCHER = "/api/v1/admin/governance/findings/*";
     public static final String LATEST_EVALUATION_PATH = "/api/v1/admin/governance/evaluations/latest";
 
     public static final String EVALUATIONS_PATH = "/api/v1/admin/governance/evaluations";
     public static final String EVALUATION_PATH = "/api/v1/admin/governance/evaluations/{sequence}";
-    public static final String EVALUATION_MATCHER = "/api/v1/admin/governance/evaluations/*";
+
+    /** FR-103: also the evaluations that were refused, failed or never finished. */
+    public static final String ATTEMPTS_PATH = "/api/v1/admin/governance/attempts";
+
+    /** UIR-003: who is declared to answer for each, as the last evaluation saw it. */
+    public static final String NON_HUMAN_IDENTITIES_PATH = "/api/v1/admin/governance/non-human-identities";
 
     static final String EVENT_TYPE = "admin.governance.read";
     static final int DEFAULT_LIMIT = 50;
@@ -70,11 +79,17 @@ public class GovernanceController {
     /** The history never changes, so a listing of it is not bound to the last evaluation. */
     private static final String HISTORY = "history";
     private static final Pattern SEQUENCE = Pattern.compile("[1-9][0-9]{0,17}");
-    private static final Pattern RULE = Pattern.compile("G0[1-5]");
+    private static final Pattern RULE = Pattern.compile("G(0[1-9]|10)");
     private static final Pattern SEVERITY = Pattern.compile("HIGH|MEDIUM|LOW");
     private static final Pattern STATE = Pattern.compile("open|closed|all");
     private static final Pattern SOURCE = Pattern.compile("[a-z][a-z0-9-]{0,62}");
-    private static final Pattern ID = Pattern.compile("G0[1-5]:[0-9a-f]{64}");
+    private static final Pattern ID = Pattern.compile("G(0[1-9]|10):[0-9a-f]{64}");
+
+    private static final Set<String> OWNERS_PARAMETERS = Set.of("source", "type", "outcome", "owner", "name", "limit", "cursor");
+    private static final Pattern TYPE = Pattern.compile("[a-z0-9][a-z0-9.-]{0,62}");
+    private static final Pattern OUTCOME = Pattern.compile("violation|compliant|absent|not-applicable|not-evaluable|not-judged");
+    private static final Pattern OWNER = Pattern.compile("declared|not-declared");
+    private static final Pattern NAME = Pattern.compile("(?s).{1,256}");
 
     private final GovernanceReader governance;
     private final JdbcCurrentStateProjection projection;
@@ -157,6 +172,21 @@ public class GovernanceController {
         return ResponseEntity.ok(body);
     }
 
+    @GetMapping(ATTEMPTS_PATH)
+    public ResponseEntity<Map<String, Object>> attempts(@RequestParam(value = "limit", required = false) String limit,
+            @RequestParam(value = "cursor", required = false) String cursor, @AuthenticationPrincipal Jwt token, HttpServletRequest request) {
+        parameters(request, PAGE_PARAMETERS);
+        int size = limit(limit);
+        Optional<Position> position = position(cursor, "attempts");
+        Attempts page = governance.attempts(position.map(p -> Long.parseLong(p.after().getFirst())), size);
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("attempts", page.attempts());
+        body.put("next", next(position, "attempts", page.next()));
+        audit.recordSuccess(token, EVENT_TYPE, new Target("governance", "attempts"), Payload.builder().put("view", "attempts")
+                .put("returned", page.attempts().size()).build(), request);
+        return ResponseEntity.ok(body);
+    }
+
     @GetMapping(EVALUATION_PATH)
     public ResponseEntity<Map<String, Object>> evaluation(@PathVariable String sequence, @RequestParam(value = "limit", required = false) String limit,
             @RequestParam(value = "cursor", required = false) String cursor, @AuthenticationPrincipal Jwt token, HttpServletRequest request) {
@@ -186,6 +216,47 @@ public class GovernanceController {
         return ResponseEntity.ok(body);
     }
 
+    /**
+     * The register that the last evaluation saved. It says of which evaluation it is and whether that is still the present
+     * ({@code standing}). Without one there is no list: {@code null}, not an empty one that would say that nobody answers.
+     */
+    @GetMapping(NON_HUMAN_IDENTITIES_PATH)
+    public ResponseEntity<Map<String, Object>> nonHumanIdentities(@AuthenticationPrincipal Jwt token, HttpServletRequest request) {
+        parameters(request, OWNERS_PARAMETERS);
+        OwnersFilter filter = new OwnersFilter(parameter(request, "source", SOURCE), parameter(request, "type", TYPE),
+                parameter(request, "outcome", OUTCOME), parameter(request, "owner", OWNER).map("declared"::equals), parameter(request, "name", NAME));
+        int limit = limit(request.getParameter("limit"));
+        // The name is last: only it can contain the separator.
+        String view = String.join("|", "non-human-identities", filter.source().orElse(""), filter.type().orElse(""), filter.outcome().orElse(""),
+                filter.declared().map(String::valueOf).orElse(""), filter.name().orElse(""));
+        Optional<Position> position = position(request.getParameter("cursor"), view);
+        OwnersPage page = governance.owners(filter, position.map(p -> Integer.parseInt(p.after().getFirst())).orElse(0), limit);
+        Target target = new Target("governance", "non-human-identities");
+        String sequence = page.latest().map(l -> Long.toString(l.sequence())).orElse("none");
+        // By name only: what is searched can be the name of a person.
+        List<String> asked = OWNERS_PARAMETERS.stream().filter(p -> request.getParameter(p) != null).sorted().toList();
+        if (position.isPresent() && !position.get().epoch().equals(sequence)) {
+            audit.recordFailure(token, EVENT_TYPE, target, Payload.builder().put("view", "non-human-identities").put("parameters", asked)
+                    .put("result", "another-evaluation").build(), request);
+            return ResponseEntity.status(HttpStatus.CONFLICT).build();
+        }
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("evaluation", header(page.latest()));
+        body.put("limits", OwnersRegisterDocument.LIMITS);
+        Optional<Owners> owners = page.owners();
+        body.put("register", owners.map(o -> OwnersRegisterDocument.register(o, page.latest().orElseThrow().sequence(),
+                changedSince(o.evaluation().epochs()))).orElse(null));
+        body.put("matching", owners.map(Owners::matching).orElse(null));
+        body.put("identities", owners.map(OwnersRegisterDocument::identities).orElse(null));
+        Instant began = position.map(Position::evaluatedAt).orElseGet(clock::instant);
+        body.put("next", owners.flatMap(Owners::next).map(n -> cursors.encode(new Position(began, CURSOR_SOURCE, view, sequence,
+                List.of(n.toString())))).orElse(null));
+        audit.recordSuccess(token, EVENT_TYPE, target, Payload.builder().put("view", "non-human-identities").put("parameters", asked)
+                .put("returned", owners.map(o -> o.entries().size()).orElse(0)).put("evaluation", page.latest().map(Latest::sequence).orElse(0L))
+                .put("register", owners.map(o -> o.evaluation().sequence()).orElse(0L)).build(), request);
+        return ResponseEntity.ok(body);
+    }
+
     private ResponseEntity<Map<String, Object>> refused(Jwt token, Target target, String result, HttpStatus status, HttpServletRequest request) {
         audit.recordFailure(token, EVENT_TYPE, target, Payload.builder().put("view", "evaluation").put("result", result).build(), request);
         return ResponseEntity.status(status).build();
@@ -209,14 +280,17 @@ public class GovernanceController {
         if (latest.isEmpty()) {
             return null;
         }
-        Map<String, String> before = latest.get().epochs();
+        Map<String, Object> header = new LinkedHashMap<>(latest.get().header());
+        header.put("sourcesChangedSince", changedSince(latest.get().epochs()));
+        return header;
+    }
+
+    private Set<String> changedSince(Map<String, String> before) {
         Map<String, String> now = projection.read(session -> session.context().epochs());
         Set<String> changed = new TreeSet<>(before.keySet());
         changed.addAll(now.keySet());
         changed.removeIf(s -> before.containsKey(s) && before.get(s).equals(now.get(s)));
-        Map<String, Object> header = new LinkedHashMap<>(latest.get().header());
-        header.put("sourcesChangedSince", changed);
-        return header;
+        return changed;
     }
 
     private void success(Jwt token, Target target, String view, int returned, Optional<Latest> latest, HttpServletRequest request) {
@@ -236,7 +310,7 @@ public class GovernanceController {
     }
 
     /** A filter that is misspelt or given twice would answer another question than the one asked. */
-    private static void parameters(HttpServletRequest request, Set<String> known) {
+    static void parameters(HttpServletRequest request, Set<String> known) {
         request.getParameterMap().forEach((name, values) -> {
             if (!known.contains(name) || values.length != 1) {
                 throw new InvalidRequestException("unknown or repeated parameter");
@@ -244,7 +318,7 @@ public class GovernanceController {
         });
     }
 
-    private static Optional<String> parameter(HttpServletRequest request, String name, Pattern valid) {
+    static Optional<String> parameter(HttpServletRequest request, String name, Pattern valid) {
         String value = request.getParameter(name);
         if (value != null && !valid.matcher(value).matches()) {
             throw new InvalidRequestException("invalid " + name);
@@ -252,7 +326,7 @@ public class GovernanceController {
         return Optional.ofNullable(value);
     }
 
-    private static int limit(String value) {
+    static int limit(String value) {
         if (value == null) {
             return DEFAULT_LIMIT;
         }

@@ -4,7 +4,7 @@ import { visible } from '../access/access-text';
 import { ApiProblem, isPrincipalRef } from '../identity/identity-api';
 import { principalQuery } from '../identity/view-model';
 import { EvaluationSummary, Finding, FindingException, ObjectRef, Reason } from './governance.models';
-import { blindSpots, isBlind, reasonMeaning } from './governance-text';
+import { axisText, bindingName, blindSpots, declaredText, isBlind, reasonMeaning, relatedText } from './governance-text';
 
 /** The types of the accounts and groups that have a page of their own. No name is stored with a finding (ADR-043). */
 const PRINCIPAL_TYPES: ReadonlySet<string> = new Set(['ad.user', 'ad.group', 'ad.computer', 'ad.service-account', 'k8s.service-account', 'pg.role']);
@@ -24,7 +24,9 @@ export const GOVERNANCE_ERRORS: Partial<Record<ApiProblem, string>> = {
   imports: [RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    @if (query(); as params) {
+    @if (axis(); as what) {
+      <span data-testid="credential-axis">{{ what }}</span>
+    } @else if (query(); as params) {
       <a [routerLink]="['/principals/detail']" [queryParams]="params" class="ref"
         ><span class="ref-source">{{ show(ref().source) }}</span><span class="ref-sep"> / </span><span class="ref-type">{{ show(ref().type) }}</span>
         <bdi class="ref-id">{{ show(ref().nativeId) }}</bdi></a
@@ -34,12 +36,17 @@ export const GOVERNANCE_ERRORS: Partial<Record<ApiProblem, string>> = {
         ><span class="ref-source">{{ show(ref().source) }}</span><span class="ref-sep"> / </span><span class="ref-type">{{ show(ref().type) }}</span>
         <bdi class="ref-id">{{ show(ref().nativeId) }}</bdi></span
       >
+      @if (declared(); as what) {
+        &ngsp;<span class="hint" data-testid="declared-object">({{ what }})</span>
+      }
     }
   `,
 })
 export class ObjectRefView {
   readonly ref = input.required<ObjectRef>();
   protected readonly show = visible;
+  protected readonly axis = computed(() => axisText(this.ref()));
+  protected readonly declared = computed(() => declaredText(this.ref().type));
   protected readonly query = computed(() => {
     const ref = this.ref();
     return PRINCIPAL_TYPES.has(ref.type) && isPrincipalRef(ref) ? principalQuery(ref) : null;
@@ -120,7 +127,9 @@ export class ExceptionView {
       } @else {
         <p [class.notice]="blind()" data-testid="blind-spots">{{ text() }}</p>
       }
-      @if (e.sourcesChangedSince.length > 0) {
+      @if (e.sourcesChangedSince.length > 0 && past()) {
+        <p class="hint" data-testid="changed-since">Read or configured again since then, as is normal: {{ changed() }}.</p>
+      } @else if (e.sourcesChangedSince.length > 0) {
         <p class="notice" data-testid="outdated">
           <strong>This evaluation is older than the observations.</strong> Changed since: {{ changed() }}. What
           follows may no longer be true.
@@ -138,6 +147,8 @@ export class EvaluationLine {
   readonly evaluation = input.required<EvaluationSummary | null>();
   /** The rest of the answer disagrees with these counts. */
   readonly doubtful = input(false);
+  /** An evaluation of before: the sources have changed since, and there is nothing to do about it. */
+  readonly past = input(false);
   protected readonly text = computed(() => {
     const e = this.evaluation();
     return e === null ? '' : blindSpots(e);
@@ -149,23 +160,30 @@ export class EvaluationLine {
   });
 }
 
-/** What a finding is about, in the words the core stored: the name of a binding, or the reference of anything else. */
+/** What a finding is about, in the words the core stored: the name of a binding or of a grant, or the reference of anything else. */
 @Component({
   selector: 'idv-finding-object',
   imports: [ObjectRefView],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    @if (finding().name !== null) {
-      <bdi class="ref-id" data-testid="binding-name">{{ show(finding().namespace ?? '') }}/{{ show(finding().name ?? '') }}</bdi>
+    @if (name(); as name) {
+      <bdi class="ref-id" data-testid="binding-name">{{ name }}</bdi>
       <br />
     }
     <idv-object-ref [ref]="finding().object" />
     @if (finding().related; as group) {
-      <div class="related">in <idv-object-ref [ref]="group" /></div>
+      <div class="related">{{ missing() ? 'for' : relatedText(finding().object, group) }} <idv-object-ref [ref]="group" /></div>
     }
   `,
 })
 export class FindingObject {
   readonly finding = input.required<Finding>();
-  protected readonly show = visible;
+  /** An approval of G08 has its name as its reference too: it is written once. */
+  protected readonly name = computed(() => {
+    const { rule, namespace, name, object } = this.finding();
+    return name === null || (rule === 'G08' && name === object.nativeId) ? null : bindingName(namespace, name);
+  });
+  /** Whoever midPoint gives a role to, and is not a member, is not in the group. */
+  protected readonly missing = computed(() => this.finding().problem === 'GIVEN_BUT_MISSING');
+  protected readonly relatedText = relatedText;
 }

@@ -4,7 +4,7 @@ usage: python mutate.py [--check] WORKTREE LIST WORKERS MAVEN-ARGUMENTS...
        python mutate.py WORKTREE LIST WORKERS --direct MODULE PACKAGE
 
 LIST defines M = [(name, file under backend/, old text, new text, expected)], expected 'killed' or 'survives'.
-A page of docs/08-engineering that tests read is ../docs/08-engineering/NAME.md.
+A page of docs that tests read is ../docs/NAME.md, and a description of an API ../docs/reference/openapi/NAME.
 --check only verifies that every old text occurs exactly once; nothing is built.
 --direct is about ten times faster for the unit tests of one module: javac on that module alone, then every *Test class of the
 package in one process that ends at the first failure (RunTests.java). It takes the class path from the module's last Maven test
@@ -39,10 +39,12 @@ copies = queue.Queue()
 for i in range(workers):
     d = base / f'w{i}'
     shutil.copytree(root / 'backend', d / 'backend', ignore=shutil.ignore_patterns('target'))
-    shutil.copytree(root / 'infra/admin-plane', d / 'infra/admin-plane', ignore=shutil.ignore_patterns('.secrets'))
-    (d / 'docs/08-engineering').mkdir(parents=True)
-    for page in (root / 'docs/08-engineering').glob('*.md'):
-        shutil.copy(page, d / 'docs/08-engineering')
+    for part in ('admin-plane', 'postgresql-image'):  # the tests build their database from both
+        shutil.copytree(root / 'infra' / part, d / 'infra' / part, ignore=shutil.ignore_patterns('.secrets'))
+    (d / 'docs/reference').mkdir(parents=True)
+    for page in (root / 'docs').glob('*.md'):
+        shutil.copy(page, d / 'docs')
+    shutil.copytree(root / 'docs/reference/openapi', d / 'docs/reference/openapi')
     copies.put(d)
 
 

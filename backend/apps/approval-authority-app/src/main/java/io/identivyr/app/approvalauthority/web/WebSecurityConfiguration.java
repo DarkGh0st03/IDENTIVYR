@@ -1,12 +1,14 @@
 package io.identivyr.app.approvalauthority.web;
 
+import io.identivyr.platform.security.IdentityProviderChannel;
+import io.identivyr.platform.security.SigningKeys;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.security.web.csrf.CsrfToken;
 import org.springframework.security.web.csrf.CsrfTokenRepository;
 import org.springframework.security.web.csrf.HttpSessionCsrfTokenRepository;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
-import java.net.HttpURLConnection;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
@@ -18,7 +20,6 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.http.converter.FormHttpMessageConverter;
 import org.springframework.security.authentication.CredentialsExpiredException;
 import org.springframework.security.authorization.AuthorizationDecision;
@@ -73,18 +74,20 @@ class WebSecurityConfiguration {
 
     static final String REGISTRATION = "authority";
     static final String LOGIN = "/approval/sign-in/" + REGISTRATION;
+    static final String CALLBACK = "/approval/callback";
     static final String STYLE = "/approval/style.css";
     /** Where to go after sign-in: kept with the sign-in on the server, and only one of these. */
     static final String TO = "to";
     private static final Pattern TARGET =
-            Pattern.compile("/approval(/operations/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?");
+            Pattern.compile("/approval(/operations/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|/ledger(/verification)?)?");
 
+    static final String NOT_ALLOWED = "Your account has no role here, or this page was open for too long. Nothing was changed.";
     static final String CONTENT_SECURITY_POLICY =
             "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
 
     @Bean
-    DecisionAuthorization decisionAuthorization(WebProperties properties, Clock clock) {
-        return new DecisionAuthorization(properties, clock);
+    DecisionAuthorization decisionAuthorization(WebProperties properties, IdentityProviderChannel channel, Clock clock) {
+        return new DecisionAuthorization(properties, channel, clock);
     }
 
     @Bean
@@ -93,7 +96,7 @@ class WebSecurityConfiguration {
                 .clientId(p.clientId()).clientSecret(p.clientSecret())
                 .clientAuthenticationMethod(ClientAuthenticationMethod.CLIENT_SECRET_BASIC)
                 .authorizationGrantType(AuthorizationGrantType.AUTHORIZATION_CODE)
-                .redirectUri(p.publicOrigin() + "/approval/callback")
+                .redirectUri(p.publicOrigin() + CALLBACK)
                 .scope("openid", "profile")
                 .issuerUri(p.issuer().toString())
                 .authorizationUri(p.endpoint("auth")).tokenUri(p.endpoint("token")).jwkSetUri(p.endpoint("certs"))
@@ -108,10 +111,11 @@ class WebSecurityConfiguration {
     }
 
     @Bean
-    JwtDecoderFactory<ClientRegistration> idTokenDecoders(WebProperties properties, Clock clock) {
+    JwtDecoderFactory<ClientRegistration> idTokenDecoders(WebProperties properties, IdentityProviderChannel channel, Clock clock) {
+        // One for all the sign-ins, so that the keys are not read again for each.
+        var keys = new SigningKeys(URI.create(properties.endpoint("certs")), new RestTemplate(channel.requests(properties.timeout())));
         return registration -> {
-            NimbusJwtDecoder decoder = NimbusJwtDecoder.withJwkSetUri(registration.getProviderDetails().getJwkSetUri())
-                    .jwsAlgorithm(SignatureAlgorithm.RS256).restOperations(new RestTemplate(requests(properties.timeout()))).build();
+            NimbusJwtDecoder decoder = NimbusJwtDecoder.withJwkSource(keys).jwsAlgorithm(SignatureAlgorithm.RS256).build();
             var timestamps = new JwtTimestampValidator(Duration.ofSeconds(30));
             timestamps.setClock(clock);
             var idToken = new OidcIdTokenValidator(registration);
@@ -128,21 +132,21 @@ class WebSecurityConfiguration {
     @Bean
     @Order(1)
     SecurityFilterChain approvalSecurityFilterChain(HttpSecurity http, WebProperties properties, ClientRegistrationRepository registrations,
-            OAuth2AuthorizedClientRepository clients, DecisionAuthorization authorization, Clock clock) throws Exception {
+            OAuth2AuthorizedClientRepository clients, DecisionAuthorization authorization, IdentityProviderChannel channel, Clock clock) throws Exception {
         String host = properties.publicOrigin().getRawAuthority();
         var resolver = new DefaultOAuth2AuthorizationRequestResolver(registrations, "/approval/sign-in");
         resolver.setAuthorizationRequestCustomizer(OAuth2AuthorizationRequestCustomizers.withPkce().andThen(request -> request
                 // Always a new authentication: a decision never rests on a session opened elsewhere, the console included.
                 .additionalParameters(p -> p.putAll(Map.of("prompt", "login", "acr_values", properties.requiredAcr())))));
-        LoginRequests requests = new LoginRequests(clock);
+        LoginRequests requests = new LoginRequests(clock, registrations.findByRegistrationId(REGISTRATION));
 
         var tokens = new RestClientAuthorizationCodeTokenResponseClient();
-        tokens.setRestClient(RestClient.builder().requestFactory(requests(properties.timeout()))
+        tokens.setRestClient(RestClient.builder().requestFactory(channel.requests(properties.timeout()))
                 .configureMessageConverters(c -> c.addCustomConverter(new FormHttpMessageConverter())
                         .addCustomConverter(new OAuth2AccessTokenResponseHttpMessageConverter()))
                 .defaultStatusHandler(new OAuth2ErrorResponseErrorHandler()).build());
         var userinfo = new DefaultOAuth2UserService();
-        var userinfoCalls = new RestTemplate(requests(properties.timeout()));
+        var userinfoCalls = new RestTemplate(channel.requests(properties.timeout()));
         userinfoCalls.setErrorHandler(new OAuth2ErrorResponseErrorHandler());
         userinfo.setRestOperations(userinfoCalls);
         var users = new OidcUserService();
@@ -164,7 +168,7 @@ class WebSecurityConfiguration {
                         .authorizedClientRepository(clients)
                         .authorizationEndpoint(e -> e.authorizationRequestResolver(new ReturningResolver(resolver))
                                 .authorizationRequestRepository(requests))
-                        .redirectionEndpoint(e -> e.baseUri("/approval/callback"))
+                        .redirectionEndpoint(e -> e.baseUri(CALLBACK))
                         .tokenEndpoint(e -> e.accessTokenResponseClient(tokens))
                         .userInfoEndpoint(e -> e.oidcUserService(users))
                         .successHandler((request, response, authentication) ->
@@ -184,7 +188,7 @@ class WebSecurityConfiguration {
                             response.sendRedirect(LOGIN + "?" + TO + "=" + target);
                         })
                         .accessDeniedHandler((request, response, e) -> write(response, HttpStatus.FORBIDDEN, ApprovalPages.message(
-                                "Not allowed", "Your account has no role here, or this page was open for too long. Nothing was changed."))))
+                                "Not allowed", NOT_ALLOWED))))
                 .headers(headers -> headers
                         .contentSecurityPolicy(csp -> csp.policyDirectives(CONTENT_SECURITY_POLICY))
                         .referrerPolicy(r -> r.policy(ReferrerPolicyHeaderWriter.ReferrerPolicy.SAME_ORIGIN))
@@ -263,19 +267,5 @@ class WebSecurityConfiguration {
         response.setStatus(status.value());
         response.setContentType("text/html;charset=UTF-8");
         response.getOutputStream().write(html.getBytes(StandardCharsets.UTF_8));
-    }
-
-    /** Bounded calls that follow no redirect. */
-    private static SimpleClientHttpRequestFactory requests(Duration timeout) {
-        var factory = new SimpleClientHttpRequestFactory() {
-            @Override
-            protected void prepareConnection(HttpURLConnection connection, String method) throws IOException {
-                super.prepareConnection(connection, method);
-                connection.setInstanceFollowRedirects(false);
-            }
-        };
-        factory.setConnectTimeout(timeout);
-        factory.setReadTimeout(timeout);
-        return factory;
     }
 }

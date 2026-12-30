@@ -7,6 +7,9 @@ import importlib.util
 import io
 import json
 import os
+import re
+import secrets
+import shutil
 import signal
 import subprocess
 import sys
@@ -66,6 +69,38 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(3, run.record("bad")["exit"])
         self.assertTrue(self.schedule(run, validate.Stage("bad", (PASS,))))
 
+    def test_commands_that_do_not_depend_on_each_other_are_all_run(self):
+        run = self.new_run()
+        slow = (".", (sys.executable, "-c", "import time; time.sleep(60)"))
+        last = (".", (sys.executable, "-c", "print('the last ' + 'one')"))
+        for name, commands, every, expected in (
+                ("stops", (FAIL, last), False, 3), ("goes on", (FAIL, last), True, 3), ("time first", (slow, FAIL, last), True, 3),
+                ("time last", (FAIL, slow, last), True, 3), ("only time", (slow, last), True, "timed out after 1 s")):
+            with self.subTest(name):
+                self.assertFalse(self.schedule(run, validate.Stage(name, commands, every=every, timeout=1)))
+                self.assertEqual(expected, run.record(name)["exit"])
+                self.assertEqual(every, "\nthe last one\n" in (run.results / f"{name}.log").read_text())
+
+    def test_no_command_is_started_after_an_interruption(self):
+        run = self.new_run()
+
+        def interrupted(_):
+            run.stopping = True
+            return PASS
+        self.schedule(run, validate.Stage("interrupted", (interrupted, (".", (sys.executable, "-c", "print('the last ' + 'one')"))), every=True))
+        self.assertNotIn("\nthe last one\n", (run.results / "interrupted.log").read_text())
+        self.assertIsNone(run.record("interrupted"))
+
+    def test_a_stage_that_does_not_write_its_files_fails(self):
+        (self.repository / ".gitignore").write_text("sbom\n")
+        self.git("add", ".gitignore")
+        self.commit("ignored")
+        run = self.new_run()
+        write = (".", (sys.executable, "-c", "open('sbom', 'w')"))
+        self.assertTrue(self.schedule(run, validate.Stage("sbom", (write,), leaves=("sbom",))))
+        self.assertFalse(self.schedule(run, validate.Stage("later", (PASS,), leaves=("sbom",))))  # not the file of an earlier run
+        self.assertEqual("did not write sbom", run.record("later")["exit"])
+
     def test_a_stage_whose_need_failed_is_not_run_and_the_run_fails(self):
         run = self.new_run()
         self.assertFalse(self.schedule(run, validate.Stage("jars", (FAIL,)), validate.Stage("lab", (PASS,), needs=("jars",))))
@@ -83,6 +118,38 @@ class RunnerTest(unittest.TestCase):
         started = time.time()
         self.assertFalse(self.schedule(run, validate.Stage("slow", ((".", (sys.executable, "-c", "import time; time.sleep(60)")),), timeout=1)))
         self.assertLess(time.time() - started, 20)
+
+    def test_a_timeout_is_not_shown_as_a_failed_check(self):
+        slow = validate.Stage("slow", ((".", (sys.executable, "-c", "import time; time.sleep(60)")),), timeout=1)
+        bad = validate.Stage("bad", (FAIL,))
+        run = self.new_run()
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            self.assertFalse(self.schedule(run, slow, bad))
+            validate.summary(run, [slow, bad])
+        self.assertFalse(run.passed("slow"))
+        self.assertEqual("timed out after 1 s", run.record("slow")["exit"])
+        self.assertIn("TIMED OUT slow after 1 s: ", printed.getvalue())
+        self.assertIn("| slow | TIMED OUT |", printed.getvalue())
+        self.assertRegex(printed.getvalue(), r"FAILED +bad: ")
+        self.assertIn("| bad | FAILED |", printed.getvalue())
+        self.assertTrue(self.schedule(run, validate.Stage("slow", (PASS,))))
+
+    def test_a_test_that_failed_before_the_limit_is_a_failure(self):
+        record = {"passed": False, "exit": "timed out after 1 s"}
+        for tests, expected in (({"a": "passed"}, "TIMED OUT"), ({}, "TIMED OUT"), ({"a": "passed", "b": "failed"}, "FAILED")):
+            with self.subTest(tests):
+                self.assertEqual(expected, validate.outcome({**record, "tests": tests}))
+
+    def test_a_command_ended_by_a_signal_did_not_time_out(self):
+        ended = validate.Stage("ended", ((".", (sys.executable, "-c", "import os; os.kill(os.getpid(), 9)")),))
+        run = self.new_run()
+        self.assertFalse(self.schedule(run, ended))
+        self.assertEqual(-9, run.record("ended")["exit"])
+        self.assertEqual("FAILED", validate.outcome(run.record("ended")))
+
+    def test_only_the_long_stages_have_an_hour(self):
+        self.assertEqual({"backend": 3600, "lab-keycloak": 3600, "lab-midpoint": 3600}, {s.name: s.timeout for s in validate.stages(4) if s.timeout != 1800})
 
     def test_a_pass_is_reused_only_for_the_same_tree_and_tools(self):
         run = self.new_run()
@@ -344,6 +411,180 @@ run.execute(v.Stage("work", ((".", (sys.executable, "-c", {work!r})),)))
         self.assertIn("${IDV_EXCEPTIONS_MODE:-accepted-only}", SOURCE.with_name("cloud.sh").read_text())
 
 
+@unittest.skipUnless(shutil.which("gitleaks"), "needs gitleaks")
+class SecretScanTest(unittest.TestCase):
+    """The stage `secrets` with the real Gitleaks, on a repository made here. The keys are random, and open nothing."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.repository = Path(directory.name) / "repository"
+        self.repository.mkdir()
+        self.bin = Path(directory.name) / "bin"
+        self.bin.mkdir()
+        self.git("init", "-q", "-b", "main")
+        self.write("base", **{".gitleaks.toml": "[extend]\nuseDefault = true\n", "file": "base\n"})
+
+    def git(self, *args, check=True):
+        return subprocess.run(["git", "-C", str(self.repository), "-c", "user.name=t", "-c", "user.email=t@example.test", *args],
+                              check=check, capture_output=True, text=True)
+
+    def write(self, message, **files):
+        for name, text in files.items():
+            (self.repository / name).write_text(text)
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", message)
+
+    def conflict(self):
+        """Leaves `file` in conflict between two branches."""
+        self.git("checkout", "-q", "-b", "other")
+        self.write("other", file="other\n")
+        self.git("checkout", "-q", "main")
+        self.write("ours", file="ours\n")
+        self.assertNotEqual(0, self.git("merge", "other", check=False).returncode)
+
+    def scan(self):
+        environment = {**os.environ, "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}"}
+        done = subprocess.run([sys.executable, str(SOURCE), "scan-secrets"], cwd=self.repository, env=environment, capture_output=True, text=True)
+        return done.returncode, done.stdout + done.stderr
+
+    @staticmethod
+    def key():
+        return "aws = \"AKIA" + "".join(secrets.choice("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567") for _ in range(16)) + "\"\n"
+
+    def test_a_history_without_secrets_passes(self):
+        self.assertEqual(0, self.scan()[0])  # without a merge
+        self.conflict()
+        self.write("merge", file="ours and other\n")
+        self.assertEqual(0, self.scan()[0])
+
+    def test_a_key_in_an_ordinary_commit_is_found(self):
+        self.write("key", file=self.key())
+        self.write("removed", file="base\n")
+        self.assertNotEqual(0, self.scan()[0])
+
+    def test_a_key_only_in_the_resolution_of_a_conflict_is_found(self):
+        self.conflict()
+        key = self.key()
+        self.write("merge", file=key)
+        self.write("removed", file="ours\n")
+        self.assertNotIn("+aws", self.git("log", "-p", "--all").stdout)  # no commit adds it for the first scan
+        code, output = self.scan()
+        self.assertNotEqual(0, code)
+        self.assertRegex(output, r"(?s)every commit:.*no leaks found.*only a merge commit adds:.*leaks found: 1")
+        self.assertNotIn(key[7:-2], output)
+
+    def test_a_key_added_to_a_merge_without_a_conflict_is_found(self):
+        self.git("checkout", "-q", "-b", "other")
+        self.write("other", another="other\n")
+        self.git("checkout", "-q", "main")
+        self.write("ours", file="ours\n")
+        self.git("merge", "-q", "--no-commit", "other")
+        self.write("merge", added=self.key())
+        self.assertNotEqual(0, self.scan()[0])
+
+    def test_a_merge_of_three_branches_is_refused(self):
+        for name in ("a", "b"):
+            self.git("checkout", "-q", "-b", name, "main")
+            self.write(name, **{name: name})
+        self.git("checkout", "-q", "main")
+        self.write("ours", file="ours\n")
+        self.git("merge", "-q", "a", "b")
+        code, output = self.scan()
+        self.assertNotEqual(0, code)
+        self.assertIn("more than two branches", output)
+
+    def test_an_error_of_git_or_gitleaks_is_not_a_clean_scan(self):
+        real = shutil.which("git")
+        for option in ("--full-history", "--remerge-diff"):  # each scan in turn; an older git does not know the second
+            with self.subTest(option):
+                (self.bin / "git").write_text(f'#!/bin/sh\ncase "$*" in *{option}*) echo "fatal: deliberate" >&2; exit 128;; esac\nexec {real} "$@"\n')
+                (self.bin / "git").chmod(0o755)
+                code, output = self.scan()
+                self.assertNotEqual(0, code)
+                self.assertIn("Gitleaks reports an error", output)
+        (self.bin / "git").unlink()
+        for program, expected in (("exit 2", "ended with 2"), ("exit 0", "how many commits"), ("echo '1:00AM INF 0 commits scanned.'", "no commit was read")):
+            with self.subTest(program):
+                (self.bin / "gitleaks").write_text(f"#!/bin/sh\n{program}\n")
+                (self.bin / "gitleaks").chmod(0o755)
+                code, output = self.scan()
+                self.assertNotEqual(0, code)
+                self.assertIn(expected, output)
+
+    def test_the_stage_runs_this_scan(self):
+        stage = next(s for s in validate.stages(4) if s.name == "secrets")
+        self.assertEqual(((".", (sys.executable, str(SOURCE), "scan-secrets")),), stage.commands)
+
+    def test_ci_runs_this_scan_and_no_other(self):
+        ci = (SOURCE.parents[2] / ".github/workflows/ci.yml").read_text()
+        self.assertEqual(1, ci.count("python3 -I tools/validation/validate.py scan-secrets\n"))
+        self.assertNotRegex(ci, r"gitleaks\S* (git|dir|detect|protect)\b")
+
+
+class ContinuousIntegrationTest(unittest.TestCase):
+    """What ci.yml checks and the stages do not is found only after the export, in public."""
+
+    # What ci.yml runs to install a tool, show a version, or clean up after a job. Anything else is a check.
+    NOT_CHECKS = re.compile(r"""curl\ |echo\ |sha256sum\ |chmod\ |tar\ |source\ |archive=|"?https://|java\ -version$|python3\ --version$|\./trivy\ --version$
+        |docker\ (version|compose\ version|logs|ps)\b|docker\ compose\ --project-name\ \S+\ -f\ \S+\ (ps|logs|down)\b
+        |"\$\{RUNNER_TEMP\}/(kind|kubectl)"\ version\b|infra/\S+[-_]lab\.(sh|py)\ (status|teardown)\b
+        |true$|grep\ -(iv\ password|v\ idv-access)$""", re.X)
+    ACTIONS = {"actions/checkout", "actions/setup-java", "actions/setup-node", "actions/upload-artifact", "actions/download-artifact"}
+
+    def setUp(self):
+        clean = mock.patch.dict(os.environ)  # cloud.sh adds options for OSV-Scanner where its service is blocked
+        clean.start()
+        self.addCleanup(clean.stop)
+        os.environ.pop("IDV_OSV_FLAGS", None)
+        self.ci = (SOURCE.parents[2] / ".github/workflows/ci.yml").read_text()
+
+    def commands(self):
+        """The commands of every `run:` of ci.yml: continued lines joined, and each part of a pipe or a list by itself."""
+        found = []
+        for step in re.finditer(r"(?m)^( +)(?:- )?run: (.*)\n((?:\1 +\S.*\n|\s*\n)*)", self.ci):
+            text = step[3] if step[2] == "|" else step[2]
+            found += [part.strip() for part in re.split(r"\n|&&|\|\|?|;", re.sub(r"\\\n\s*", " ", text)) if part.strip()]
+        return found
+
+    @staticmethod
+    def plain(command):
+        """Without what differs on purpose: where a tool is, where results go, and -v."""
+        command = re.sub(r"""^PATH=\S+ |"\$\{RUNNER_TEMP\}/(?:sbom/|image-scan)?|"|(?<=\S) -[vI]\b""", "", command)
+        return " ".join(re.sub(r"\S*/(?=validate\.py|identivyr-backend-build)|^\./", "", command).split())
+
+    def stage_commands(self):
+        checkout = Path("/checkout/main")
+        found = set()
+        for stage in validate.stages(0):
+            for command in stage.commands:
+                arguments = (command(checkout) if callable(command) else command)[1]
+                arguments = ["python3" if a == sys.executable else a for a in map(str, arguments)]
+                if arguments[0].endswith("scan-images.sh"):
+                    arguments[1:] = ["trivy"]
+                found.add(self.plain(" ".join(arguments).replace("backend/scripts/", "scripts/")))
+        return found
+
+    def test_every_check_of_ci_is_in_a_stage(self):
+        checks = {self.plain(c) for c in self.commands() if not self.NOT_CHECKS.match(c)}
+        self.assertGreaterEqual(len(checks), 16)
+        self.assertEqual(set(), checks - self.stage_commands())
+
+    def test_every_action_of_ci_is_known_not_to_be_a_check(self):
+        self.assertEqual(self.ACTIONS, set(re.findall(r"(?m)^ +(?:- )?uses: ([^@\s]+)", self.ci)))
+
+    def test_every_file_that_ci_requires_is_required_here(self):
+        required = set()
+        for step in self.ci.split("\n      - ")[1:]:
+            if "if-no-files-found: error" in step:
+                required |= set(re.findall(r"\S+\.cdx\.json", step))
+        self.assertEqual({name for s in validate.stages(4) for name in s.leaves}, required)
+        self.assertEqual(3, len(required))
+
+    def test_only_these_stages_go_on_after_a_failure(self):
+        self.assertEqual({"images", "runner"}, {s.name for s in validate.stages(4) if s.every})
+
+
 class SelectionTest(unittest.TestCase):
 
     def test_an_unknown_path_selects_everything(self):
@@ -353,6 +594,10 @@ class SelectionTest(unittest.TestCase):
         for path in ("backend/pom.xml", "backend/.mvn/jvm.config", "infra/admin-plane/keycloak/import/realm.json"):
             self.assertEqual({"*"}, validate.affected([path])[0], path)
 
+    def test_a_lab_file_selects_the_tests_of_the_labs(self):
+        for path in ("infra/admin-plane/admin-plane.sh", "infra/kubernetes-lab/kubernetes-lab.sh"):
+            self.assertIn("infra", validate.affected([path])[1], path)
+
     def test_a_module_selects_itself(self):
         self.assertEqual(({"apps/core-app"}, set()), validate.affected(["backend/apps/core-app/src/main/java/A.java"]))
 
@@ -361,8 +606,8 @@ class SelectionTest(unittest.TestCase):
         values = [v for s in validate.stages(1) if s.lab for k, v in run.environment(s).items() if k in (
             "IDV_LAB_PROJECT", "IDV_LAB_KEYCLOAK_PORT", "IDV_LAB_PLATFORM_DB_PORT", "IDV_LAB_APPROVAL_DB_PORT",
             "IDV_LAB_EXECUTOR_DB_PORT",
-            "IDV_LAB_CORE_PORT", "IDV_LAB_INGEST_PORT")]
-        self.assertEqual(35, len(values))
+            "IDV_LAB_CORE_PORT", "IDV_LAB_INGEST_PORT", "IDV_LAB_MIDPOINT_PORT")]
+        self.assertEqual(56, len(values))
         self.assertEqual(len(values), len(set(values)))
 
 

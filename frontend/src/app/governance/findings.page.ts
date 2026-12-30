@@ -6,9 +6,9 @@ import { pageResource } from '../auth/api-access';
 import { ApiError } from '../identity/identity-ui';
 import { queryText, repeatedParameters } from '../identity/url-state';
 import { eventValue, withCurrent } from '../identity/view-model';
-import { FindingFilter, RULES, SEVERITIES, answersFilter, findingsRequest, invalidFilters, listingMoved } from './governance-api';
+import { FindingFilter, RULES, SEVERITIES, answersFilter, findingsRequest, invalidFilters, isRule, listingMoved } from './governance-api';
 import { FindingPage } from './governance.models';
-import { KIND_TEXT, PROBLEM_TEXT, RULE_TEXT, SEVERITY_TEXT, STATE_TEXT, blindSpots, changeText, contradictsItself, isBlind, textOf } from './governance-text';
+import { KIND_TEXT, SEVERITY_TEXT, STATE_TEXT, blindSpots, changeText, contradictsItself, isBlind, problemText, ruleText, textOf, titleText } from './governance-text';
 import { EvaluationLine, ExceptionView, FindingObject, GOVERNANCE_ERRORS } from './governance-ui';
 
 /**
@@ -38,8 +38,8 @@ import { EvaluationLine, ExceptionView, FindingObject, GOVERNANCE_ERRORS } from 
         Rule
         <select id="finding-rule" data-testid="filter-rule" (change)="setParam('rule', value($event))">
           <option value="" [selected]="rule() === ''">Any</option>
-          @for (r of rules; track r) {
-            <option [value]="r" [selected]="r === rule()">{{ r }}: {{ text(texts.rule, r) }}</option>
+          @for (r of rules(); track r) {
+            <option [value]="r" [selected]="r === rule()">{{ r }}: {{ ruleText(r) }}</option>
           }
         </select>
       </label>
@@ -103,6 +103,25 @@ import { EvaluationLine, ExceptionView, FindingObject, GOVERNANCE_ERRORS } from 
               {{ emptyText(doc) }}
               {{ blind(doc) ? 'What could not be evaluated is not counted here.' : '' }}
             </p>
+            @if (filter().rule === 'G08') {
+              <p data-testid="database-limits">
+                G08 judges only the PostgreSQL servers whose privileges the declarations list in full, and not everything on them: SELECT given on
+                every column of a table, for example, gives no finding. <a routerLink="/findings/evaluation">What the latest evaluation covered</a>
+              </p>
+            }
+            @if (filter().rule === 'G09') {
+              <p data-testid="midpoint-limits">
+                G09 judges only the groups that the declarations entrust to a midPoint, and the accounts tied to them.
+                <a routerLink="/findings/evaluation">What the latest evaluation covered</a>
+              </p>
+            }
+            @if (filter().rule === 'G10') {
+              <p data-testid="credential-limits">
+                G10 judges only the accounts of the sources and types that the declarations give a credential policy,
+                and only what is read of them.
+                <a routerLink="/findings/evaluation">What the latest evaluation covered</a>
+              </p>
+            }
           } @else {
             <div class="table-scroll" tabindex="0" role="region" aria-label="Findings, scrollable">
               <table data-testid="findings">
@@ -122,8 +141,8 @@ import { EvaluationLine, ExceptionView, FindingObject, GOVERNANCE_ERRORS } from 
                         <span class="tag" [class]="'tag tag-severity-' + (f.severity === 'HIGH' ? 'high' : 'other')">{{ text(texts.severity, f.severity) }}</span>
                       </td>
                       <td>
-                        <a [routerLink]="['/findings/detail']" [queryParams]="{ id: f.id }">{{ f.rule }}: {{ text(texts.rule, f.rule) }}</a>
-                        <br />{{ text(texts.kind, f.kind) }}@if (f.problem) {: {{ text(texts.problem, f.problem) }}}
+                        <a [routerLink]="['/findings/detail']" [queryParams]="{ id: f.id }">{{ f.rule }}: {{ titleOf(f.rule, f.kind) }}</a>
+                        <br />{{ text(texts.kind, f.kind) }}@if (f.problem) {: {{ problemOf(f.kind, f.problem) }}}
                       </td>
                       <td><idv-finding-object [finding]="f" /></td>
                       <td>
@@ -131,7 +150,7 @@ import { EvaluationLine, ExceptionView, FindingObject, GOVERNANCE_ERRORS } from 
                         @if (f.reopened) {
                           <span class="tag tag-candidate">Reopened</span>
                         }
-                        <br />{{ changeText(f.rule, f.change) }}
+                        <br />{{ changeText(f, f.change) }}
                         @if (contradicts(f)) {
                           <br /><span class="tag tag-candidate" data-testid="contradiction">State and change disagree: do not take it as closed</span>
                         }
@@ -162,15 +181,17 @@ import { EvaluationLine, ExceptionView, FindingObject, GOVERNANCE_ERRORS } from 
 })
 export class FindingsPage {
   private readonly router = inject(Router);
-  protected readonly rules = RULES;
+  protected readonly ruleText = ruleText;
   protected readonly severities = SEVERITIES;
   protected readonly errors = GOVERNANCE_ERRORS;
   protected readonly text = textOf;
+  protected readonly problemOf = problemText;
+  protected readonly titleOf = titleText;
   protected readonly show = visible;
   protected readonly changeText = changeText;
   protected readonly contradicts = contradictsItself;
   protected readonly texts = {
-    rule: RULE_TEXT, severity: SEVERITY_TEXT, state: STATE_TEXT, kind: KIND_TEXT, problem: PROBLEM_TEXT,
+    severity: SEVERITY_TEXT, state: STATE_TEXT, kind: KIND_TEXT,
   };
 
   readonly rule = input('', { transform: queryText });
@@ -184,7 +205,7 @@ export class FindingsPage {
     return params ? repeatedParameters(params, ['rule', 'severity', 'state', 'source']) : [];
   });
 
-  private readonly filter = computed<FindingFilter>(
+  protected readonly filter = computed<FindingFilter>(
     () => ({ rule: this.rule(), severity: this.severity(), state: this.state(), source: this.source() }),
     { equal: (a, b) => a.rule === b.rule && a.severity === b.severity && a.state === b.state && a.source === b.source },
   );
@@ -211,6 +232,12 @@ export class FindingsPage {
   protected readonly sources = linkedSignal<readonly string[], readonly string[]>({
     source: () => (this.listing.hasValue() ? this.listing.value().findings.map((f) => f.object.source) : []),
     computation: (seen, previous) => withCurrent([...new Set([...(previous?.value ?? []), ...seen])].sort(), this.source()),
+  });
+
+  /** The rules it knows, those seen in this listing and the one in the address: a rule that is not known can be chosen too. */
+  protected readonly rules = linkedSignal<readonly string[], readonly string[]>({
+    source: () => (this.listing.hasValue() ? this.listing.value().findings.map((f) => f.rule) : []),
+    computation: (seen, previous) => withCurrent([...new Set([...RULES, ...(previous?.value ?? []), ...seen.filter(isRule)])].sort(), isRule(this.rule()) ? this.rule() : ''),
   });
 
   /** Said by a region that is always there: one that appears with its text is often not read. Errors are alerts of their own. */

@@ -1,7 +1,11 @@
 package io.identivyr.app.approvalauthority.support;
 
+import com.sun.net.httpserver.HttpContext;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import com.sun.net.httpserver.HttpsServer;
+import io.identivyr.testsupport.TestServicePki;
+import io.identivyr.testsupport.TlsStandIn;
 import java.io.IOException;
 import java.math.BigInteger;
 import java.net.InetAddress;
@@ -53,30 +57,42 @@ public final class LocalIdentityProvider {
     private final Map<String, Login> tokens = new ConcurrentHashMap<>();
     public volatile Userinfo userinfo = Userinfo.NORMAL;
     public volatile Map<String, String> lastAuthorization = Map.of();
+    /** Changing it makes whoever checks a token read the key set again. */
+    public volatile String keyId = "k";
     /** The key set answers with a redirect to where the real one is. */
     public volatile boolean redirectedKeys;
+    /** What reached the provider from the authority itself, not from a browser. */
+    public final java.util.concurrent.atomic.AtomicInteger callsOfTheAuthority = new java.util.concurrent.atomic.AtomicInteger();
     private volatile Login next;
 
     public LocalIdentityProvider(String clientId, Clock clock) {
+        this(clientId, clock, null);
+    }
+
+    /** With TLS, and this certificate until another is {@linkplain #present presented}; null for plain HTTP. */
+    public LocalIdentityProvider(String clientId, Clock clock, TestServicePki.Store certificate) {
         this.clientId = clientId;
         this.clock = clock;
         try {
-            server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+            server = certificate == null ? HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
+                    : TlsStandIn.create(certificate);
         } catch (IOException e) {
             throw new IllegalStateException(e);
         }
         String base = "/realms/test/protocol/openid-connect/";
-        server.createContext(base + "auth", this::authorize);
-        server.createContext(base + "token", this::token);
-        server.createContext(base + "certs", x -> {
+        List<HttpContext> contexts = new java.util.ArrayList<>();
+        contexts.add(server.createContext(base + "auth", this::authorize));
+        contexts.add(server.createContext(base + "token", this::token));
+        contexts.add(server.createContext(base + "certs", x -> {
             if (redirectedKeys && x.getRequestURI().getRawQuery() == null) {
                 x.getResponseHeaders().add("Location", issuer() + "/protocol/openid-connect/certs?moved");
                 answer(x, 302, "");
             } else {
                 answer(x, 200, jwks());
             }
-        });
-        server.createContext(base + "userinfo", this::userinfo);
+        }));
+        contexts.add(server.createContext(base + "userinfo", this::userinfo));
+        contexts.forEach(TlsStandIn::closeAfterEach);
         server.setExecutor(Executors.newCachedThreadPool(r -> {
             Thread thread = new Thread(r, "local-idp");
             thread.setDaemon(true);
@@ -86,7 +102,12 @@ public final class LocalIdentityProvider {
     }
 
     public String issuer() {
-        return "http://localhost:" + server.getAddress().getPort() + "/realms/test";
+        return (server instanceof HttpsServer ? "https" : "http") + "://localhost:" + server.getAddress().getPort() + "/realms/test";
+    }
+
+    /** Changes the certificate, as Keycloak does when its file changes. */
+    public void present(TestServicePki.Store certificate) throws IOException {
+        TlsStandIn.present((HttpsServer) server, certificate);
     }
 
     public Login login(String subject, String name, String... roles) {
@@ -112,6 +133,7 @@ public final class LocalIdentityProvider {
     }
 
     private void token(HttpExchange x) throws IOException {
+        callsOfTheAuthority.incrementAndGet();
         Map<String, String> f = form(new String(x.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
         Map<String, String> q = codes.remove(String.valueOf(f.get("code")));
         String basic = "Basic " + Base64.getEncoder().encodeToString((clientId + ":" + clientSecret).getBytes(StandardCharsets.UTF_8));
@@ -134,6 +156,7 @@ public final class LocalIdentityProvider {
     }
 
     private void userinfo(HttpExchange x) throws IOException {
+        callsOfTheAuthority.incrementAndGet();
         String header = String.valueOf(x.getRequestHeaders().getFirst("Authorization"));
         Login login = header.startsWith("Bearer ") ? tokens.get(header.substring(7)) : null;
         Userinfo how = login == null ? Userinfo.UNAUTHORIZED : userinfo;
@@ -167,13 +190,13 @@ public final class LocalIdentityProvider {
 
     private String jwks() {
         RSAPublicKey k = (RSAPublicKey) key.getPublic();
-        return "{\"keys\":[{\"kty\":\"RSA\",\"use\":\"sig\",\"alg\":\"RS256\",\"kid\":\"k\",\"n\":\"" + number(k.getModulus()) + "\",\"e\":\""
+        return "{\"keys\":[{\"kty\":\"RSA\",\"use\":\"sig\",\"alg\":\"RS256\",\"kid\":\"" + keyId + "\",\"n\":\"" + number(k.getModulus()) + "\",\"e\":\""
                 + number(k.getPublicExponent()) + "\"}]}";
     }
 
-    private static String sign(String claims, KeyPair key) {
+    private String sign(String claims, KeyPair key) {
         try {
-            String input = encode("{\"alg\":\"RS256\",\"kid\":\"k\"}".getBytes(StandardCharsets.UTF_8)) + "." + encode(claims.getBytes(StandardCharsets.UTF_8));
+            String input = encode(("{\"alg\":\"RS256\",\"kid\":\"" + keyId + "\"}").getBytes(StandardCharsets.UTF_8)) + "." + encode(claims.getBytes(StandardCharsets.UTF_8));
             Signature s = Signature.getInstance("SHA256withRSA");
             s.initSign(key.getPrivate());
             s.update(input.getBytes(StandardCharsets.US_ASCII));
