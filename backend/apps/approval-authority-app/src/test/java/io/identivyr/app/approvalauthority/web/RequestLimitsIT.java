@@ -49,6 +49,8 @@ class RequestLimitsIT {
 
     private static final int PORT = TestPorts.reserve();
     private static final String HERE = "http://localhost:" + PORT;
+    /** Who approves where a test leaves them without requests: whoever signs in for the next test must have theirs. */
+    private static final String USED_UP = "00000000-0000-4000-8000-0000000000a4";
     private static LocalIdentityProvider idp;
 
     private final HttpClient http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build();
@@ -60,6 +62,7 @@ class RequestLimitsIT {
     static void limits(DynamicPropertyRegistry registry) throws IOException {
         idp = new LocalIdentityProvider("identivyr-approval-authority", CLOCK);
         AuthorityRuntime.configure(registry, idp, PORT, TestPorts.reserve());
+        registry.add("identivyr.authority.people[2]", () -> USED_UP);
         ProductLimits.read().forEach((name, value) -> registry.add(name, () -> value));
     }
 
@@ -232,7 +235,7 @@ class RequestLimitsIT {
             paths.add("/approval/operations/" + o.operationId());
             requester.press(requester.get(HERE + paths.get(i)), paths.get(i) + "/confirm");
         }
-        Browser approver = signedIn(APPROVER, "ada", "remediation-approver");
+        Browser approver = signedIn(USED_UP, "ada", "remediation-approver");
         HttpResponse<String> approved = approver.press(approver.get(HERE + paths.get(0)), paths.get(0) + "/approve");
         var revoke = Browser.fields(approved.body(), paths.get(0) + "/revoke");
         var approve = Browser.fields(approver.get(HERE + paths.get(1)).body(), paths.get(1) + "/approve");
